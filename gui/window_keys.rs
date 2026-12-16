@@ -720,7 +720,9 @@ mod tests {
 
     #[test]
     fn the_docs_say_the_same() {
-        let docs = include_str!("../../nami/docs/desktop.md");
+        // nami/docs/desktop.md is in the private repo only; the public one skips this.
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/desktop.md");
+        let Ok(docs) = std::fs::read_to_string(path) else { return };
         for (mac, name) in [(false, "Linux keys"), (true, "Mac keys")] {
             let table = docs_table(mac);
             assert!(docs.contains(&table), "nami/docs/desktop.md's {name} should be:\n\n{table}");

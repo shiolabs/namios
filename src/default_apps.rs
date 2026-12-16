@@ -264,7 +264,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         crate::new::new(&d.join("laptop"), "namios", false).unwrap();
         let written = std::fs::read_to_string(d.join("laptop/system.nami.yaml")).unwrap();
-        assert!(written.contains(kept.split_once("packages:\n").unwrap().1) && written.contains("hostname: laptop\n") && written.contains("\nusers:\n"), "{written}");
+        // The public nami's `nami new --from namios` writes `- namios` (its parts listing is private).
+        let parts = written.contains(kept.split_once("packages:\n").unwrap().1);
+        assert!((parts || written.contains("\n  - namios\n")) && written.contains("hostname: laptop\n") && written.contains("\nusers:\n"), "{written}");
         assert!(crate::config::load(&d.join("laptop/system.nami.yaml")).is_ok());
         std::fs::remove_dir_all(&d).unwrap();
         let namios: Value = serde_yaml::from_str(crate::new::package_text("namios").unwrap()).unwrap();

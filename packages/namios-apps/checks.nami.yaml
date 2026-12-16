@@ -1,0 +1,10 @@
+# Run by tests/vm-quick.sh tests/namios. Files that list the apps one by one run each app's checks instead.
+"apps say what kinds of file they open (mimeinfo.cache), as GLib needs to know it":
+  run: grep -c '^text/plain=.*org.gnome.TextEditor.desktop' /run/current-system/sw/share/applications/mimeinfo.cache | sed 's/^/N=/'
+  expect: "^N=1$"
+"PDFs' thumbnails, Document Viewer's":
+  run: ls /run/current-system/sw/share/thumbnailers/papers.thumbnailer >/dev/null && echo PAPERS
+  expect: "^PAPERS$"
+"in the desktop: each kind of file opens in its app":
+  run: for t in image/jpeg application/pdf video/mp4 audio/mpeg text/plain text/x-python application/zip font/ttf text/x-nami inode/directory; do gio mime $t | head -1 | sed 's/.*:[[:space:]]//'; done | tr '\n' ' '
+  expect: "^org.gnome.Loupe.desktop org.gnome.Papers.desktop org.gnome.Showtime.desktop org.gnome.Decibels.desktop org.gnome.TextEditor.desktop org.gnome.TextEditor.desktop org.gnome.Nautilus.desktop org.gnome.font-viewer.desktop org.gnome.TextEditor.desktop org.gnome.Nautilus.desktop $"

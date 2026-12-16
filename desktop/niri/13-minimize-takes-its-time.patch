@@ -1,0 +1,152 @@
+diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
+--- a/niri-config/src/animations.rs
++++ b/niri-config/src/animations.rs
+@@ -13,6 +13,7 @@
+     pub workspace_switch: WorkspaceSwitchAnim,
+     pub window_open: WindowOpenAnim,
+     pub window_close: WindowCloseAnim,
++    pub window_minimize: WindowMinimizeAnim,
+     pub horizontal_view_movement: HorizontalViewMovementAnim,
+     pub window_movement: WindowMovementAnim,
+     pub window_resize: WindowResizeAnim,
+@@ -34,6 +35,7 @@
+             window_movement: Default::default(),
+             window_open: Default::default(),
+             window_close: Default::default(),
++            window_minimize: Default::default(),
+             window_resize: Default::default(),
+             config_notification_open_close: Default::default(),
+             exit_confirmation_open_close: Default::default(),
+@@ -62,6 +64,8 @@
+     #[knuffel(child)]
+     pub window_close: Option<WindowCloseAnim>,
+     #[knuffel(child)]
++    pub window_minimize: Option<WindowMinimizeAnim>,
++    #[knuffel(child)]
+     pub horizontal_view_movement: Option<HorizontalViewMovementAnim>,
+     #[knuffel(child)]
+     pub window_movement: Option<WindowMovementAnim>,
+@@ -98,6 +102,7 @@
+             workspace_switch,
+             window_open,
+             window_close,
++            window_minimize,
+             horizontal_view_movement,
+             window_movement,
+             window_resize,
+@@ -202,6 +207,24 @@
+     }
+ }
+ 
++/// Minimizing into the dock: longer than closing, so where the window went shows. Eased in and
++/// out, nearly evenly: it pours down for about 260 ms of the 380, and it is behind the dock for the
++/// rest (an ease-out would have it there after a third of the time).
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct WindowMinimizeAnim(pub Animation);
++
++impl Default for WindowMinimizeAnim {
++    fn default() -> Self {
++        Self(Animation {
++            off: false,
++            kind: Kind::Easing(EasingParams {
++                duration_ms: 380,
++                curve: Curve::CubicBezier(0.25, 0., 0.6, 1.),
++            }),
++        })
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct HorizontalViewMovementAnim(pub Animation);
+ 
+@@ -477,6 +500,21 @@
+ where
+     S: knuffel::traits::ErrorSpan,
+ {
++    fn decode_node(
++        node: &knuffel::ast::SpannedNode<S>,
++        ctx: &mut knuffel::decode::Context<S>,
++    ) -> Result<Self, DecodeError<S>> {
++        let default = Self::default().0;
++        Ok(Self(Animation::decode_node(node, ctx, default, |_, _| {
++            Ok(false)
++        })?))
++    }
++}
++
++impl<S> knuffel::Decode<S> for WindowMinimizeAnim
++where
++    S: knuffel::traits::ErrorSpan,
++{
+     fn decode_node(
+         node: &knuffel::ast::SpannedNode<S>,
+         ctx: &mut knuffel::decode::Context<S>,
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1555,6 +1555,22 @@
+                     },
+                     custom_shader: None,
+                 },
++                window_minimize: WindowMinimizeAnim(
++                    Animation {
++                        off: false,
++                        kind: Easing(
++                            EasingParams {
++                                duration_ms: 380,
++                                curve: CubicBezier(
++                                    0.25,
++                                    0.0,
++                                    0.6,
++                                    1.0,
++                                ),
++                            },
++                        ),
++                    },
++                ),
+                 horizontal_view_movement: HorizontalViewMovementAnim(
+                     Animation {
+                         off: false,
+diff --git a/src/layout/closing_window.rs b/src/layout/closing_window.rs
+--- a/src/layout/closing_window.rs
++++ b/src/layout/closing_window.rs
+@@ -161,6 +161,14 @@
+         })
+     }
+ 
++    /// Plays on `anim` instead (minimizing has its own timing).
++    pub fn set_anim(&mut self, anim: Animation) {
++        match &mut self.anim_state {
++            AnimationState::Waiting { anim: waiting, .. } => *waiting = anim,
++            AnimationState::Animating(running) => *running = anim,
++        }
++    }
++
+     pub fn advance_animations(&mut self) {
+         match &mut self.anim_state {
+             AnimationState::Waiting { blocker, anim } => {
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -528,8 +528,10 @@
+         self.tiles[idx].window_mut().set_minimized(true);
+         // The animation just started for it, in the effect asked for.
+         if self.options.animations.minimize_genie {
++            let anim = Animation::new(self.clock.clone(), 0., 1., 0., self.options.animations.window_minimize.0);
+             if let Some(closing) = self.closing_windows.last_mut() {
+                 closing.genie = true;
++                closing.set_anim(anim);
+             }
+         }
+         if self.active_window_id.as_ref() == Some(id) {
+@@ -551,8 +553,10 @@
+         if !self.minimize_window(id) {
+             return false;
+         }
++        let anim = Animation::new(self.clock.clone(), 0., 1., 0., self.options.animations.window_close.anim);
+         if let Some(closing) = self.closing_windows.last_mut() {
+             closing.genie = false;
++            closing.set_anim(anim);
+         }
+         let idx = self.idx_of(id).unwrap();
+         self.tiles[idx].hidden = true;

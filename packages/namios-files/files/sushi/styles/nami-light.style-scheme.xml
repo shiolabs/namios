@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Code colours in Quick Look. -->
+<style-scheme id="nami-light" name="namiOS light" version="1.0">
+  <author>namiOS</author>
+  <description>namiOS's colours for code, light</description>
+  <color name="text" value="#18181b"/>
+  <color name="ground" value="#ffffff"/>
+  <color name="faint" value="#a1a1aa"/>
+  <color name="comment" value="#8b8b93"/>
+  <color name="slate" value="#45577a"/>
+  <color name="deep" value="#2a3650"/>
+  <color name="soft" value="#eef2f8"/>
+  <color name="green" value="#4f7a5a"/>
+  <color name="violet" value="#6c5a8a"/>
+  <color name="teal" value="#3f6f78"/>
+  <style name="text" foreground="text" background="ground"/>
+  <style name="selection" foreground="text" background="#d5dceb"/>
+  <style name="cursor" foreground="slate"/>
+  <style name="current-line" background="#f7f8fa"/>
+  <style name="line-numbers" foreground="faint" background="ground"/>
+  <style name="current-line-number" background="ground"/>
+  <style name="bracket-match" foreground="deep" background="soft" bold="true"/>
+  <style name="bracket-mismatch" foreground="#ffffff" background="#b3443c"/>
+  <style name="search-match" background="soft"/>
+  <style name="def:comment" foreground="comment" italic="true"/>
+  <style name="def:shebang" foreground="comment" bold="true"/>
+  <style name="def:doc-comment-element" italic="true"/>
+  <style name="def:constant" foreground="violet"/>
+  <style name="def:special-constant" foreground="violet"/>
+  <style name="def:floating-point" foreground="violet"/>
+  <style name="def:decimal" foreground="violet"/>
+  <style name="def:base-n-integer" foreground="violet"/>
+  <style name="def:boolean" foreground="violet"/>
+  <style name="def:string" foreground="green"/>
+  <style name="def:special-char" foreground="teal"/>
+  <style name="def:function" foreground="slate"/>
+  <style name="def:identifier" foreground="text"/>
+  <style name="def:statement" foreground="deep" bold="true"/>
+  <style name="def:keyword" foreground="deep" bold="true"/>
+  <style name="def:type" foreground="slate" bold="true"/>
+  <style name="def:preprocessor" foreground="teal"/>
+  <style name="def:error" foreground="#ffffff" background="#b3443c"/>
+  <style name="def:note" foreground="slate" bold="true"/>
+  <style name="def:underlined" italic="true" underline="true"/>
+  <style name="def:emphasis" italic="true"/>
+  <style name="def:strong-emphasis" bold="true"/>
+  <style name="def:heading" foreground="deep" bold="true"/>
+  <style name="def:link-text" foreground="slate"/>
+  <style name="def:link-destination" foreground="slate" underline="true"/>
+  <style name="def:inline-code" foreground="teal"/>
+  <style name="def:insertion" foreground="green"/>
+  <style name="def:deletion" foreground="#b3443c"/>
+  <style name="diff:added-line" foreground="green"/>
+  <style name="diff:removed-line" foreground="#b3443c"/>
+  <style name="diff:location" foreground="slate"/>
+</style-scheme>

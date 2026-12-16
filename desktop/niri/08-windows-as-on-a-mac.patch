@@ -1,0 +1,932 @@
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1877,6 +1877,7 @@
+                     scroll_factor: None,
+                     tiled_state: None,
+                     title_bar: None,
++                    title_bar_dark: None,
+                     background_effect: BackgroundEffectRule {
+                         xray: None,
+                         blur: None,
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-config/src/window_rule.rs b/niri-config/src/window_rule.rs
+--- a/niri-config/src/window_rule.rs
++++ b/niri-config/src/window_rule.rs
+@@ -77,6 +77,10 @@
+     pub tiled_state: Option<bool>,
+     #[knuffel(child, unwrap(argument))]
+     pub title_bar: Option<bool>,
++    /// The title bar niri draws: dark (true) or light (false) whatever the desktop is, to match
++    /// an app that's always one or the other (a terminal).
++    #[knuffel(child, unwrap(argument))]
++    pub title_bar_dark: Option<bool>,
+     #[knuffel(child, default)]
+     pub background_effect: BackgroundEffectRule,
+     #[knuffel(child, default)]
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -1444,6 +1444,10 @@
+     /// the distance from the corner of the black backdrop to the corner of the (centered) window
+     /// contents.
+     pub window_offset_in_tile: (f64, f64),
++    /// Where a floating window is among the floating windows on its workspace, from the front
++    /// (0 is in front of them all). (namiOS's.)
++    #[serde(default)]
++    pub floating_stack_index: Option<usize>,
+ }
+ 
+ /// Output configuration change result.
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -861,6 +861,9 @@
+                 let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
+                 let window = window.map(|(_, m)| m.window.clone());
+                 if let Some(window) = window {
++                    // As on a Mac, going to an app (the switcher, the dock) brings up its windows
++                    // that float, and only those; this one in front.
++                    self.niri.layout.raise_app_of(&window);
+                     self.focus_window(&window);
+                 }
+             }
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/ipc/client.rs b/src/ipc/client.rs
+--- a/src/ipc/client.rs
++++ b/src/ipc/client.rs
+@@ -709,6 +709,7 @@
+         window_size,
+         tile_pos_in_workspace_view,
+         window_offset_in_tile,
++        ..
+     } = window.layout;
+ 
+     println!("  Layout:");
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/floating.rs b/src/layout/floating.rs
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -31,6 +31,12 @@
+ /// By how many logical pixels the directional move commands move floating windows.
+ pub const DIRECTIONAL_MOVE_PX: f64 = 50.;
+ 
++/// How far a zoomed window stays clear of a dock beside it or below it.
++const ZOOM_CLEAR: f64 = 6.;
++
++/// How far down and right a new window opens from the last of its app's.
++const CASCADE: f64 = 28.;
++
+ /// Space for floating windows.
+ #[derive(Debug)]
+ pub struct FloatingSpace<W: LayoutElement> {
+@@ -252,6 +258,12 @@
+         let clear: Vec<(bool, bool)> = self.data.iter().map(|d| {
+             (d.logical_pos.x + d.size.w <= before.loc.x + before.size.w + 0.5, d.logical_pos.y + d.size.h <= before.loc.y + before.size.h + 0.5)
+         }).collect();
++        // The screen's scale changed (Displays in Settings): each window keeps its part of the
++        // screen, as big on it as it was, its contents bigger or smaller in it.
++        let rescale = (self.scale - scale).abs() > 1e-6
++            && self.view_size.w > 0.
++            && self.view_size.h > 0.;
++        let factor = (view_size.w / self.view_size.w.max(1.), view_size.h / self.view_size.h.max(1.));
+         for (tile, data) in zip(&mut self.tiles, &mut self.data) {
+             tile.update_config(view_size, scale, options.clone());
+             data.update(tile);
+@@ -263,9 +275,64 @@
+         self.scale = scale;
+         self.options = options;
+ 
+-        if before != working_area {
++        if rescale {
++            for idx in 0..self.tiles.len() {
++                let id = self.tiles[idx].window().id().clone();
++                if self.is_tiled_id(&id) {
++                    continue;
++                }
++                let zoomed = self.is_zoomed(&id);
++                let tile = &mut self.tiles[idx];
++                let by = |size: Size<i32, Logical>| {
++                    Size::<i32, Logical>::from((
++                        (f64::from(size.w) * factor.0).round() as i32,
++                        (f64::from(size.h) * factor.1).round() as i32,
++                    ))
++                };
++                if let Some((size, pos)) = tile.zoomed_from {
++                    tile.zoomed_from = Some((by(size), pos));
++                }
++                if zoomed {
++                    continue;
++                }
++                // (No bigger than the room there is now.)
++                let area = working_area;
++                let tile_size = tile.tile_size();
++                let w = tile.window_width_for_tile_width(f64::min(tile_size.w * factor.0, area.size.w));
++                let h = tile.window_height_for_tile_height(f64::min(tile_size.h * factor.1, area.size.h));
++                let (min, max) = (tile.window().min_size(), tile.window().max_size());
++                let size = Size::from((
++                    ensure_min_max_size(w.round() as i32, min.w, max.w),
++                    ensure_min_max_size(h.round() as i32, min.h, max.h),
++                ));
++                tile.window_mut().request_size_once(size, false);
++                // Clear of the dock and the bar as it was, at the size it's going to be.
++                let new = Size::<f64, Logical>::from((
++                    tile.tile_width_for_window_width(f64::from(size.w)),
++                    tile.tile_height_for_window_height(f64::from(size.h)),
++                ));
++                let (x, y) = clear[idx];
++                let data = &mut self.data[idx];
++                let mut pos = data.logical_pos;
++                let (right, bottom) = (area.loc.x + area.size.w, area.loc.y + area.size.h);
++                if x && pos.x + new.w > right + 0.5 {
++                    pos.x = f64::max(right - new.w, area.loc.x);
++                }
++                if y && pos.y + new.h > bottom + 0.5 {
++                    pos.y = f64::max(bottom - new.h, area.loc.y);
++                }
++                data.set_logical_pos(pos);
++            }
++        }
++
++        if before != working_area || rescale {
+             for (idx, (x, y)) in clear.into_iter().enumerate() {
+-                if !self.is_tiled_id(&self.tiles[idx].window().id().clone()) {
++                let id = self.tiles[idx].window().id().clone();
++                if self.is_zoomed(&id) {
++                    // Zoomed: the room there is now.
++                    self.zoom_tile(idx, false);
++                } else if !self.is_tiled_id(&id) && !rescale {
++                    // (Rescaled ones are put clear of them above, at their new size.)
+                     self.keep_clear(idx, x, y);
+                 }
+             }
+@@ -362,7 +429,7 @@
+         let scale = self.scale;
+         // (Minimized ones too: they're still windows.)
+         let offsets = self.data.iter().map(|d| d.logical_pos);
+-        zip(&self.tiles, offsets).map(move |(tile, offset)| {
++        zip(&self.tiles, offsets).enumerate().map(move |(idx, (tile, offset))| {
+             // Do not include animated render offset here to avoid IPC spam.
+             let pos = offset;
+             // Round to physical pixels.
+@@ -370,6 +437,7 @@
+ 
+             let layout = WindowLayout {
+                 tile_pos_in_workspace_view: Some(pos.into()),
++                floating_stack_index: Some(idx),
+                 ..tile.ipc_layout_template()
+             };
+             (tile, layout)
+@@ -533,14 +601,41 @@
+ 
+         tile.title_bar_allowed = true;
+         let pos = self.stored_or_default_tile_pos(&tile).unwrap_or_else(|| {
+-            // Down and to the right of a window already there, so both show.
+-            let mut pos = center_preferring_top_left_in_area(self.working_area, tile.tile_size());
++            // As on a Mac: down and to the right of the last of its app's windows (the one in
++            // front), back up to the top when there's no room for it lower; the first of an app's
++            // in the middle.
++            let size = tile.tile_size();
++            let area = self.working_area;
++            let app = tile.window().app_id();
++            let last = app.as_ref().and_then(|app| {
++                zip(&self.tiles, &self.data)
++                    .find(|(other, _)| {
++                        !other.minimized
++                            && !self.is_tiled_id(other.window().id())
++                            && other.window().app_id().as_ref() == Some(app)
++                    })
++                    .map(|(_, data)| data.logical_pos)
++            });
++            let mut pos = match last {
++                Some(last) => {
++                    let mut pos = last + Point::from((CASCADE, CASCADE));
++                    if pos.y + size.h > area.loc.y + area.size.h + 0.5 {
++                        pos.y = area.loc.y;
++                    }
++                    if pos.x + size.w > area.loc.x + area.size.w + 0.5 {
++                        pos.x = area.loc.x;
++                    }
++                    pos
++                }
++                None => center_preferring_top_left_in_area(area, size),
++            };
++            // And not right on another window, so both show.
+             while self.data.iter().any(|d| {
+                 let other = d.logical_pos;
+                 (other.x - pos.x).abs() < 8. && (other.y - pos.y).abs() < 8.
+             }) {
+-                pos.x += 28.;
+-                pos.y += 28.;
++                pos.x += CASCADE;
++                pos.y += CASCADE;
+             }
+             pos
+         });
+@@ -560,6 +655,22 @@
+         self.dwindle_sort_below();
+     }
+ 
++    /// A new window that asks to open maximized: zoomed (back from that, it's asked to choose
++    /// its own size, in the middle).
++    pub fn add_tile_zoomed(&mut self, tile: Tile<W>, activate: bool) {
++        let id = tile.window().id().clone();
++        self.add_tile(tile, activate);
++        let Some(idx) = self.idx_of(&id) else {
++            return;
++        };
++        if self.is_tiled_id(&id) {
++            return;
++        }
++        let pos = self.data[idx].pos;
++        self.tiles[idx].zoomed_from = Some((Size::default(), pos));
++        self.zoom_tile(idx, false);
++    }
++
+     pub fn add_tile_above(&mut self, above: &W::Id, mut tile: Tile<W>, activate: bool) {
+         let idx = self.idx_of(above).unwrap();
+ 
+@@ -722,6 +833,26 @@
+         true
+     }
+ 
++    /// Brings this window's app's windows (those that float and show) up in front of the others,
++    /// as they were among themselves, when the app is activated.
++    pub fn raise_app_of(&mut self, id: &W::Id) {
++        let Some(app) = self.idx_of(id).and_then(|idx| self.tiles[idx].window().app_id()) else {
++            return;
++        };
++        let mut to = 0;
++        for idx in 0..self.tiles.len() {
++            let tile = &self.tiles[idx];
++            if !tile.minimized
++                && !self.is_tiled_id(tile.window().id())
++                && tile.window().app_id().as_deref() == Some(app.as_str())
++            {
++                self.raise_window(idx, to);
++                to += 1;
++            }
++        }
++        self.dwindle_sort_below();
++    }
++
+     fn raise_window(&mut self, from_idx: usize, to_idx: usize) {
+         assert!(to_idx <= from_idx);
+ 
+@@ -1162,6 +1293,96 @@
+         self.move_to(idx, pos, animate);
+     }
+ 
++    /// The room a zoomed window fills: the working area (below the bar), a little
++    /// clear of a dock beside or below it.
++    fn zoom_area(&self) -> Rectangle<f64, Logical> {
++        let area = self.working_area;
++        let view = self.view_size;
++        let (mut left, mut top) = (area.loc.x, area.loc.y);
++        let (mut right, mut bottom) = (area.loc.x + area.size.w, area.loc.y + area.size.h);
++        if left > 0.5 {
++            left += ZOOM_CLEAR;
++        }
++        if right < view.w - 0.5 {
++            right -= ZOOM_CLEAR;
++        }
++        if bottom < view.h - 0.5 {
++            bottom -= ZOOM_CLEAR;
++        }
++        let round = |v: f64| (v * self.scale).round() / self.scale;
++        (left, top, right, bottom) = (round(left), round(top), round(right), round(bottom));
++        Rectangle::new(
++            Point::from((left, top)),
++            Size::from(((right - left).max(1.), (bottom - top).max(1.))),
++        )
++    }
++
++    /// Whether this floating window is zoomed (maximized, in its place among the others).
++    pub fn is_zoomed(&self, id: &W::Id) -> bool {
++        self.idx_of(id).is_some_and(|idx| {
++            let tile = &self.tiles[idx];
++            tile.zoomed_from.is_some() && tile.window().pending_sizing_mode().is_maximized()
++        })
++    }
++
++    /// Zooms a floating window: it fills the room between the bar
++    /// and the dock, and stays a floating window where it is among the others (unlike niri's
++    /// maximize, which takes it out to tile). Again, and it's back where it was, as big.
++    pub fn set_zoomed(&mut self, id: &W::Id, zoom: bool, animate: bool) {
++        let Some(idx) = self.idx_of(id) else {
++            return;
++        };
++        if self.is_tiled_id(id) || self.is_zoomed(id) == zoom {
++            return;
++        }
++        if zoom {
++            let pos = self.data[idx].pos;
++            let tile = &mut self.tiles[idx];
++            let size = tile.window().expected_size().unwrap_or_else(|| tile.window().size());
++            tile.zoomed_from = Some((size, pos));
++            // (Snapped before: zoomed now, and back from that.)
++            tile.size_before_snap = None;
++            tile.pos_before_snap = None;
++            self.zoom_tile(idx, animate);
++        } else {
++            let tile = &mut self.tiles[idx];
++            let Some((mut size, pos)) = tile.zoomed_from.take() else {
++                return;
++            };
++            // (Opened zoomed: most of the room, in the middle.)
++            let fresh = size.w <= 0 || size.h <= 0;
++            if fresh {
++                let area = self.working_area.size;
++                size = Size::from((
++                    tile.window_width_for_tile_width(area.w * 0.7).round() as i32,
++                    tile.window_height_for_tile_height(area.h * 0.75).round() as i32,
++                ));
++            }
++            let (min, max) = (tile.window().min_size(), tile.window().max_size());
++            size.w = ensure_min_max_size(size.w, min.w, max.w);
++            size.h = ensure_min_max_size(size.h, min.h, max.h);
++            tile.window_mut().request_size_once(size, animate);
++            let tile_size = Size::from((
++                tile.tile_width_for_window_width(f64::from(size.w)),
++                tile.tile_height_for_window_height(f64::from(size.h)),
++            ));
++            let pos = if fresh {
++                center_preferring_top_left_in_area(self.working_area, tile_size)
++            } else {
++                self.scale_by_working_area(pos)
++            };
++            let pos = self.clamp_within_working_area(pos, tile_size);
++            self.move_to(idx, pos, animate);
++        }
++    }
++
++    /// A zoomed window, to the room there is now.
++    fn zoom_tile(&mut self, idx: usize, animate: bool) {
++        let area = self.zoom_area();
++        self.tiles[idx].request_maximized(area.size, animate, None);
++        self.move_to(idx, area.loc, animate);
++    }
++
+     /// Takes this area (`None`: back as it was). (`toggle`: already in it, back too.)
+     pub fn snap_window(
+         &mut self,
+@@ -2134,10 +2355,12 @@
+                 assert!(idx < self.options.layout.preset_window_heights.len());
+             }
+ 
+-            assert_eq!(
+-                tile.window().pending_sizing_mode(),
+-                SizingMode::Normal,
+-                "floating windows cannot be maximized or fullscreen"
++            // (namiOS's: a zoomed one is maximized, floating.)
++            let mode = tile.window().pending_sizing_mode();
++            assert!(
++                mode == SizingMode::Normal
++                    || (mode == SizingMode::Maximized && tile.zoomed_from.is_some()),
++                "floating windows cannot be fullscreen, nor maximized unless zoomed"
+             );
+ 
+             data.verify_invariants();
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/mod.rs b/src/layout/mod.rs
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -326,6 +326,11 @@
+         String::new()
+     }
+ 
++    /// The window's app, for where a new one opens (down from the last of the same app's).
++    fn app_id(&self) -> Option<String> {
++        None
++    }
++
+     /// The part of its title bar the pointer is over.
+     fn title_bar_hover(&self) -> Option<TitleBarPart> {
+         None
+@@ -1563,6 +1568,17 @@
+             }
+         }
+     }
++
++    /// Brings this window's app's floating windows up in front of the others, as they were among
++    /// themselves.
++    pub fn raise_app_of(&mut self, window: &W::Id) {
++        for ws in self.workspaces_mut() {
++            if ws.has_window(window) {
++                ws.raise_app_of(window);
++                return;
++            }
++        }
++    }
+ 
+     pub fn activate_window_without_raising(&mut self, window: &W::Id) {
+         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/tests/floating_mac.rs b/src/layout/tests/floating_mac.rs
+--- a/src/layout/tests/floating_mac.rs
++++ b/src/layout/tests/floating_mac.rs
+@@ -0,0 +1,199 @@
++//! namiOS's Floating: zoom keeps a window floating in its place among the
++//! others, going to an app brings up its windows only, a new window opens down from the last of
++//! its app's, and a new scale keeps each window's part of the screen.
++
++use super::*;
++
++fn floating(id: usize, w: i32, h: i32) -> Op {
++    let mut params = TestWindowParams::new(id);
++    params.is_floating = true;
++    params.bbox = Rectangle::from_size(Size::from((w, h)));
++    Op::AddWindow { params }
++}
++
++/// The floating windows, front to back.
++fn order(layout: &Layout<TestWindow>) -> Vec<usize> {
++    let ws = layout.active_workspace().unwrap();
++    ws.floating().tiles().map(|tile| tile.window().0.id).collect()
++}
++
++/// A window's place and size (as asked of it, or as it is).
++fn place(layout: &Layout<TestWindow>, id: usize) -> (i32, i32, i32, i32) {
++    let ws = layout.active_workspace().unwrap();
++    let (tile, pos) = ws
++        .floating()
++        .tiles_with_offsets()
++        .find(|(tile, _)| tile.window().0.id == id)
++        .unwrap();
++    let size = tile.window().requested_size().unwrap_or_else(|| tile.window().size());
++    (pos.x.round() as i32, pos.y.round() as i32, size.w, size.h)
++}
++
++#[test]
++fn zoom_stays_floating_in_its_place() {
++    let ops = [
++        Op::AddOutput(1),
++        floating(1, 400, 300),
++        floating(3, 400, 300),
++        Op::Communicate(1),
++        Op::Communicate(3),
++        Op::FocusWindow(1),
++    ];
++    let mut layout = check_ops(ops);
++    assert_eq!(order(&layout), [1, 3]);
++    let before = place(&layout, 1);
++
++    // Zoomed: still floating, in front where it was, filling the screen (1280×720, no bar here).
++    check_ops_on_layout(
++        &mut layout,
++        [Op::MaximizeWindowToEdges { id: Some(1) }, Op::Communicate(1)],
++    );
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().tiles().next().is_none());
++    assert!(ws.floating().is_zoomed(&1));
++    assert_eq!(place(&layout, 1), (0, 0, 1280, 720));
++    assert_eq!(order(&layout), [1, 3]);
++
++    // Another one focused comes up over it, and only that one; and back.
++    check_ops_on_layout(&mut layout, [Op::FocusWindow(3)]);
++    assert_eq!(order(&layout), [3, 1]);
++    assert!(layout.active_workspace().unwrap().floating().is_zoomed(&1));
++    check_ops_on_layout(&mut layout, [Op::FocusWindow(1)]);
++    assert_eq!(order(&layout), [1, 3]);
++
++    // Again: back where it was, as big.
++    check_ops_on_layout(
++        &mut layout,
++        [Op::MaximizeWindowToEdges { id: Some(1) }, Op::Communicate(1)],
++    );
++    assert!(!layout.active_workspace().unwrap().floating().is_zoomed(&1));
++    assert_eq!(place(&layout, 1), before);
++}
++
++#[test]
++fn going_to_an_app_brings_up_its_windows_only() {
++    // 1 and 2 are one app's, 3 and 4 another's.
++    let ops = [
++        Op::AddOutput(1),
++        floating(1, 300, 200),
++        floating(3, 300, 200),
++        floating(2, 300, 200),
++        floating(4, 300, 200),
++    ];
++    let mut layout = check_ops(ops);
++    assert_eq!(order(&layout), [4, 2, 3, 1]);
++
++    // To 3: its app's two in front, 3 first; the other app's behind as they were.
++    layout.raise_app_of(&3);
++    check_ops_on_layout(&mut layout, [Op::FocusWindow(3)]);
++    assert_eq!(order(&layout), [3, 4, 2, 1]);
++
++    // To 1: its app's.
++    layout.raise_app_of(&1);
++    check_ops_on_layout(&mut layout, [Op::FocusWindow(1)]);
++    assert_eq!(order(&layout), [1, 2, 3, 4]);
++
++    // A click (activating one window): that one only.
++    check_ops_on_layout(&mut layout, [Op::FocusWindow(4)]);
++    assert_eq!(order(&layout), [4, 1, 2, 3]);
++}
++
++#[test]
++fn a_new_window_opens_down_from_its_apps_last() {
++    let ops = [
++        Op::AddOutput(1),
++        floating(1, 400, 300),
++        Op::Communicate(1),
++        floating(2, 400, 300),
++        Op::Communicate(2),
++        floating(3, 400, 300),
++        Op::Communicate(3),
++    ];
++    let layout = check_ops(ops);
++    let (x1, y1, _, _) = place(&layout, 1);
++    // The first in the middle.
++    assert_eq!((x1, y1), (440, 210));
++    // The same app's next: down and to the right of it.
++    let (x2, y2, _, _) = place(&layout, 2);
++    assert_eq!((x2, y2), (x1 + 28, y1 + 28));
++    // Another app's first: in the middle, but not right on one there.
++    let (x3, y3, _, _) = place(&layout, 3);
++    assert!((x3, y3) != (x1, y1) && (x3, y3) != (x2, y2), "{x3},{y3}");
++}
++
++#[test]
++fn a_new_window_with_no_room_lower_goes_back_up() {
++    let ops = [
++        Op::AddOutput(1),
++        floating(1, 400, 690),
++        Op::Communicate(1),
++        floating(2, 400, 690),
++        Op::Communicate(2),
++    ];
++    let layout = check_ops(ops);
++    let (x1, y1, _, _) = place(&layout, 1);
++    assert_eq!(y1, 15);
++    let (x2, y2, _, _) = place(&layout, 2);
++    assert_eq!((x2, y2), (x1 + 28, 0));
++}
++
++#[test]
++fn a_new_scale_keeps_each_windows_part_of_the_screen() {
++    let ops = [
++        Op::AddScaledOutput {
++            id: 1,
++            scale: 2.,
++            layout_config: None,
++        },
++        floating(1, 320, 180),
++        Op::Communicate(1),
++        floating(3, 200, 100),
++        Op::Communicate(3),
++        Op::MaximizeWindowToEdges { id: Some(3) },
++        Op::Communicate(3),
++    ];
++    let mut layout = check_ops(ops);
++    // 640×360 at 2×: the zoomed one fills it.
++    assert_eq!(place(&layout, 3), (0, 0, 640, 360));
++
++    // 1×: 1280×720, each twice as big, the zoomed one filling it still.
++    let output = layout.outputs().next().unwrap().clone();
++    output.change_current_state(None, None, Some(smithay::output::Scale::Fractional(1.)), None);
++    smithay::desktop::layer_map_for_output(&output).arrange();
++    layout.update_output_size(&output);
++    check_ops_on_layout(&mut layout, [Op::Communicate(1), Op::Communicate(3)]);
++    let (_, _, w, h) = place(&layout, 1);
++    assert_eq!((w, h), (640, 360));
++    assert_eq!(place(&layout, 3), (0, 0, 1280, 720));
++
++    // And back from zoomed, as big as it was, for the screen now.
++    check_ops_on_layout(
++        &mut layout,
++        [Op::MaximizeWindowToEdges { id: Some(3) }, Op::Communicate(3)],
++    );
++    let (_, _, w, h) = place(&layout, 3);
++    assert_eq!((w, h), (400, 200));
++}
++
++#[test]
++fn opening_maximized_floats_zoomed() {
++    let mut params = TestWindowParams::new(1);
++    params.is_floating = true;
++    let window = TestWindow::new(params);
++    window.0.pending_sizing_mode.set(SizingMode::Maximized);
++    let mut layout = check_ops([Op::AddOutput(1)]);
++    layout.add_window(window, AddWindowTarget::Auto, None, None, false, true, ActivateWindow::Yes);
++    layout.verify_invariants();
++    check_ops_on_layout(&mut layout, [Op::Communicate(1)]);
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().tiles().next().is_none());
++    assert!(ws.floating().is_zoomed(&1));
++    assert_eq!(place(&layout, 1), (0, 0, 1280, 720));
++
++    // Back from that: most of the screen, in the middle.
++    check_ops_on_layout(
++        &mut layout,
++        [Op::MaximizeWindowToEdges { id: Some(1) }, Op::Communicate(1)],
++    );
++    assert_eq!(place(&layout, 1), (192, 90, 896, 540));
++}
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/tests.rs b/src/layout/tests.rs
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -15,6 +15,7 @@
+ 
+ mod animations;
+ mod dwindle;
++mod floating_mac;
+ mod fullscreen;
+ 
+ impl<W: LayoutElement> Default for Layout<W> {
+@@ -240,6 +241,11 @@
+         self.0.pending_sizing_mode.get()
+     }
+ 
++    // (Two windows to an app: 1 and 2 are one app's, 3 and 4 another's, 5 a third's.)
++    fn app_id(&self) -> Option<String> {
++        Some(format!("app-{}", self.0.id.div_ceil(2)))
++    }
++
+     fn requested_size(&self) -> Option<Size<i32, Logical>> {
+         self.0.requested_size.get()
+     }
+@@ -3548,19 +3554,20 @@
+ 
+     let mut layout = check_ops(ops);
+ 
+-    // Unfullscreening should return the window to the maximized state.
+-    let scrolling = layout.active_workspace().unwrap().scrolling();
+-    assert!(scrolling.tiles().next().is_some());
++    // (namiOS's: zoomed, it floats; full screen, it's back as it was first, floating.)
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().tiles().next().is_none());
++    assert!(!ws.floating().is_zoomed(&1));
+ 
+     let ops = [
+-        // Unmaximize.
++        // Zoomed again.
+         Op::MaximizeWindowToEdges { id: None },
+     ];
+     check_ops_on_layout(&mut layout, ops);
+ 
+-    // Unmaximize should return the window back to floating.
+-    let scrolling = layout.active_workspace().unwrap().scrolling();
+-    assert!(scrolling.tiles().next().is_none());
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().tiles().next().is_none());
++    assert!(ws.floating().is_zoomed(&1));
+ }
+ 
+ fn title_bar_window(id: usize) -> TestWindowParams {
+@@ -3608,13 +3615,13 @@
+     assert_eq!(tile.window_loc().y, bar);
+     assert_eq!(tile.tile_size().h, tile.window_size().h + bar);
+ 
+-    // Zoomed: still a bar, and the window and bar fill the area together.
++    // Zoomed: still floating with a bar, and the window and bar fill the area together.
+     check_ops_on_layout(&mut layout, [Op::MaximizeWindowToEdges { id: None }]);
+     let ws = layout.active_workspace().unwrap();
+-    let tile = ws.scrolling().tiles().next().unwrap();
++    let tile = ws.floating().tiles().next().unwrap();
+     assert_eq!(tile.title_bar_height(), bar);
+     let requested = tile.window().requested_size().unwrap();
+-    assert_eq!(f64::from(requested.h) + bar, ws.scrolling().parent_area().size.h);
++    assert_eq!(f64::from(requested.h) + bar, ws.floating().working_area().size.h);
+ 
+     // Back to floating, then full screen: none.
+     check_ops_on_layout(&mut layout, [Op::MaximizeWindowToEdges { id: None }]);
+@@ -3670,13 +3677,11 @@
+         // Maximize then fullscreen.
+         Op::MaximizeWindowToEdges { id: None },
+         Op::FullscreenWindow(1),
+-        // Unmaximize.
+-        Op::MaximizeWindowToEdges { id: None },
+     ];
+ 
+     let mut layout = check_ops(ops);
+ 
+-    // Unmaximize shouldn't have changed the window state since it's fullscreen.
++    // (namiOS's: zoomed, it went full screen as it was first.)
+     let scrolling = layout.active_workspace().unwrap().scrolling();
+     assert!(scrolling.tiles().next().is_some());
+ 
+@@ -3687,8 +3692,9 @@
+     check_ops_on_layout(&mut layout, ops);
+ 
+     // Unfullscreen should return the window back to floating.
+-    let scrolling = layout.active_workspace().unwrap().scrolling();
+-    assert!(scrolling.tiles().next().is_none());
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().tiles().next().is_none());
++    assert!(!ws.floating().is_zoomed(&1));
+ }
+ 
+ #[test]
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/tile.rs b/src/layout/tile.rs
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -76,6 +76,10 @@
+     /// Where it was dropped, dragged to tile (namiOS's Tiling): it goes there.
+     pub(super) tiling_drop: Option<Point<f64, Logical>>,
+ 
++    /// A floating window zoomed: its size and place from before
++    /// (the place as a part of the working area), to go back to.
++    pub(super) zoomed_from: Option<(Size<i32, Logical>, Point<f64, SizeFrac>)>,
++
+     /// The size that the window should assume when going floating.
+     ///
+     /// This is generally the last size the window had when it was floating. It can be unknown if
+@@ -225,6 +229,7 @@
+             size_before_snap: None,
+             pos_before_snap: None,
+             tiling_drop: None,
++            zoomed_from: None,
+             floating_window_size: None,
+             floating_pos: None,
+             floating_preset_width_idx: None,
+@@ -955,6 +960,7 @@
+             window_size: self.window().size().into(),
+             tile_pos_in_workspace_view: None,
+             window_offset_in_tile: self.window_loc().into(),
++            floating_stack_index: None,
+         }
+     }
+ 
+@@ -1362,6 +1368,7 @@
+                 self.window.title(),
+                 self.is_active,
+                 self.window.title_bar_hover(),
++                self.window.rules().title_bar_dark,
+                 win_alpha,
+             );
+             if let Some(elem) = elem {
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/workspace.rs b/src/layout/workspace.rs
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -642,9 +642,15 @@
+                 let activate = activate.map_smart(|| !self.is_active_pending_fullscreen());
+ 
+                 // If the tile is pending maximized or fullscreen, open it in the scrolling layout
+-                // where it can do that.
+-                if is_floating && tile.window().pending_sizing_mode().is_normal() {
+-                    self.floating.add_tile(tile, activate);
++                // where it can do that. (namiOS's: one that floats opens zoomed and
++                // stays floating.)
++                let mode = tile.window().pending_sizing_mode();
++                if is_floating && (mode.is_normal() || mode.is_maximized()) {
++                    if mode.is_maximized() {
++                        self.floating.add_tile_zoomed(tile, activate);
++                    } else {
++                        self.floating.add_tile(tile, activate);
++                    }
+ 
+                     if activate || self.scrolling.is_empty() {
+                         self.floating_is_active = FloatingActive::Yes;
+@@ -1298,6 +1304,8 @@
+         if self.floating.has_window(window) {
+             if is_fullscreen {
+                 restore_to_floating = true;
++                // (Zoomed: back from full screen as it was first.)
++                self.floating.set_zoomed(window, false, false);
+                 // Tiling: its place is kept for it.
+                 self.floating.keep_place(window);
+                 self.move_window_between_spaces(Some(window));
+@@ -1362,6 +1370,13 @@
+     }
+ 
+     pub fn set_maximized(&mut self, window: &W::Id, maximize: bool) {
++        // A window that floats zooms where it is: it stays floating, in its place
++        // among the others, filling the room between the bar and the dock.
++        if self.floating.has_window(window) && !self.floating.is_tiled(window) {
++            self.floating.set_zoomed(window, maximize, true);
++            return;
++        }
++
+         let mut restore_to_floating = false;
+         if self.floating.has_window(window) {
+             if maximize {
+@@ -1435,6 +1450,10 @@
+         if let Some(col) = self.scrolling.columns().find(|col| col.contains(window)) {
+             current = col.is_pending_maximized();
+         }
++        // (namiOS's: zoomed, floating.)
++        if self.floating.is_zoomed(window) {
++            current = true;
++        }
+ 
+         self.set_maximized(window, !current);
+     }
+@@ -1446,6 +1465,8 @@
+             if let Some(id) = id.cloned().or(active_id) {
+                 if self.floating.has_window(&id) {
+                     let tiled = self.floating.is_tiled(&id);
++                    // (Zoomed: as it was first.)
++                    self.floating.set_zoomed(&id, false, false);
+                     self.floating.set_tiled(&id, !tiled);
+                     return;
+                 }
+@@ -1469,6 +1490,8 @@
+             .map(|(_, pos, _)| pos);
+ 
+         if self.floating.has_window(&id) {
++            // (Zoomed: as it was first.)
++            self.floating.set_zoomed(&id, false, false);
+             let mut removed = self.floating.remove_tile(&id);
+             // It doesn't float now: no title bar (one that's maximized gets it back).
+             removed.tile.title_bar_allowed = false;
+@@ -1936,6 +1959,10 @@
+         true
+     }
+ 
++    pub fn raise_app_of(&mut self, window: &W::Id) {
++        self.floating.raise_app_of(window);
++    }
++
+     pub fn activate_window(&mut self, window: &W::Id) -> bool {
+         if self.floating.activate_window(window) {
+             self.floating_is_active = FloatingActive::Yes;
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/ui/title_bar.rs b/src/ui/title_bar.rs
+--- a/src/ui/title_bar.rs
++++ b/src/ui/title_bar.rs
+@@ -31,7 +31,7 @@
+ const LEFT: f64 = 10.;
+ /// What's around a button that still clicks it.
+ const SLACK: f64 = 3.;
+-const FONT: &str = "Geist Medium 13px";
++const FONT: &str = "Geist Semi-Bold 13px";
+ 
+ /// Whether the desktop is dark now.
+ static DARK: AtomicBool = AtomicBool::new(false);
+@@ -151,6 +151,7 @@
+         title: String,
+         focused: bool,
+         hover: Option<TitleBarPart>,
++        dark: Option<bool>,
+         alpha: f32,
+     ) -> Option<PrimaryGpuTextureRenderElement> {
+         let radius = radius.clamp(0., HEIGHT);
+@@ -166,7 +167,7 @@
+             title,
+             focused,
+             hover,
+-            dark: is_dark(),
++            dark: dark.unwrap_or_else(is_dark),
+         };
+ 
+         let mut drawn = self.drawn.borrow_mut();
+@@ -271,11 +272,12 @@
+ fn draw(renderer: &mut GlesRenderer, look: &Look) -> anyhow::Result<TextureBuffer<GlesTexture>> {
+     let _span = tracy_client::span!("title_bar::draw");
+ 
+-    // namiOS's colours (its theme's panel, ground, line and muted), light and dark.
+-    let (panel, ground, line, muted) = if look.dark {
+-        (0x191d26, 0x13161d, 0x2a3040, 0x9aa2b2)
++    // namiOS's colours (its theme's panel, ground, line and text), light and dark. (The title in
++    // the bar's own text colour, as GTK's header bars have theirs: readable at a glance.)
++    let (panel, ground, line, text) = if look.dark {
++        (0x191d26, 0x13161d, 0x2a3040, 0xe4e6eb)
+     } else {
+-        (0xffffff, 0xfafafa, 0xe4e4e7, 0x71717a)
++        (0xffffff, 0xfafafa, 0xe4e4e7, 0x18181b)
+     };
+     let background = if look.focused { panel } else { ground };
+ 
+@@ -350,7 +352,7 @@
+             let (tw, th) = layout.pixel_size();
+             let x = ((wf - f64::from(tw)) / 2.).max(clear).round();
+             let y = ((bar - f64::from(th)) / 2.).round();
+-            let (r, g, b, a) = rgba(muted, if look.focused { 1. } else { 0.6 });
++            let (r, g, b, a) = rgba(text, if look.focused { 0.85 } else { 0.5 });
+             cr.set_source_rgba(r, g, b, a);
+             cr.move_to(x, y);
+             pangocairo::functions::show_layout(&cr, &layout);
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/window/mapped.rs b/src/window/mapped.rs
+--- a/src/window/mapped.rs
++++ b/src/window/mapped.rs
+@@ -1384,6 +1384,10 @@
+         with_toplevel_role(self.toplevel(), |role| role.title.clone()).unwrap_or_default()
+     }
+ 
++    fn app_id(&self) -> Option<String> {
++        with_toplevel_role(self.toplevel(), |role| role.app_id.clone())
++    }
++
+     fn title_bar_hover(&self) -> Option<TitleBarPart> {
+         self.title_bar_hover.get()
+     }
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/window/mod.rs b/src/window/mod.rs
+--- a/src/window/mod.rs
++++ b/src/window/mod.rs
+@@ -124,6 +124,9 @@
+     /// decorations it asked for.
+     pub title_bar: Option<bool>,
+ 
++    /// Its title bar dark or light, whatever the desktop is.
++    pub title_bar_dark: Option<bool>,
++
+     /// Background effect configuration.
+     pub background_effect: BackgroundEffect,
+ 
+@@ -309,6 +312,9 @@
+                 if let Some(x) = rule.title_bar {
+                     resolved.title_bar = Some(x);
+                 }
++                if let Some(x) = rule.title_bar_dark {
++                    resolved.title_bar_dark = Some(x);
++                }
+ 
+                 resolved
+                     .background_effect

@@ -1,0 +1,1045 @@
+diff --git a/niri-config/src/.lib.rs.pending-snap b/niri-config/src/.lib.rs.pending-snap
+new file mode 100644
+index 0000000..5b10b01
+--- /dev/null
++++ b/niri-config/src/.lib.rs.pending-snap
+@@ -0,0 +1,4 @@
++{"run_id":"1793555703-724115318","line":969,"new":{"module_name":"niri_config__tests","snapshot_name":"parse","metadata":{"source":"niri-config/src/lib.rs","assertion_line":969,"expression":"parsed"},"snapshot":"Config {\n    input: Input {\n        keyboard: Keyboard {\n            xkb: Xkb {\n                rules: \"\",\n                model: \"\",\n                layout: \"us,ru\",\n                variant: \"\",\n                options: Some(\n                    \"grp:win_space_toggle\",\n                ),\n                file: None,\n            },\n            repeat_delay: 600,\n            repeat_rate: 25,\n            track_layout: Window,\n            numlock: false,\n        },\n        touchpad: Touchpad {\n            off: false,\n            tap: true,\n            dwt: true,\n            dwtp: true,\n            drag: Some(\n                true,\n            ),\n            drag_lock: false,\n            natural_scroll: false,\n            click_method: Some(\n                Clickfinger,\n            ),\n            accel_speed: FloatOrInt(\n                0.2,\n            ),\n            accel_profile: Some(\n                Flat,\n            ),\n            scroll_method: Some(\n                TwoFinger,\n            ),\n            scroll_button: Some(\n                272,\n            ),\n            scroll_button_lock: true,\n            tap_button_map: Some(\n                LeftMiddleRight,\n            ),\n            left_handed: false,\n            disabled_on_external_mouse: true,\n            middle_emulation: false,\n            scroll_factor: Some(\n                ScrollFactor {\n                    base: Some(\n                        FloatOrInt(\n                            0.9,\n                        ),\n                    ),\n                    horizontal: None,\n                    vertical: None,\n                },\n            ),\n        },\n        mouse: Mouse {\n            off: false,\n            natural_scroll: true,\n            accel_speed: FloatOrInt(\n                0.4,\n            ),\n            accel_profile: Some(\n                Flat,\n            ),\n            scroll_method: Some(\n                NoScroll,\n            ),\n            scroll_button: Some(\n                273,\n            ),\n            scroll_button_lock: false,\n            left_handed: false,\n            middle_emulation: true,\n            scroll_factor: Some(\n                ScrollFactor {\n                    base: Some(\n                        FloatOrInt(\n                            0.2,\n                        ),\n                    ),\n                    horizontal: None,\n                    vertical: None,\n                },\n            ),\n        },\n        trackpoint: Trackpoint {\n            off: true,\n            natural_scroll: true,\n            accel_speed: FloatOrInt(\n                0.0,\n            ),\n            accel_profile: Some(\n                Flat,\n            ),\n            scroll_method: Some(\n                OnButtonDown,\n            ),\n            scroll_button: Some(\n                274,\n            ),\n            scroll_button_lock: false,\n            left_handed: false,\n            middle_emulation: false,\n        },\n        trackball: Trackball {\n            off: true,\n            natural_scroll: true,\n            accel_speed: FloatOrInt(\n                0.0,\n            ),\n            accel_profile: Some(\n                Flat,\n            ),\n            scroll_method: Some(\n                Edge,\n            ),\n            scroll_button: Some(\n                275,\n            ),\n            scroll_button_lock: true,\n            left_handed: true,\n            middle_emulation: true,\n        },\n        tablet: Tablet {\n            off: false,\n            calibration_matrix: Some(\n                [\n                    1.0,\n                    2.0,\n                    3.0,\n                    4.0,\n                    5.0,\n                    6.0,\n                ],\n            ),\n            map_to_output: Some(\n                \"eDP-1\",\n            ),\n            map_to_focused_output: true,\n            left_handed: false,\n        },\n        touch: Touch {\n            off: false,\n            calibration_matrix: None,\n            map_to_output: Some(\n                \"eDP-1\",\n            ),\n        },\n        disable_power_key_handling: true,\n        warp_mouse_to_focus: Some(\n            WarpMouseToFocus {\n                mode: None,\n            },\n        ),\n        focus_follows_mouse: Some(\n            FocusFollowsMouse {\n                max_scroll_amount: None,\n                off: None,\n            },\n        ),\n        workspace_auto_back_and_forth: true,\n        mod_key: Some(\n            IsoLevel3Shift,\n        ),\n        mod_key_nested: Some(\n            Super,\n        ),\n    },\n    outputs: Outputs(\n        [\n            Output {\n                off: false,\n                name: \"eDP-1\",\n                scale: Some(\n                    FloatOrInt(\n                        2.0,\n                    ),\n                ),\n                transform: Flipped90,\n                position: Some(\n                    Position {\n                        x: 10,\n                        y: 20,\n                    },\n                ),\n                mode: Some(\n                    Mode {\n                        custom: false,\n                        mode: ConfiguredMode {\n                            width: 1920,\n                            height: 1080,\n                            refresh: Some(\n                                144.0,\n                            ),\n                        },\n                    },\n                ),\n                modeline: None,\n                variable_refresh_rate: Some(\n                    Vrr {\n                        on_demand: true,\n                    },\n                ),\n                focus_at_startup: true,\n                background_color: Some(\n                    Color {\n                        r: 0.09803922,\n                        g: 0.09803922,\n                        b: 0.4,\n                        a: 1.0,\n                    },\n                ),\n                backdrop_color: None,\n                hot_corners: Some(\n                    HotCorners {\n                        off: true,\n                        top_left: true,\n                        top_right: true,\n                        bottom_left: true,\n                        bottom_right: true,\n                    },\n                ),\n                layout: None,\n            },\n            Output {\n                off: false,\n                name: \"eDP-2\",\n                scale: None,\n                transform: Normal,\n                position: None,\n                mode: Some(\n                    Mode {\n                        custom: true,\n                        mode: ConfiguredMode {\n                            width: 1920,\n                            height: 1080,\n                            refresh: Some(\n                                144.0,\n                            ),\n                        },\n                    },\n                ),\n                modeline: None,\n                variable_refresh_rate: None,\n                focus_at_startup: false,\n                background_color: None,\n                backdrop_color: None,\n                hot_corners: None,\n                layout: None,\n            },\n            Output {\n                off: false,\n                name: \"eDP-3\",\n                scale: None,\n                transform: Normal,\n                position: None,\n                mode: None,\n                modeline: Some(\n                    Modeline {\n                        clock: 173.0,\n                        hdisplay: 1920,\n                        hsync_start: 2048,\n                        hsync_end: 2248,\n                        htotal: 2576,\n                        vdisplay: 1080,\n                        vsync_start: 1083,\n                        vsync_end: 1088,\n                        vtotal: 1120,\n                        hsync_polarity: NHSync,\n                        vsync_polarity: PVSync,\n                    },\n                ),\n                variable_refresh_rate: None,\n                focus_at_startup: false,\n                background_color: None,\n                backdrop_color: None,\n                hot_corners: None,\n                layout: None,\n            },\n        ],\n    ),\n    spawn_at_startup: [\n        SpawnAtStartup {\n            command: [\n                \"alacritty\",\n                \"-e\",\n                \"fish\",\n            ],\n        },\n    ],\n    spawn_sh_at_startup: [\n        SpawnShAtStartup {\n            command: \"qs -c ~/source/qs/MyAwesomeShell\",\n        },\n    ],\n    layout: Layout {\n        focus_ring: FocusRing {\n            off: false,\n            width: 5.0,\n            active_color: Color {\n                r: 0.0,\n                g: 0.39215687,\n                b: 0.78431374,\n                a: 1.0,\n            },\n            inactive_color: Color {\n                r: 1.0,\n                g: 0.78431374,\n                b: 0.39215687,\n                a: 0.0,\n            },\n            urgent_color: Color {\n                r: 0.60784316,\n                g: 0.0,\n                b: 0.0,\n                a: 1.0,\n            },\n            active_gradient: Some(\n                Gradient {\n                    from: Color {\n                        r: 0.039215688,\n                        g: 0.078431375,\n                        b: 0.11764706,\n                        a: 1.0,\n                    },\n                    to: Color {\n                        r: 0.0,\n                        g: 0.5019608,\n                        b: 1.0,\n                        a: 1.0,\n                    },\n                    angle: 180,\n                    relative_to: WorkspaceView,\n                    in_: GradientInterpolation {\n                        color_space: Srgb,\n                        hue_interpolation: Shorter,\n                    },\n                },\n            ),\n            inactive_gradient: None,\n            urgent_gradient: None,\n        },\n        border: Border {\n            off: false,\n            width: 3.0,\n            active_color: Color {\n                r: 1.0,\n                g: 0.78431374,\n                b: 0.49803922,\n                a: 1.0,\n            },\n            inactive_color: Color {\n                r: 1.0,\n                g: 0.78431374,\n                b: 0.39215687,\n                a: 0.0,\n            },\n            urgent_color: Color {\n                r: 0.60784316,\n                g: 0.0,\n                b: 0.0,\n                a: 1.0,\n            },\n            active_gradient: None,\n            inactive_gradient: None,\n            urgent_gradient: None,\n        },\n        shadow: Shadow {\n            on: false,\n            offset: ShadowOffset {\n                x: FloatOrInt(\n                    10.0,\n                ),\n                y: FloatOrInt(\n                    -20.0,\n                ),\n            },\n            softness: 30.0,\n            spread: 5.0,\n            draw_behind_window: false,\n            color: Color {\n                r: 0.0,\n                g: 0.0,\n                b: 0.0,\n                a: 0.46666667,\n            },\n            inactive_color: None,\n        },\n        tab_indicator: TabIndicator {\n            off: false,\n            hide_when_single_tab: false,\n            place_within_column: false,\n            gap: 5.0,\n            width: 10.0,\n            length: TabIndicatorLength {\n                total_proportion: Some(\n                    0.5,\n                ),\n            },\n            position: Top,\n            gaps_between_tabs: 0.0,\n            corner_radius: 0.0,\n            active_color: None,\n            inactive_color: None,\n            urgent_color: None,\n            active_gradient: None,\n            inactive_gradient: None,\n            urgent_gradient: None,\n        },\n        insert_hint: InsertHint {\n            off: false,\n            color: Color {\n                r: 1.0,\n                g: 0.78431374,\n                b: 0.49803922,\n                a: 1.0,\n            },\n            gradient: Some(\n                Gradient {\n                    from: Color {\n                        r: 0.039215688,\n                        g: 0.078431375,\n                        b: 0.11764706,\n                        a: 1.0,\n                    },\n                    to: Color {\n                        r: 0.0,\n                        g: 0.5019608,\n                        b: 1.0,\n                        a: 1.0,\n                    },\n                    angle: 180,\n                    relative_to: WorkspaceView,\n                    in_: GradientInterpolation {\n                        color_space: Srgb,\n                        hue_interpolation: Shorter,\n                    },\n                },\n            ),\n        },\n        preset_column_widths: [\n            Proportion(\n                0.25,\n            ),\n            Proportion(\n                0.5,\n            ),\n            Fixed(\n                960,\n            ),\n            Fixed(\n                1280,\n            ),\n        ],\n        default_column_width: Some(\n            Proportion(\n                0.25,\n            ),\n        ),\n        preset_window_heights: [\n            Proportion(\n                0.25,\n            ),\n            Proportion(\n                0.5,\n            ),\n            Fixed(\n                960,\n            ),\n            Fixed(\n                1280,\n            ),\n        ],\n        center_focused_column: OnOverflow,\n        always_center_single_column: false,\n        empty_workspace_above_first: false,\n        default_column_display: Tabbed,\n        gaps: 8.0,\n        struts: Struts {\n            left: FloatOrInt(\n                1.0,\n            ),\n            right: FloatOrInt(\n                2.0,\n            ),\n            top: FloatOrInt(\n                3.0,\n            ),\n            bottom: FloatOrInt(\n                0.0,\n            ),\n        },\n        background_color: Color {\n            r: 0.25,\n            g: 0.25,\n            b: 0.25,\n            a: 1.0,\n        },\n    },\n    prefer_no_csd: true,\n    cursor: Cursor {\n        xcursor_theme: \"breeze_cursors\",\n        xcursor_size: 16,\n        hide_when_typing: true,\n        hide_after_inactive_ms: Some(\n            3000,\n        ),\n    },\n    screenshot_path: ScreenshotPath(\n        Some(\n            \"~/Screenshots/screenshot.png\",\n        ),\n    ),\n    clipboard: Clipboard {\n        disable_primary: true,\n    },\n    hotkey_overlay: HotkeyOverlay {\n        skip_at_startup: true,\n        hide_not_bound: false,\n    },\n    config_notification: ConfigNotification {\n        disable_failed: false,\n    },\n    animations: Animations {\n        off: false,\n        slowdown: 2.0,\n        minimize_genie: false,\n        workspace_switch: WorkspaceSwitchAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 1000,\n                        epsilon: 0.0001,\n                    },\n                ),\n            },\n        ),\n        window_open: WindowOpenAnim {\n            anim: Animation {\n                off: true,\n                kind: Easing(\n                    EasingParams {\n                        duration_ms: 150,\n                        curve: EaseOutExpo,\n                    },\n                ),\n            },\n            custom_shader: None,\n        },\n        window_close: WindowCloseAnim {\n            anim: Animation {\n                off: false,\n                kind: Easing(\n                    EasingParams {\n                        duration_ms: 150,\n                        curve: CubicBezier(\n                            0.05,\n                            0.7,\n                            0.1,\n                            1.0,\n                        ),\n                    },\n                ),\n            },\n            custom_shader: None,\n        },\n        horizontal_view_movement: HorizontalViewMovementAnim(\n            Animation {\n                off: false,\n                kind: Easing(\n                    EasingParams {\n                        duration_ms: 100,\n                        curve: EaseOutExpo,\n                    },\n                ),\n            },\n        ),\n        window_movement: WindowMovementAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 800,\n                        epsilon: 0.0001,\n                    },\n                ),\n            },\n        ),\n        window_resize: WindowResizeAnim {\n            anim: Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 800,\n                        epsilon: 0.0001,\n                    },\n                ),\n            },\n            custom_shader: None,\n        },\n        config_notification_open_close: ConfigNotificationOpenCloseAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 0.6,\n                        stiffness: 1000,\n                        epsilon: 0.001,\n                    },\n                ),\n            },\n        ),\n        exit_confirmation_open_close: ExitConfirmationOpenCloseAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 0.6,\n                        stiffness: 500,\n                        epsilon: 0.01,\n                    },\n                ),\n            },\n        ),\n        screenshot_ui_open: ScreenshotUiOpenAnim(\n            Animation {\n                off: false,\n                kind: Easing(\n                    EasingParams {\n                        duration_ms: 200,\n                        curve: EaseOutQuad,\n                    },\n                ),\n            },\n        ),\n        overview_open_close: OverviewOpenCloseAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 800,\n                        epsilon: 0.0001,\n                    },\n                ),\n            },\n        ),\n        recent_windows_close: RecentWindowsCloseAnim(\n            Animation {\n                off: true,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 800,\n                        epsilon: 0.001,\n                    },\n                ),\n            },\n        ),\n    },\n    blur: Blur {\n        off: false,\n        passes: 3,\n        offset: 3.0,\n        noise: 0.02,\n        saturation: 1.5,\n    },\n    gestures: Gestures {\n        dnd_edge_view_scroll: DndEdgeViewScroll {\n            trigger_width: 10.0,\n            delay_ms: 100,\n            max_speed: 50.0,\n        },\n        dnd_edge_workspace_switch: DndEdgeWorkspaceSwitch {\n            trigger_height: 50.0,\n            delay_ms: 100,\n            max_speed: 1500.0,\n        },\n        hot_corners: HotCorners {\n            off: false,\n            top_left: false,\n            top_right: false,\n            bottom_left: false,\n            bottom_right: false,\n        },\n    },\n    overview: Overview {\n        zoom: 0.5,\n        backdrop_color: Color {\n            r: 0.15,\n            g: 0.15,\n            b: 0.15,\n            a: 1.0,\n        },\n        workspace_shadow: WorkspaceShadow {\n            off: false,\n            offset: ShadowOffset {\n                x: FloatOrInt(\n                    0.0,\n                ),\n                y: FloatOrInt(\n                    10.0,\n                ),\n            },\n            softness: 40.0,\n            spread: 10.0,\n            color: Color {\n                r: 0.0,\n                g: 0.0,\n                b: 0.0,\n                a: 0.3137255,\n            },\n        },\n    },\n    environment: Environment(\n        [\n            EnvironmentVariable {\n                name: \"QT_QPA_PLATFORM\",\n                value: Some(\n                    \"wayland\",\n                ),\n            },\n            EnvironmentVariable {\n                name: \"DISPLAY\",\n                value: None,\n            },\n        ],\n    ),\n    xwayland_satellite: XwaylandSatellite {\n        off: false,\n        path: \"xwayland-satellite\",\n    },\n    window_rules: [\n        WindowRule {\n            matches: [\n                Match {\n                    app_id: Some(\n                        RegexEq(\n                            Regex(\n                                \".*alacritty\",\n                            ),\n                        ),\n                    ),\n                    title: None,\n                    is_active: None,\n                    is_focused: None,\n                    is_active_in_column: None,\n                    is_floating: None,\n                    is_window_cast_target: None,\n                    is_urgent: None,\n                    at_startup: None,\n                },\n            ],\n            excludes: [\n                Match {\n                    app_id: None,\n                    title: Some(\n                        RegexEq(\n                            Regex(\n                                \"~\",\n                            ),\n                        ),\n                    ),\n                    is_active: None,\n                    is_focused: None,\n                    is_active_in_column: None,\n                    is_floating: None,\n                    is_window_cast_target: None,\n                    is_urgent: None,\n                    at_startup: None,\n                },\n                Match {\n                    app_id: None,\n                    title: None,\n                    is_active: Some(\n                        true,\n                    ),\n                    is_focused: Some(\n                        false,\n                    ),\n                    is_active_in_column: None,\n                    is_floating: None,\n                    is_window_cast_target: None,\n                    is_urgent: None,\n                    at_startup: None,\n                },\n            ],\n            default_column_width: None,\n            default_window_height: Some(\n                DefaultPresetSize(\n                    Some(\n                        Fixed(\n                            500,\n                        ),\n                    ),\n                ),\n            ),\n            open_on_output: Some(\n                \"eDP-1\",\n            ),\n            open_on_workspace: None,\n            open_maximized: Some(\n                true,\n            ),\n            open_maximized_to_edges: None,\n            open_fullscreen: Some(\n                false,\n            ),\n            open_floating: Some(\n                false,\n            ),\n            open_focused: Some(\n                true,\n            ),\n            min_width: None,\n            min_height: None,\n            max_width: None,\n            max_height: None,\n            focus_ring: BorderRule {\n                off: true,\n                on: false,\n                width: Some(\n                    FloatOrInt(\n                        3.0,\n                    ),\n                ),\n                active_color: None,\n                inactive_color: None,\n                urgent_color: None,\n                active_gradient: None,\n                inactive_gradient: None,\n                urgent_gradient: None,\n            },\n            border: BorderRule {\n                off: false,\n                on: true,\n                width: Some(\n                    FloatOrInt(\n                        8.5,\n                    ),\n                ),\n                active_color: None,\n                inactive_color: None,\n                urgent_color: None,\n                active_gradient: None,\n                inactive_gradient: None,\n                urgent_gradient: None,\n            },\n            shadow: ShadowRule {\n                off: false,\n                on: false,\n                offset: None,\n                softness: None,\n                spread: None,\n                draw_behind_window: None,\n                color: None,\n                inactive_color: None,\n            },\n            tab_indicator: TabIndicatorRule {\n                active_color: Some(\n                    Color {\n                        r: 1.0,\n                        g: 0.0,\n                        b: 0.0,\n                        a: 1.0,\n                    },\n                ),\n                inactive_color: None,\n                urgent_color: None,\n                active_gradient: None,\n                inactive_gradient: None,\n                urgent_gradient: None,\n            },\n            draw_border_with_background: None,\n            opacity: None,\n            geometry_corner_radius: None,\n            clip_to_geometry: None,\n            baba_is_float: None,\n            block_out_from: None,\n            variable_refresh_rate: None,\n            default_column_display: Some(\n                Tabbed,\n            ),\n            default_floating_position: Some(\n                FloatingPosition {\n                    x: FloatOrInt(\n                        100.0,\n                    ),\n                    y: FloatOrInt(\n                        -200.0,\n                    ),\n                    relative_to: BottomLeft,\n                },\n            ),\n            scroll_factor: None,\n            tiled_state: None,\n            background_effect: BackgroundEffectRule {\n                xray: None,\n                blur: None,\n                noise: None,\n                saturation: None,\n            },\n            popups: PopupsRule {\n                opacity: None,\n                geometry_corner_radius: None,\n                background_effect: BackgroundEffectRule {\n                    xray: None,\n                    blur: None,\n                    noise: None,\n                    saturation: None,\n                },\n            },\n        },\n    ],\n    layer_rules: [\n        LayerRule {\n            matches: [\n                Match {\n                    namespace: Some(\n                        RegexEq(\n                            Regex(\n                                \"^notifications$\",\n                            ),\n                        ),\n                    ),\n                    at_startup: None,\n                    layer: None,\n                },\n            ],\n            excludes: [],\n            opacity: None,\n            block_out_from: Some(\n                Screencast,\n            ),\n            shadow: ShadowRule {\n                off: false,\n                on: false,\n                offset: None,\n                softness: None,\n                spread: None,\n                draw_behind_window: None,\n                color: None,\n                inactive_color: None,\n            },\n            geometry_corner_radius: None,\n            place_within_backdrop: None,\n            baba_is_float: None,\n            background_effect: BackgroundEffectRule {\n                xray: None,\n                blur: None,\n                noise: None,\n                saturation: None,\n            },\n            popups: PopupsRule {\n                opacity: None,\n                geometry_corner_radius: None,\n                background_effect: BackgroundEffectRule {\n                    xray: None,\n                    blur: None,\n                    noise: None,\n                    saturation: None,\n                },\n            },\n        },\n    ],\n    binds: Binds(\n        [\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_Escape,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: ToggleKeyboardShortcutsInhibit,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: false,\n                hotkey_overlay_title: Some(\n                    Some(\n                        \"Inhibit\",\n                    ),\n                ),\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_Escape,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: ToggleKeyboardShortcutsInhibit,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: false,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_t,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: Spawn(\n                    [\n                        \"alacritty\",\n                    ],\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: true,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_q,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: CloseWindow,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: Some(\n                    None,\n                ),\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_h,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: FocusMonitorLeft,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_o,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: FocusMonitor(\n                    \"eDP-1\",\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_l,\n                    ),\n                    modifiers: Modifiers(\n                        CTRL | SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: MoveWindowToMonitorRight,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_o,\n                    ),\n                    modifiers: Modifiers(\n                        CTRL | ALT | COMPOSITOR,\n                    ),\n                },\n                action: MoveWindowToMonitor(\n                    \"eDP-1\",\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_p,\n                    ),\n                    modifiers: Modifiers(\n                        CTRL | ALT | COMPOSITOR,\n                    ),\n                },\n                action: MoveColumnToMonitor(\n                    \"DP-1\",\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_comma,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: ConsumeWindowIntoColumn,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_1,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: FocusWorkspace(\n                    Index(\n                        1,\n                    ),\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_1,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: FocusWorkspace(\n                    Name(\n                        \"workspace-1\",\n                    ),\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_e,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: Quit(\n                    true,\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: false,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: WheelScrollDown,\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: FocusWorkspaceDown,\n                repeat: true,\n                cooldown: Some(\n                    150ms,\n                ),\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_s,\n                    ),\n                    modifiers: Modifiers(\n                        ALT | SUPER,\n                    ),\n                },\n                action: SpawnSh(\n                    \"pkill orca || exec orca\",\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: true,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n        ],\n    ),\n    switch_events: SwitchBinds {\n        lid_open: None,\n        lid_close: None,\n        tablet_mode_on: Some(\n            SwitchAction {\n                spawn: [\n                    \"bash\",\n                    \"-c\",\n                    \"gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true\",\n                ],\n            },\n        ),\n        tablet_mode_off: Some(\n            SwitchAction {\n                spawn: [\n                    \"bash\",\n                    \"-c\",\n                    \"gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled false\",\n                ],\n            },\n        ),\n    },\n    debug: Debug {\n        preview_render: None,\n        dbus_interfaces_in_non_session_instances: false,\n        wait_for_frame_completion_before_queueing: false,\n        enable_overlay_planes: false,\n        disable_cursor_plane: false,\n        disable_direct_scanout: false,\n        keep_max_bpc_unchanged: false,\n        restrict_primary_scanout_to_matching_format: false,\n        force_disable_connectors_on_resume: false,\n        render_drm_device: Some(\n            \"/dev/dri/renderD129\",\n        ),\n        ignored_drm_devices: [\n            \"/dev/dri/renderD128\",\n            \"/dev/dri/renderD130\",\n        ],\n        force_pipewire_invalid_modifier: false,\n        emulate_zero_presentation_time: false,\n        disable_resize_throttling: false,\n        disable_transactions: false,\n        keep_laptop_panel_on_when_lid_is_closed: false,\n        disable_monitor_names: false,\n        strict_new_window_focus_policy: false,\n        honor_xdg_activation_with_invalid_serial: false,\n        deactivate_unfocused_windows: false,\n        skip_cursor_only_updates_during_vrr: false,\n    },\n    workspaces: [\n        Workspace {\n            name: WorkspaceName(\n                \"workspace-1\",\n            ),\n            open_on_output: Some(\n                \"eDP-1\",\n            ),\n            layout: None,\n        },\n        Workspace {\n            name: WorkspaceName(\n                \"workspace-2\",\n            ),\n            open_on_output: None,\n            layout: None,\n        },\n        Workspace {\n            name: WorkspaceName(\n                \"workspace-3\",\n            ),\n            open_on_output: None,\n            layout: None,\n        },\n    ],\n    recent_windows: RecentWindows {\n        on: false,\n        debounce_ms: 750,\n        open_delay_ms: 150,\n        highlight: MruHighlight {\n            active_color: Color {\n                r: 0.0,\n                g: 1.0,\n                b: 0.0,\n                a: 1.0,\n            },\n            urgent_color: Color {\n                r: 1.0,\n                g: 0.6,\n                b: 0.6,\n                a: 1.0,\n            },\n            padding: 15.0,\n            corner_radius: 0.0,\n        },\n        previews: MruPreviews {\n            max_height: 960.0,\n            max_scale: 0.5,\n        },\n        binds: [\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_Tab,\n                    ),\n                    modifiers: Modifiers(\n                        ALT,\n                    ),\n                },\n                action: MruAdvance {\n                    direction: Forward,\n                    scope: None,\n                    filter: Some(\n                        All,\n                    ),\n                },\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_grave,\n                    ),\n                    modifiers: Modifiers(\n                        ALT,\n                    ),\n                },\n                action: MruAdvance {\n                    direction: Forward,\n                    scope: None,\n                    filter: Some(\n                        AppId,\n                    ),\n                },\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_Tab,\n                    ),\n                    modifiers: Modifiers(\n                        SUPER,\n                    ),\n                },\n                action: MruAdvance {\n                    direction: Forward,\n                    scope: Some(\n                        Output,\n                    ),\n                    filter: Some(\n                        All,\n                    ),\n                },\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n        ],\n    },\n}"},"old":{"module_name":"niri_config__tests","metadata":{},"snapshot":"Config {\n    input: Input {\n        keyboard: Keyboard {\n            xkb: Xkb {\n                rules: \"\",\n                model: \"\",\n                layout: \"us,ru\",\n                variant: \"\",\n                options: Some(\n                    \"grp:win_space_toggle\",\n                ),\n                file: None,\n            },\n            repeat_delay: 600,\n            repeat_rate: 25,\n            track_layout: Window,\n            numlock: false,\n        },\n        touchpad: Touchpad {\n            off: false,\n            tap: true,\n            dwt: true,\n            dwtp: true,\n            drag: Some(\n                true,\n            ),\n            drag_lock: false,\n            natural_scroll: false,\n            click_method: Some(\n                Clickfinger,\n            ),\n            accel_speed: FloatOrInt(\n                0.2,\n            ),\n            accel_profile: Some(\n                Flat,\n            ),\n            scroll_method: Some(\n                TwoFinger,\n            ),\n            scroll_button: Some(\n                272,\n            ),\n            scroll_button_lock: true,\n            tap_button_map: Some(\n                LeftMiddleRight,\n            ),\n            left_handed: false,\n            disabled_on_external_mouse: true,\n            middle_emulation: false,\n            scroll_factor: Some(\n                ScrollFactor {\n                    base: Some(\n                        FloatOrInt(\n                            0.9,\n                        ),\n                    ),\n                    horizontal: None,\n                    vertical: None,\n                },\n            ),\n        },\n        mouse: Mouse {\n            off: false,\n            natural_scroll: true,\n            accel_speed: FloatOrInt(\n                0.4,\n            ),\n            accel_profile: Some(\n                Flat,\n            ),\n            scroll_method: Some(\n                NoScroll,\n            ),\n            scroll_button: Some(\n                273,\n            ),\n            scroll_button_lock: false,\n            left_handed: false,\n            middle_emulation: true,\n            scroll_factor: Some(\n                ScrollFactor {\n                    base: Some(\n                        FloatOrInt(\n                            0.2,\n                        ),\n                    ),\n                    horizontal: None,\n                    vertical: None,\n                },\n            ),\n        },\n        trackpoint: Trackpoint {\n            off: true,\n            natural_scroll: true,\n            accel_speed: FloatOrInt(\n                0.0,\n            ),\n            accel_profile: Some(\n                Flat,\n            ),\n            scroll_method: Some(\n                OnButtonDown,\n            ),\n            scroll_button: Some(\n                274,\n            ),\n            scroll_button_lock: false,\n            left_handed: false,\n            middle_emulation: false,\n        },\n        trackball: Trackball {\n            off: true,\n            natural_scroll: true,\n            accel_speed: FloatOrInt(\n                0.0,\n            ),\n            accel_profile: Some(\n                Flat,\n            ),\n            scroll_method: Some(\n                Edge,\n            ),\n            scroll_button: Some(\n                275,\n            ),\n            scroll_button_lock: true,\n            left_handed: true,\n            middle_emulation: true,\n        },\n        tablet: Tablet {\n            off: false,\n            calibration_matrix: Some(\n                [\n                    1.0,\n                    2.0,\n                    3.0,\n                    4.0,\n                    5.0,\n                    6.0,\n                ],\n            ),\n            map_to_output: Some(\n                \"eDP-1\",\n            ),\n            map_to_focused_output: true,\n            left_handed: false,\n        },\n        touch: Touch {\n            off: false,\n            calibration_matrix: None,\n            map_to_output: Some(\n                \"eDP-1\",\n            ),\n        },\n        disable_power_key_handling: true,\n        warp_mouse_to_focus: Some(\n            WarpMouseToFocus {\n                mode: None,\n            },\n        ),\n        focus_follows_mouse: Some(\n            FocusFollowsMouse {\n                max_scroll_amount: None,\n                off: None,\n            },\n        ),\n        workspace_auto_back_and_forth: true,\n        mod_key: Some(\n            IsoLevel3Shift,\n        ),\n        mod_key_nested: Some(\n            Super,\n        ),\n    },\n    outputs: Outputs(\n        [\n            Output {\n                off: false,\n                name: \"eDP-1\",\n                scale: Some(\n                    FloatOrInt(\n                        2.0,\n                    ),\n                ),\n                transform: Flipped90,\n                position: Some(\n                    Position {\n                        x: 10,\n                        y: 20,\n                    },\n                ),\n                mode: Some(\n                    Mode {\n                        custom: false,\n                        mode: ConfiguredMode {\n                            width: 1920,\n                            height: 1080,\n                            refresh: Some(\n                                144.0,\n                            ),\n                        },\n                    },\n                ),\n                modeline: None,\n                variable_refresh_rate: Some(\n                    Vrr {\n                        on_demand: true,\n                    },\n                ),\n                focus_at_startup: true,\n                background_color: Some(\n                    Color {\n                        r: 0.09803922,\n                        g: 0.09803922,\n                        b: 0.4,\n                        a: 1.0,\n                    },\n                ),\n                backdrop_color: None,\n                hot_corners: Some(\n                    HotCorners {\n                        off: true,\n                        top_left: true,\n                        top_right: true,\n                        bottom_left: true,\n                        bottom_right: true,\n                    },\n                ),\n                layout: None,\n            },\n            Output {\n                off: false,\n                name: \"eDP-2\",\n                scale: None,\n                transform: Normal,\n                position: None,\n                mode: Some(\n                    Mode {\n                        custom: true,\n                        mode: ConfiguredMode {\n                            width: 1920,\n                            height: 1080,\n                            refresh: Some(\n                                144.0,\n                            ),\n                        },\n                    },\n                ),\n                modeline: None,\n                variable_refresh_rate: None,\n                focus_at_startup: false,\n                background_color: None,\n                backdrop_color: None,\n                hot_corners: None,\n                layout: None,\n            },\n            Output {\n                off: false,\n                name: \"eDP-3\",\n                scale: None,\n                transform: Normal,\n                position: None,\n                mode: None,\n                modeline: Some(\n                    Modeline {\n                        clock: 173.0,\n                        hdisplay: 1920,\n                        hsync_start: 2048,\n                        hsync_end: 2248,\n                        htotal: 2576,\n                        vdisplay: 1080,\n                        vsync_start: 1083,\n                        vsync_end: 1088,\n                        vtotal: 1120,\n                        hsync_polarity: NHSync,\n                        vsync_polarity: PVSync,\n                    },\n                ),\n                variable_refresh_rate: None,\n                focus_at_startup: false,\n                background_color: None,\n                backdrop_color: None,\n                hot_corners: None,\n                layout: None,\n            },\n        ],\n    ),\n    spawn_at_startup: [\n        SpawnAtStartup {\n            command: [\n                \"alacritty\",\n                \"-e\",\n                \"fish\",\n            ],\n        },\n    ],\n    spawn_sh_at_startup: [\n        SpawnShAtStartup {\n            command: \"qs -c ~/source/qs/MyAwesomeShell\",\n        },\n    ],\n    layout: Layout {\n        focus_ring: FocusRing {\n            off: false,\n            width: 5.0,\n            active_color: Color {\n                r: 0.0,\n                g: 0.39215687,\n                b: 0.78431374,\n                a: 1.0,\n            },\n            inactive_color: Color {\n                r: 1.0,\n                g: 0.78431374,\n                b: 0.39215687,\n                a: 0.0,\n            },\n            urgent_color: Color {\n                r: 0.60784316,\n                g: 0.0,\n                b: 0.0,\n                a: 1.0,\n            },\n            active_gradient: Some(\n                Gradient {\n                    from: Color {\n                        r: 0.039215688,\n                        g: 0.078431375,\n                        b: 0.11764706,\n                        a: 1.0,\n                    },\n                    to: Color {\n                        r: 0.0,\n                        g: 0.5019608,\n                        b: 1.0,\n                        a: 1.0,\n                    },\n                    angle: 180,\n                    relative_to: WorkspaceView,\n                    in_: GradientInterpolation {\n                        color_space: Srgb,\n                        hue_interpolation: Shorter,\n                    },\n                },\n            ),\n            inactive_gradient: None,\n            urgent_gradient: None,\n        },\n        border: Border {\n            off: false,\n            width: 3.0,\n            active_color: Color {\n                r: 1.0,\n                g: 0.78431374,\n                b: 0.49803922,\n                a: 1.0,\n            },\n            inactive_color: Color {\n                r: 1.0,\n                g: 0.78431374,\n                b: 0.39215687,\n                a: 0.0,\n            },\n            urgent_color: Color {\n                r: 0.60784316,\n                g: 0.0,\n                b: 0.0,\n                a: 1.0,\n            },\n            active_gradient: None,\n            inactive_gradient: None,\n            urgent_gradient: None,\n        },\n        shadow: Shadow {\n            on: false,\n            offset: ShadowOffset {\n                x: FloatOrInt(\n                    10.0,\n                ),\n                y: FloatOrInt(\n                    -20.0,\n                ),\n            },\n            softness: 30.0,\n            spread: 5.0,\n            draw_behind_window: false,\n            color: Color {\n                r: 0.0,\n                g: 0.0,\n                b: 0.0,\n                a: 0.46666667,\n            },\n            inactive_color: None,\n        },\n        tab_indicator: TabIndicator {\n            off: false,\n            hide_when_single_tab: false,\n            place_within_column: false,\n            gap: 5.0,\n            width: 10.0,\n            length: TabIndicatorLength {\n                total_proportion: Some(\n                    0.5,\n                ),\n            },\n            position: Top,\n            gaps_between_tabs: 0.0,\n            corner_radius: 0.0,\n            active_color: None,\n            inactive_color: None,\n            urgent_color: None,\n            active_gradient: None,\n            inactive_gradient: None,\n            urgent_gradient: None,\n        },\n        insert_hint: InsertHint {\n            off: false,\n            color: Color {\n                r: 1.0,\n                g: 0.78431374,\n                b: 0.49803922,\n                a: 1.0,\n            },\n            gradient: Some(\n                Gradient {\n                    from: Color {\n                        r: 0.039215688,\n                        g: 0.078431375,\n                        b: 0.11764706,\n                        a: 1.0,\n                    },\n                    to: Color {\n                        r: 0.0,\n                        g: 0.5019608,\n                        b: 1.0,\n                        a: 1.0,\n                    },\n                    angle: 180,\n                    relative_to: WorkspaceView,\n                    in_: GradientInterpolation {\n                        color_space: Srgb,\n                        hue_interpolation: Shorter,\n                    },\n                },\n            ),\n        },\n        preset_column_widths: [\n            Proportion(\n                0.25,\n            ),\n            Proportion(\n                0.5,\n            ),\n            Fixed(\n                960,\n            ),\n            Fixed(\n                1280,\n            ),\n        ],\n        default_column_width: Some(\n            Proportion(\n                0.25,\n            ),\n        ),\n        preset_window_heights: [\n            Proportion(\n                0.25,\n            ),\n            Proportion(\n                0.5,\n            ),\n            Fixed(\n                960,\n            ),\n            Fixed(\n                1280,\n            ),\n        ],\n        center_focused_column: OnOverflow,\n        always_center_single_column: false,\n        empty_workspace_above_first: false,\n        default_column_display: Tabbed,\n        gaps: 8.0,\n        struts: Struts {\n            left: FloatOrInt(\n                1.0,\n            ),\n            right: FloatOrInt(\n                2.0,\n            ),\n            top: FloatOrInt(\n                3.0,\n            ),\n            bottom: FloatOrInt(\n                0.0,\n            ),\n        },\n        background_color: Color {\n            r: 0.25,\n            g: 0.25,\n            b: 0.25,\n            a: 1.0,\n        },\n    },\n    prefer_no_csd: true,\n    cursor: Cursor {\n        xcursor_theme: \"breeze_cursors\",\n        xcursor_size: 16,\n        hide_when_typing: true,\n        hide_after_inactive_ms: Some(\n            3000,\n        ),\n    },\n    screenshot_path: ScreenshotPath(\n        Some(\n            \"~/Screenshots/screenshot.png\",\n        ),\n    ),\n    clipboard: Clipboard {\n        disable_primary: true,\n    },\n    hotkey_overlay: HotkeyOverlay {\n        skip_at_startup: true,\n        hide_not_bound: false,\n    },\n    config_notification: ConfigNotification {\n        disable_failed: false,\n    },\n    animations: Animations {\n        off: false,\n        slowdown: 2.0,\n        workspace_switch: WorkspaceSwitchAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 1000,\n                        epsilon: 0.0001,\n                    },\n                ),\n            },\n        ),\n        window_open: WindowOpenAnim {\n            anim: Animation {\n                off: true,\n                kind: Easing(\n                    EasingParams {\n                        duration_ms: 150,\n                        curve: EaseOutExpo,\n                    },\n                ),\n            },\n            custom_shader: None,\n        },\n        window_close: WindowCloseAnim {\n            anim: Animation {\n                off: false,\n                kind: Easing(\n                    EasingParams {\n                        duration_ms: 150,\n                        curve: CubicBezier(\n                            0.05,\n                            0.7,\n                            0.1,\n                            1.0,\n                        ),\n                    },\n                ),\n            },\n            custom_shader: None,\n        },\n        horizontal_view_movement: HorizontalViewMovementAnim(\n            Animation {\n                off: false,\n                kind: Easing(\n                    EasingParams {\n                        duration_ms: 100,\n                        curve: EaseOutExpo,\n                    },\n                ),\n            },\n        ),\n        window_movement: WindowMovementAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 800,\n                        epsilon: 0.0001,\n                    },\n                ),\n            },\n        ),\n        window_resize: WindowResizeAnim {\n            anim: Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 800,\n                        epsilon: 0.0001,\n                    },\n                ),\n            },\n            custom_shader: None,\n        },\n        config_notification_open_close: ConfigNotificationOpenCloseAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 0.6,\n                        stiffness: 1000,\n                        epsilon: 0.001,\n                    },\n                ),\n            },\n        ),\n        exit_confirmation_open_close: ExitConfirmationOpenCloseAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 0.6,\n                        stiffness: 500,\n                        epsilon: 0.01,\n                    },\n                ),\n            },\n        ),\n        screenshot_ui_open: ScreenshotUiOpenAnim(\n            Animation {\n                off: false,\n                kind: Easing(\n                    EasingParams {\n                        duration_ms: 200,\n                        curve: EaseOutQuad,\n                    },\n                ),\n            },\n        ),\n        overview_open_close: OverviewOpenCloseAnim(\n            Animation {\n                off: false,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 800,\n                        epsilon: 0.0001,\n                    },\n                ),\n            },\n        ),\n        recent_windows_close: RecentWindowsCloseAnim(\n            Animation {\n                off: true,\n                kind: Spring(\n                    SpringParams {\n                        damping_ratio: 1.0,\n                        stiffness: 800,\n                        epsilon: 0.001,\n                    },\n                ),\n            },\n        ),\n    },\n    blur: Blur {\n        off: false,\n        passes: 3,\n        offset: 3.0,\n        noise: 0.02,\n        saturation: 1.5,\n    },\n    gestures: Gestures {\n        dnd_edge_view_scroll: DndEdgeViewScroll {\n            trigger_width: 10.0,\n            delay_ms: 100,\n            max_speed: 50.0,\n        },\n        dnd_edge_workspace_switch: DndEdgeWorkspaceSwitch {\n            trigger_height: 50.0,\n            delay_ms: 100,\n            max_speed: 1500.0,\n        },\n        hot_corners: HotCorners {\n            off: false,\n            top_left: false,\n            top_right: false,\n            bottom_left: false,\n            bottom_right: false,\n        },\n    },\n    overview: Overview {\n        zoom: 0.5,\n        backdrop_color: Color {\n            r: 0.15,\n            g: 0.15,\n            b: 0.15,\n            a: 1.0,\n        },\n        workspace_shadow: WorkspaceShadow {\n            off: false,\n            offset: ShadowOffset {\n                x: FloatOrInt(\n                    0.0,\n                ),\n                y: FloatOrInt(\n                    10.0,\n                ),\n            },\n            softness: 40.0,\n            spread: 10.0,\n            color: Color {\n                r: 0.0,\n                g: 0.0,\n                b: 0.0,\n                a: 0.3137255,\n            },\n        },\n    },\n    environment: Environment(\n        [\n            EnvironmentVariable {\n                name: \"QT_QPA_PLATFORM\",\n                value: Some(\n                    \"wayland\",\n                ),\n            },\n            EnvironmentVariable {\n                name: \"DISPLAY\",\n                value: None,\n            },\n        ],\n    ),\n    xwayland_satellite: XwaylandSatellite {\n        off: false,\n        path: \"xwayland-satellite\",\n    },\n    window_rules: [\n        WindowRule {\n            matches: [\n                Match {\n                    app_id: Some(\n                        RegexEq(\n                            Regex(\n                                \".*alacritty\",\n                            ),\n                        ),\n                    ),\n                    title: None,\n                    is_active: None,\n                    is_focused: None,\n                    is_active_in_column: None,\n                    is_floating: None,\n                    is_window_cast_target: None,\n                    is_urgent: None,\n                    at_startup: None,\n                },\n            ],\n            excludes: [\n                Match {\n                    app_id: None,\n                    title: Some(\n                        RegexEq(\n                            Regex(\n                                \"~\",\n                            ),\n                        ),\n                    ),\n                    is_active: None,\n                    is_focused: None,\n                    is_active_in_column: None,\n                    is_floating: None,\n                    is_window_cast_target: None,\n                    is_urgent: None,\n                    at_startup: None,\n                },\n                Match {\n                    app_id: None,\n                    title: None,\n                    is_active: Some(\n                        true,\n                    ),\n                    is_focused: Some(\n                        false,\n                    ),\n                    is_active_in_column: None,\n                    is_floating: None,\n                    is_window_cast_target: None,\n                    is_urgent: None,\n                    at_startup: None,\n                },\n            ],\n            default_column_width: None,\n            default_window_height: Some(\n                DefaultPresetSize(\n                    Some(\n                        Fixed(\n                            500,\n                        ),\n                    ),\n                ),\n            ),\n            open_on_output: Some(\n                \"eDP-1\",\n            ),\n            open_on_workspace: None,\n            open_maximized: Some(\n                true,\n            ),\n            open_maximized_to_edges: None,\n            open_fullscreen: Some(\n                false,\n            ),\n            open_floating: Some(\n                false,\n            ),\n            open_focused: Some(\n                true,\n            ),\n            min_width: None,\n            min_height: None,\n            max_width: None,\n            max_height: None,\n            focus_ring: BorderRule {\n                off: true,\n                on: false,\n                width: Some(\n                    FloatOrInt(\n                        3.0,\n                    ),\n                ),\n                active_color: None,\n                inactive_color: None,\n                urgent_color: None,\n                active_gradient: None,\n                inactive_gradient: None,\n                urgent_gradient: None,\n            },\n            border: BorderRule {\n                off: false,\n                on: true,\n                width: Some(\n                    FloatOrInt(\n                        8.5,\n                    ),\n                ),\n                active_color: None,\n                inactive_color: None,\n                urgent_color: None,\n                active_gradient: None,\n                inactive_gradient: None,\n                urgent_gradient: None,\n            },\n            shadow: ShadowRule {\n                off: false,\n                on: false,\n                offset: None,\n                softness: None,\n                spread: None,\n                draw_behind_window: None,\n                color: None,\n                inactive_color: None,\n            },\n            tab_indicator: TabIndicatorRule {\n                active_color: Some(\n                    Color {\n                        r: 1.0,\n                        g: 0.0,\n                        b: 0.0,\n                        a: 1.0,\n                    },\n                ),\n                inactive_color: None,\n                urgent_color: None,\n                active_gradient: None,\n                inactive_gradient: None,\n                urgent_gradient: None,\n            },\n            draw_border_with_background: None,\n            opacity: None,\n            geometry_corner_radius: None,\n            clip_to_geometry: None,\n            baba_is_float: None,\n            block_out_from: None,\n            variable_refresh_rate: None,\n            default_column_display: Some(\n                Tabbed,\n            ),\n            default_floating_position: Some(\n                FloatingPosition {\n                    x: FloatOrInt(\n                        100.0,\n                    ),\n                    y: FloatOrInt(\n                        -200.0,\n                    ),\n                    relative_to: BottomLeft,\n                },\n            ),\n            scroll_factor: None,\n            tiled_state: None,\n            background_effect: BackgroundEffectRule {\n                xray: None,\n                blur: None,\n                noise: None,\n                saturation: None,\n            },\n            popups: PopupsRule {\n                opacity: None,\n                geometry_corner_radius: None,\n                background_effect: BackgroundEffectRule {\n                    xray: None,\n                    blur: None,\n                    noise: None,\n                    saturation: None,\n                },\n            },\n        },\n    ],\n    layer_rules: [\n        LayerRule {\n            matches: [\n                Match {\n                    namespace: Some(\n                        RegexEq(\n                            Regex(\n                                \"^notifications$\",\n                            ),\n                        ),\n                    ),\n                    at_startup: None,\n                    layer: None,\n                },\n            ],\n            excludes: [],\n            opacity: None,\n            block_out_from: Some(\n                Screencast,\n            ),\n            shadow: ShadowRule {\n                off: false,\n                on: false,\n                offset: None,\n                softness: None,\n                spread: None,\n                draw_behind_window: None,\n                color: None,\n                inactive_color: None,\n            },\n            geometry_corner_radius: None,\n            place_within_backdrop: None,\n            baba_is_float: None,\n            background_effect: BackgroundEffectRule {\n                xray: None,\n                blur: None,\n                noise: None,\n                saturation: None,\n            },\n            popups: PopupsRule {\n                opacity: None,\n                geometry_corner_radius: None,\n                background_effect: BackgroundEffectRule {\n                    xray: None,\n                    blur: None,\n                    noise: None,\n                    saturation: None,\n                },\n            },\n        },\n    ],\n    binds: Binds(\n        [\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_Escape,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: ToggleKeyboardShortcutsInhibit,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: false,\n                hotkey_overlay_title: Some(\n                    Some(\n                        \"Inhibit\",\n                    ),\n                ),\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_Escape,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: ToggleKeyboardShortcutsInhibit,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: false,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_t,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: Spawn(\n                    [\n                        \"alacritty\",\n                    ],\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: true,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_q,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: CloseWindow,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: Some(\n                    None,\n                ),\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_h,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: FocusMonitorLeft,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_o,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: FocusMonitor(\n                    \"eDP-1\",\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_l,\n                    ),\n                    modifiers: Modifiers(\n                        CTRL | SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: MoveWindowToMonitorRight,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_o,\n                    ),\n                    modifiers: Modifiers(\n                        CTRL | ALT | COMPOSITOR,\n                    ),\n                },\n                action: MoveWindowToMonitor(\n                    \"eDP-1\",\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_p,\n                    ),\n                    modifiers: Modifiers(\n                        CTRL | ALT | COMPOSITOR,\n                    ),\n                },\n                action: MoveColumnToMonitor(\n                    \"DP-1\",\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_comma,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: ConsumeWindowIntoColumn,\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_1,\n                    ),\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: FocusWorkspace(\n                    Index(\n                        1,\n                    ),\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_1,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: FocusWorkspace(\n                    Name(\n                        \"workspace-1\",\n                    ),\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_e,\n                    ),\n                    modifiers: Modifiers(\n                        SHIFT | COMPOSITOR,\n                    ),\n                },\n                action: Quit(\n                    true,\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: false,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: WheelScrollDown,\n                    modifiers: Modifiers(\n                        COMPOSITOR,\n                    ),\n                },\n                action: FocusWorkspaceDown,\n                repeat: true,\n                cooldown: Some(\n                    150ms,\n                ),\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_s,\n                    ),\n                    modifiers: Modifiers(\n                        ALT | SUPER,\n                    ),\n                },\n                action: SpawnSh(\n                    \"pkill orca || exec orca\",\n                ),\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: true,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n        ],\n    ),\n    switch_events: SwitchBinds {\n        lid_open: None,\n        lid_close: None,\n        tablet_mode_on: Some(\n            SwitchAction {\n                spawn: [\n                    \"bash\",\n                    \"-c\",\n                    \"gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true\",\n                ],\n            },\n        ),\n        tablet_mode_off: Some(\n            SwitchAction {\n                spawn: [\n                    \"bash\",\n                    \"-c\",\n                    \"gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled false\",\n                ],\n            },\n        ),\n    },\n    debug: Debug {\n        preview_render: None,\n        dbus_interfaces_in_non_session_instances: false,\n        wait_for_frame_completion_before_queueing: false,\n        enable_overlay_planes: false,\n        disable_cursor_plane: false,\n        disable_direct_scanout: false,\n        keep_max_bpc_unchanged: false,\n        restrict_primary_scanout_to_matching_format: false,\n        force_disable_connectors_on_resume: false,\n        render_drm_device: Some(\n            \"/dev/dri/renderD129\",\n        ),\n        ignored_drm_devices: [\n            \"/dev/dri/renderD128\",\n            \"/dev/dri/renderD130\",\n        ],\n        force_pipewire_invalid_modifier: false,\n        emulate_zero_presentation_time: false,\n        disable_resize_throttling: false,\n        disable_transactions: false,\n        keep_laptop_panel_on_when_lid_is_closed: false,\n        disable_monitor_names: false,\n        strict_new_window_focus_policy: false,\n        honor_xdg_activation_with_invalid_serial: false,\n        deactivate_unfocused_windows: false,\n        skip_cursor_only_updates_during_vrr: false,\n    },\n    workspaces: [\n        Workspace {\n            name: WorkspaceName(\n                \"workspace-1\",\n            ),\n            open_on_output: Some(\n                \"eDP-1\",\n            ),\n            layout: None,\n        },\n        Workspace {\n            name: WorkspaceName(\n                \"workspace-2\",\n            ),\n            open_on_output: None,\n            layout: None,\n        },\n        Workspace {\n            name: WorkspaceName(\n                \"workspace-3\",\n            ),\n            open_on_output: None,\n            layout: None,\n        },\n    ],\n    recent_windows: RecentWindows {\n        on: false,\n        debounce_ms: 750,\n        open_delay_ms: 150,\n        highlight: MruHighlight {\n            active_color: Color {\n                r: 0.0,\n                g: 1.0,\n                b: 0.0,\n                a: 1.0,\n            },\n            urgent_color: Color {\n                r: 1.0,\n                g: 0.6,\n                b: 0.6,\n                a: 1.0,\n            },\n            padding: 15.0,\n            corner_radius: 0.0,\n        },\n        previews: MruPreviews {\n            max_height: 960.0,\n            max_scale: 0.5,\n        },\n        binds: [\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_Tab,\n                    ),\n                    modifiers: Modifiers(\n                        ALT,\n                    ),\n                },\n                action: MruAdvance {\n                    direction: Forward,\n                    scope: None,\n                    filter: Some(\n                        All,\n                    ),\n                },\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_grave,\n                    ),\n                    modifiers: Modifiers(\n                        ALT,\n                    ),\n                },\n                action: MruAdvance {\n                    direction: Forward,\n                    scope: None,\n                    filter: Some(\n                        AppId,\n                    ),\n                },\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n            Bind {\n                key: Key {\n                    trigger: Keysym(\n                        XK_Tab,\n                    ),\n                    modifiers: Modifiers(\n                        SUPER,\n                    ),\n                },\n                action: MruAdvance {\n                    direction: Forward,\n                    scope: Some(\n                        Output,\n                    ),\n                    filter: Some(\n                        All,\n                    ),\n                },\n                repeat: true,\n                cooldown: None,\n                allow_when_locked: false,\n                allow_inhibiting: true,\n                hotkey_overlay_title: None,\n            },\n        ],\n    },\n}"}}
++{"run_id":"1793555703-724115318","line":2437,"new":null,"old":null}
++{"run_id":"1793556416-521151989","line":969,"new":null,"old":null}
++{"run_id":"1793556416-521151989","line":2438,"new":null,"old":null}
+diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
+index 346b625..4272a0b 100644
+--- a/niri-config/src/animations.rs
++++ b/niri-config/src/animations.rs
+@@ -8,6 +8,8 @@ use crate::FloatOrInt;
+ pub struct Animations {
+     pub off: bool,
+     pub slowdown: f64,
++    /// Windows minimize into the dock, rather than scaling away.
++    pub minimize_genie: bool,
+     pub workspace_switch: WorkspaceSwitchAnim,
+     pub window_open: WindowOpenAnim,
+     pub window_close: WindowCloseAnim,
+@@ -26,6 +28,7 @@ impl Default for Animations {
+         Self {
+             off: false,
+             slowdown: 1.,
++            minimize_genie: false,
+             workspace_switch: Default::default(),
+             horizontal_view_movement: Default::default(),
+             window_movement: Default::default(),
+@@ -49,6 +52,9 @@ pub struct AnimationsPart {
+     pub on: bool,
+     #[knuffel(child, unwrap(argument))]
+     pub slowdown: Option<FloatOrInt<0, { i32::MAX }>>,
++    /// `minimize-effect "genie"` or `"scale"`.
++    #[knuffel(child, unwrap(argument))]
++    pub minimize_effect: Option<String>,
+     #[knuffel(child)]
+     pub workspace_switch: Option<WorkspaceSwitchAnim>,
+     #[knuffel(child)]
+@@ -81,6 +87,9 @@ impl MergeWith<AnimationsPart> for Animations {
+         }
+ 
+         merge!((self, part), slowdown);
++        if let Some(effect) = &part.minimize_effect {
++            self.minimize_genie = effect == "genie";
++        }
+ 
+         // Animation properties are fairly tied together, except maybe `off`. So let's just save
+         // ourselves the work and not merge within individual animations.
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index 0be7596..9d4187b 100644
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -148,6 +148,9 @@ pub enum Action {
+     CloseWindow,
+     #[knuffel(skip)]
+     CloseWindowById(u64),
++    MinimizeWindow,
++    #[knuffel(skip)]
++    MinimizeWindowById(u64),
+     FullscreenWindow,
+     #[knuffel(skip)]
+     FullscreenWindowById(u64),
+@@ -431,6 +434,8 @@ impl From<niri_ipc::Action> for Action {
+             }
+             niri_ipc::Action::CloseWindow { id: None } => Self::CloseWindow,
+             niri_ipc::Action::CloseWindow { id: Some(id) } => Self::CloseWindowById(id),
++            niri_ipc::Action::MinimizeWindow { id: None } => Self::MinimizeWindow,
++            niri_ipc::Action::MinimizeWindow { id: Some(id) } => Self::MinimizeWindowById(id),
+             niri_ipc::Action::FullscreenWindow { id: None } => Self::FullscreenWindow,
+             niri_ipc::Action::FullscreenWindow { id: Some(id) } => Self::FullscreenWindowById(id),
+             niri_ipc::Action::ToggleWindowedFullscreen { id: None } => {
+diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
+index dceb5c6..fa633aa 100644
+--- a/niri-config/src/input.rs
++++ b/niri-config/src/input.rs
+@@ -383,6 +383,9 @@ pub struct Touch {
+ pub struct FocusFollowsMouse {
+     #[knuffel(property, str)]
+     pub max_scroll_amount: Option<Percent>,
++    /// `off=true`: not at all, whatever a config included earlier said.
++    #[knuffel(property)]
++    pub off: Option<bool>,
+ }
+ 
+ #[derive(knuffel::Decode, Debug, PartialEq, Eq, Clone, Copy)]
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index 329b766..5d651c8 100644
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1131,6 +1131,7 @@ mod tests {
+                 focus_follows_mouse: Some(
+                     FocusFollowsMouse {
+                         max_scroll_amount: None,
++                        off: None,
+                     },
+                 ),
+                 workspace_auto_back_and_forth: true,
+@@ -1499,6 +1500,7 @@ mod tests {
+             animations: Animations {
+                 off: false,
+                 slowdown: 2.0,
++                minimize_genie: false,
+                 workspace_switch: WorkspaceSwitchAnim(
+                     Animation {
+                         off: false,
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 0aa3cb4..e9bafbd 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -294,6 +294,15 @@ pub enum Action {
+         #[cfg_attr(feature = "clap", arg(long))]
+         id: Option<u64>,
+     },
++    /// Minimize a floating window: hide it until it's activated.
++    #[cfg_attr(feature = "clap", clap(about = "Minimize the focused floating window"))]
++    MinimizeWindow {
++        /// Id of the window to minimize.
++        ///
++        /// If `None`, uses the focused window.
++        #[cfg_attr(feature = "clap", arg(long))]
++        id: Option<u64>,
++    },
+     /// Toggle fullscreen on a window.
+     #[cfg_attr(
+         feature = "clap",
+@@ -1322,6 +1331,9 @@ pub struct Window {
+     ///
+     /// If the window isn't floating then it is in the tiling layout.
+     pub is_floating: bool,
++    /// Whether this window is minimized: hidden until it's activated.
++    #[serde(default)]
++    pub is_minimized: bool,
+     /// Whether this window requests your attention.
+     pub is_urgent: bool,
+     /// Position- and size-related properties of the window.
+diff --git a/src/handlers/mod.rs b/src/handlers/mod.rs
+index 3532078..eec031d 100644
+--- a/src/handlers/mod.rs
++++ b/src/handlers/mod.rs
+@@ -546,6 +546,13 @@ impl ForeignToplevelHandler for State {
+         }
+     }
+ 
++    fn set_minimized(&mut self, wl_surface: WlSurface) {
++        if let Some((mapped, _)) = self.niri.layout.find_window_and_output(&wl_surface) {
++            let window = mapped.window.clone();
++            self.minimize_window(&window);
++        }
++    }
++
+     fn close(&mut self, wl_surface: WlSurface) {
+         if let Some((mapped, _)) = self.niri.layout.find_window_and_output(&wl_surface) {
+             mapped.toplevel().send_close();
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index 38440c9..c820ade 100644
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -406,6 +406,13 @@ impl XdgShellHandler for State {
+         });
+     }
+ 
++    fn minimize_request(&mut self, toplevel: ToplevelSurface) {
++        if let Some((mapped, _)) = self.niri.layout.find_window_and_output(toplevel.wl_surface()) {
++            let window = mapped.window.clone();
++            self.minimize_window(&window);
++        }
++    }
++
+     fn maximize_request(&mut self, toplevel: ToplevelSurface) {
+         if let Some((mapped, _)) = self
+             .niri
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index f1ad493..3514aa2 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -809,6 +809,19 @@ impl State {
+                     mapped.toplevel().send_close();
+                 }
+             }
++            Action::MinimizeWindow => {
++                let focus = self.niri.layout.focus().map(|m| m.window.clone());
++                if let Some(window) = focus {
++                    self.minimize_window(&window);
++                }
++            }
++            Action::MinimizeWindowById(id) => {
++                let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
++                let window = window.map(|(_, m)| m.window.clone());
++                if let Some(window) = window {
++                    self.minimize_window(&window);
++                }
++            }
+             Action::FullscreenWindow => {
+                 let focus = self.niri.layout.focus().map(|m| m.window.clone());
+                 if let Some(window) = focus {
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+index db71da6..348938b 100644
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -525,6 +525,7 @@ fn make_ipc_window(
+         workspace_id: workspace_id.map(|id| id.get()),
+         is_focused: mapped.is_focused(),
+         is_floating: mapped.is_floating(),
++        is_minimized: mapped.is_minimized(),
+         is_urgent: mapped.is_urgent(),
+         layout,
+         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
+@@ -719,7 +720,9 @@ impl State {
+ 
+             let workspace_id = ws_id.map(|id| id.get());
+             let mut changed =
+-                ipc_win.workspace_id != workspace_id || ipc_win.is_floating != mapped.is_floating();
++                ipc_win.workspace_id != workspace_id
++                    || ipc_win.is_floating != mapped.is_floating()
++                    || ipc_win.is_minimized != mapped.is_minimized();
+ 
+             changed |= with_toplevel_role(mapped.toplevel(), |role| {
+                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
+diff --git a/src/layout/closing_window.rs b/src/layout/closing_window.rs
+index ca28f59..b672799 100644
+--- a/src/layout/closing_window.rs
++++ b/src/layout/closing_window.rs
+@@ -59,6 +59,9 @@ pub struct ClosingWindow {
+     /// The closing animation.
+     anim_state: AnimationState,
+ 
++    /// Minimizing into the dock, rather than closing.
++    pub genie: bool,
++
+     /// Random seed for the shader.
+     random_seed: f32,
+ }
+@@ -154,6 +157,7 @@ impl ClosingWindow {
+             blocked_out_buffer_offset,
+             anim_state: AnimationState::new(blocker, anim),
+             random_seed: fastrand::f32(),
++            genie: false,
+         })
+     }
+ 
+@@ -223,8 +227,13 @@ impl ClosingWindow {
+         let progress = anim.value();
+         let clamped_progress = anim.clamped_value().clamp(0., 1.);
+ 
++        let program = if self.genie {
++            ProgramType::Minimize
++        } else {
++            ProgramType::Close
++        };
+         if Shaders::get(ctx.renderer)
+-            .program(ProgramType::Close)
++            .program(program)
+             .is_some()
+         {
+             let area_loc = Vec2::new(view_rect.loc.x as f32, view_rect.loc.y as f32);
+@@ -251,7 +260,7 @@ impl ClosingWindow {
+                 Mat3::from_translation(-tex_loc / tex_size) * Mat3::from_scale(geo_size / tex_size);
+ 
+             return ShaderRenderElement::new(
+-                ProgramType::Close,
++                program,
+                 view_rect.size,
+                 None,
+                 scale.x as f32,
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index d102f40..adac8e6 100644
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -287,7 +287,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+ 
+     pub fn tiles_with_offsets(&self) -> impl Iterator<Item = (&Tile<W>, Point<f64, Logical>)> + '_ {
+         let offsets = self.data.iter().map(|d| d.logical_pos);
+-        zip(&self.tiles, offsets)
++        zip(&self.tiles, offsets).filter(|(tile, _)| !tile.minimized)
+     }
+ 
+     pub fn tiles_with_offsets_mut(
+@@ -326,7 +326,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
+ 
+     pub fn tiles_with_ipc_layouts(&self) -> impl Iterator<Item = (&Tile<W>, WindowLayout)> {
+         let scale = self.scale;
+-        self.tiles_with_offsets().map(move |(tile, offset)| {
++        // (Minimized ones too: they're still windows.)
++        let offsets = self.data.iter().map(|d| d.logical_pos);
++        zip(&self.tiles, offsets).map(move |(tile, offset)| {
+             // Do not include animated render offset here to avoid IPC spam.
+             let pos = offset;
+             // Round to physical pixels.
+@@ -403,6 +405,44 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         self.tiles.is_empty()
+     }
+ 
++    /// Whether any window shows: not all of them are minimized.
++    pub fn has_visible(&self) -> bool {
++        self.tiles.iter().any(|tile| !tile.minimized)
++    }
++
++    /// Hides a window, keeping its place, until it's activated again.
++    pub fn minimize_window(&mut self, id: &W::Id) -> bool {
++        let Some(idx) = self.idx_of(id) else {
++            return false;
++        };
++
++        self.tiles[idx].minimized = true;
++        self.tiles[idx].window_mut().set_minimized(true);
++        // The animation just started for it, in the effect asked for.
++        if self.options.animations.minimize_genie {
++            if let Some(closing) = self.closing_windows.last_mut() {
++                closing.genie = true;
++            }
++        }
++        if self.active_window_id.as_ref() == Some(id) {
++            self.active_window_id = self
++                .tiles
++                .iter()
++                .find(|tile| !tile.minimized)
++                .map(|tile| tile.window().id().clone());
++        }
++        self.interactive_resize_end(Some(id));
++        true
++    }
++
++    fn unminimize(&mut self, idx: usize) {
++        if self.tiles[idx].minimized {
++            self.tiles[idx].minimized = false;
++            self.tiles[idx].window_mut().set_minimized(false);
++            self.tiles[idx].start_open_animation();
++        }
++    }
++
+     pub fn add_tile(&mut self, tile: Tile<W>, activate: bool) {
+         self.add_tile_at(0, tile, activate);
+     }
+@@ -433,7 +473,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+ 
+         win.request_size_once(size, true);
+ 
+-        if activate || self.tiles.is_empty() {
++        if activate || !self.tiles.iter().any(|tile| !tile.minimized) {
+             self.active_window_id = Some(win.id().clone());
+         }
+ 
+@@ -446,7 +486,16 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         }
+ 
+         let pos = self.stored_or_default_tile_pos(&tile).unwrap_or_else(|| {
+-            center_preferring_top_left_in_area(self.working_area, tile.tile_size())
++            // Down and to the right of a window already there, so both show.
++            let mut pos = center_preferring_top_left_in_area(self.working_area, tile.tile_size());
++            while self.data.iter().any(|d| {
++                let other = d.logical_pos;
++                (other.x - pos.x).abs() < 8. && (other.y - pos.y).abs() < 8.
++            }) {
++                pos.x += 28.;
++                pos.y += 28.;
++            }
++            pos
+         });
+ 
+         let data = Data::new(self.working_area, &tile, pos);
+@@ -511,11 +560,19 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         let mut tile = self.tiles.remove(idx);
+         let data = self.data.remove(idx);
+ 
++        // Leaving (to tile, or to another screen): it shows again.
++        tile.minimized = false;
++        tile.window_mut().set_minimized(false);
++
+         if self.tiles.is_empty() {
+             self.active_window_id = None;
+         } else if Some(tile.window().id()) == self.active_window_id.as_ref() {
+-            // The active tile was removed, make the topmost tile active.
+-            self.active_window_id = Some(self.tiles[0].window().id().clone());
++            // The active tile was removed, make the topmost one showing active.
++            self.active_window_id = self
++                .tiles
++                .iter()
++                .find(|tile| !tile.minimized)
++                .map(|tile| tile.window().id().clone());
+         }
+ 
+         // Stop interactive resize.
+@@ -562,9 +619,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
+     }
+ 
+     pub fn activate_window_without_raising(&mut self, id: &W::Id) -> bool {
+-        if !self.contains(id) {
++        let Some(idx) = self.idx_of(id) else {
+             return false;
+-        }
++        };
++        self.unminimize(idx);
+ 
+         self.active_window_id = Some(id.clone());
+         true
+@@ -575,6 +633,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+             return false;
+         };
+ 
++        self.unminimize(idx);
+         self.raise_window(idx, 0);
+         self.active_window_id = Some(id.clone());
+         self.bring_up_descendants_of(0);
+@@ -846,7 +905,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         let center = self.data[active_idx].center();
+ 
+         let result = zip(&self.tiles, &self.data)
+-            .filter(|(tile, _)| tile.window().id() != active_id)
++            .filter(|(tile, _)| tile.window().id() != active_id && !tile.minimized)
+             .map(|(tile, data)| (tile, distance(center, data.center())))
+             .filter(|(_, dist)| *dist > 0.)
+             .min_by(|(_, dist_a), (_, dist_b)| f64::total_cmp(dist_a, dist_b));
+@@ -1376,7 +1435,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+             assert!(!self.tiles.is_empty());
+             assert!(self.contains(id), "active window must be present in tiles");
+         } else {
+-            assert!(self.tiles.is_empty());
++            assert!(!self.has_visible());
+         }
+ 
+         if let Some(resize) = &self.interactive_resize {
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 5c4dd63..3bed238 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -241,6 +241,7 @@ pub trait LayoutElement {
+     fn set_activated(&mut self, active: bool);
+     fn set_active_in_column(&mut self, active: bool);
+     fn set_floating(&mut self, floating: bool);
++    fn set_minimized(&mut self, _minimized: bool) {}
+     fn set_bounds(&self, bounds: Size<i32, Logical>);
+     fn is_ignoring_opacity_window_rule(&self) -> bool;
+ 
+@@ -2855,6 +2856,7 @@ impl<W: LayoutElement> Layout<W> {
+ 
+         let _span = tracy_client::span!("Layout::update_insert_hint::update");
+ 
++        let overview_open = self.overview_open;
+         if let Some(mon) = self.monitor_for_output_mut(&move_.output) {
+             let zoom = mon.overview_zoom();
+             let (insert_ws, geo) = mon.insert_position(move_.pointer_pos_within_output);
+@@ -2868,7 +2870,9 @@ impl<W: LayoutElement> Layout<W> {
+                     let pos_within_workspace =
+                         (move_.pointer_pos_within_output - geo.loc).downscale(zoom);
+                     let position = if move_.is_floating {
+-                        InsertPosition::Floating
++                        ws.snap_area(pos_within_workspace)
++                            .filter(|_| !overview_open)
++                            .map_or(InsertPosition::Floating, InsertPosition::Snapped)
+                     } else {
+                         ws.scrolling_insert_position(pos_within_workspace)
+                     };
+@@ -3557,6 +3561,20 @@ impl<W: LayoutElement> Layout<W> {
+         });
+     }
+ 
++    pub fn minimize_window(&mut self, id: &W::Id) {
++        if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
++            if move_.tile.window().id() == id {
++                return;
++            }
++        }
++
++        for ws in self.workspaces_mut() {
++            if ws.minimize_window(id) {
++                return;
++            }
++        }
++    }
++
+     pub fn set_maximized(&mut self, id: &W::Id, maximize: bool) {
+         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
+             if move_.tile.window().id() == id {
+@@ -3999,6 +4017,11 @@ impl<W: LayoutElement> Layout<W> {
+                     tile.hold_alpha_animation_after_done();
+                 }
+ 
++                // Dragged away from where it snapped: as big as it was.
++                if let Some(size) = tile.size_before_snap.take() {
++                    tile.window_mut().request_size_once(size, true);
++                }
++
+                 let mut data = InteractiveMoveData {
+                     tile,
+                     output,
+@@ -4172,11 +4195,14 @@ impl<W: LayoutElement> Layout<W> {
+                                     .position(|ws| ws.id() == ws_id)
+                                     .unwrap();
+ 
++                                let pos_within_workspace =
++                                    (move_.pointer_pos_within_output - geo.loc).downscale(zoom);
+                                 let position = if move_.is_floating {
+-                                    InsertPosition::Floating
++                                    mon.workspaces[ws_idx]
++                                        .snap_area(pos_within_workspace)
++                                        .filter(|_| allow_to_activate_workspace)
++                                        .map_or(InsertPosition::Floating, InsertPosition::Snapped)
+                                 } else {
+-                                    let pos_within_workspace =
+-                                        (move_.pointer_pos_within_output - geo.loc).downscale(zoom);
+                                     let ws = &mut mon.workspaces[ws_idx];
+                                     ws.scrolling_insert_position(pos_within_workspace)
+                                 };
+@@ -4261,7 +4287,7 @@ impl<W: LayoutElement> Layout<W> {
+                             allow_to_activate_workspace,
+                         );
+                     }
+-                    InsertPosition::Floating => {
++                    InsertPosition::Floating | InsertPosition::Snapped(_) => {
+                         let tile_render_loc = move_.tile_render_location(zoom);
+ 
+                         let mut tile = move_.tile;
+@@ -4293,6 +4319,17 @@ impl<W: LayoutElement> Layout<W> {
+                             tile.floating_window_size = Some(size);
+                         }
+ 
++                        if let InsertPosition::Snapped(area) = position {
++                            // Its size from before for later, and the area's for now.
++                            tile.size_before_snap = tile.floating_window_size;
++                            let ws = &mon.workspaces[ws_idx];
++                            tile.floating_pos = Some(ws.floating_logical_to_size_frac(area.loc));
++                            tile.floating_window_size = Some(Size::from((
++                                tile.window_width_for_tile_width(area.size.w).round() as i32,
++                                tile.window_height_for_tile_height(area.size.h).round() as i32,
++                            )));
++                        }
++
+                         let ws_id = mon.workspaces[ws_idx].id();
+                         mon.add_tile(
+                             tile,
+diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
+index 53c0606..6f16c06 100644
+--- a/src/layout/monitor.rs
++++ b/src/layout/monitor.rs
+@@ -126,11 +126,13 @@ pub struct WorkspaceSwitchGesture {
+     dnd_nonzero_start_time: Option<Duration>,
+ }
+ 
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++#[derive(Debug, Clone, Copy, PartialEq)]
+ pub(super) enum InsertPosition {
+     NewColumn(usize),
+     InColumn(usize, usize),
+     Floating,
++    /// A floating window dropped at a screen's edge: it takes this area of the workspace.
++    Snapped(Rectangle<f64, Logical>),
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -1736,12 +1738,28 @@ impl<W: LayoutElement> Monitor<W> {
+ 
+             let xray_pos = XrayPos::new(geo.loc, zoom);
+ 
++            // Above the floating windows, for where one will snap to.
++            let snapping = matches!(
++                self.insert_hint.as_ref().map(|hint| hint.position),
++                Some(InsertPosition::Snapped(_))
++            );
++            if snapping {
++                if let Some(loc) = insert_hint_render_loc {
++                    if loc.workspace == InsertWorkspace::Existing(ws.id()) {
++                        self.insert_hint_element
++                            .render(ctx.renderer, loc.location, push!());
++                    }
++                }
++            }
++
+             ws.render_floating(ctx.r(), xray_pos, focus_ring, push!());
+ 
+-            if let Some(loc) = insert_hint_render_loc {
+-                if loc.workspace == InsertWorkspace::Existing(ws.id()) {
+-                    self.insert_hint_element
+-                        .render(ctx.renderer, loc.location, push!());
++            if !snapping {
++                if let Some(loc) = insert_hint_render_loc {
++                    if loc.workspace == InsertWorkspace::Existing(ws.id()) {
++                        self.insert_hint_element
++                            .render(ctx.renderer, loc.location, push!());
++                    }
+                 }
+             }
+ 
+diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
+index 007bcaf..7a7cd44 100644
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -2516,7 +2516,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+                 let loc = Point::from((self.column_x(column_index) + origin_x, y));
+                 Rectangle::new(loc, size)
+             }
+-            InsertPosition::Floating => return None,
++            InsertPosition::Floating | InsertPosition::Snapped(_) => return None,
+         };
+ 
+         // First window on an empty workspace will cancel out any view offset. Replicate this
+diff --git a/src/layout/tests.rs b/src/layout/tests.rs
+index 31265dd..8a4b029 100644
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -456,6 +456,7 @@ enum Op {
+     },
+     CloseWindow(#[proptest(strategy = "1..=5usize")] usize),
+     FullscreenWindow(#[proptest(strategy = "1..=5usize")] usize),
++    MinimizeWindow(#[proptest(strategy = "1..=5usize")] usize),
+     SetFullscreenWindow {
+         #[proptest(strategy = "1..=5usize")]
+         window: usize,
+@@ -1061,6 +1062,12 @@ impl Op {
+             Op::CloseWindow(id) => {
+                 layout.remove_window(&id, Transaction::new());
+             }
++            Op::MinimizeWindow(id) => {
++                if !layout.has_window(&id) {
++                    return;
++                }
++                layout.minimize_window(&id);
++            }
+             Op::FullscreenWindow(id) => {
+                 if !layout.has_window(&id) {
+                     return;
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index 86c7eba..d7f5359 100644
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -62,6 +62,13 @@ pub struct Tile<W: LayoutElement> {
+     /// Whether the tile should float upon unfullscreening.
+     pub(super) restore_to_floating: bool,
+ 
++    /// Whether this floating tile is hidden until it's activated.
++    pub(super) minimized: bool,
++
++    /// The window's size from before it snapped to a screen's edge: it gets it back as it's
++    /// dragged away.
++    pub(super) size_before_snap: Option<Size<i32, Logical>>,
++
+     /// The size that the window should assume when going floating.
+     ///
+     /// This is generally the last size the window had when it was floating. It can be unknown if
+@@ -196,6 +203,8 @@ impl<W: LayoutElement> Tile<W> {
+             sizing_mode,
+             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
+             restore_to_floating: false,
++            minimized: false,
++            size_before_snap: None,
+             floating_window_size: None,
+             floating_pos: None,
+             floating_preset_width_idx: None,
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+index 04fb51f..c4424d3 100644
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -642,7 +642,8 @@ impl<W: LayoutElement> Workspace<W> {
+                 }
+             }
+             WorkspaceAddWindowTarget::NextTo(next_to) => {
+-                let activate = activate.map_smart(|| self.active_window().unwrap().id() == next_to);
++                let activate = activate
++                    .map_smart(|| self.active_window().is_some_and(|w| w.id() == next_to));
+ 
+                 let floating_has_window = self.floating.has_window(next_to);
+ 
+@@ -722,12 +723,12 @@ impl<W: LayoutElement> Workspace<W> {
+ 
+     fn update_focus_floating_tiling_after_removing(&mut self, removed_from_floating: bool) {
+         if removed_from_floating {
+-            if self.floating.is_empty() {
++            if !self.floating.has_visible() {
+                 self.floating_is_active = FloatingActive::No;
+             }
+         } else {
+             // Scrolling should remain focused if both are empty.
+-            if self.scrolling.is_empty() && !self.floating.is_empty() {
++            if self.scrolling.is_empty() && self.floating.has_visible() {
+                 self.floating_is_active = FloatingActive::Yes;
+             }
+         }
+@@ -1392,10 +1393,11 @@ impl<W: LayoutElement> Workspace<W> {
+             return;
+         };
+ 
+-        let (_, render_pos, _) = self
++        // (None for a minimized floating window: it doesn't show.)
++        let render_pos = self
+             .tiles_with_render_positions()
+             .find(|(tile, _, _)| *tile.window().id() == id)
+-            .unwrap();
++            .map(|(_, pos, _)| pos);
+ 
+         if self.floating.has_window(&id) {
+             let removed = self.floating.remove_tile(&id);
+@@ -1424,7 +1426,7 @@ impl<W: LayoutElement> Workspace<W> {
+                     } else {
+                         Point::from((50., 50.))
+                     };
+-                let pos = render_pos + offset;
++                let pos = render_pos.unwrap_or_default() + offset;
+                 let size = removed.tile.tile_size();
+                 let pos = self.floating.clamp_within_working_area(pos, size);
+                 let pos = self.floating.logical_to_size_frac(pos);
+@@ -1442,7 +1444,9 @@ impl<W: LayoutElement> Workspace<W> {
+             .find(|(tile, _)| *tile.window().id() == id)
+             .unwrap();
+ 
+-        tile.animate_move_from(render_pos - new_render_pos);
++        if let Some(render_pos) = render_pos {
++            tile.animate_move_from(render_pos - new_render_pos);
++        }
+     }
+ 
+     pub fn set_window_floating(&mut self, id: Option<&W::Id>, floating: bool) {
+@@ -1469,7 +1473,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn switch_focus_floating_tiling(&mut self) {
+-        if self.floating.is_empty() {
++        if !self.floating.has_visible() {
+             // If floating is empty, keep focus on scrolling.
+             return;
+         } else if self.scrolling.is_empty() {
+@@ -1842,6 +1846,17 @@ impl<W: LayoutElement> Workspace<W> {
+         self.windows().any(|win| win.is_urgent())
+     }
+ 
++    /// Hides a floating window until it's activated; others can't be.
++    pub fn minimize_window(&mut self, window: &W::Id) -> bool {
++        if !self.floating.minimize_window(window) {
++            return false;
++        }
++        if !self.floating.has_visible() {
++            self.floating_is_active = FloatingActive::No;
++        }
++        true
++    }
++
+     pub fn activate_window(&mut self, window: &W::Id) -> bool {
+         if self.floating.activate_window(window) {
+             self.floating_is_active = FloatingActive::Yes;
+@@ -1878,9 +1893,48 @@ impl<W: LayoutElement> Workspace<W> {
+         &self,
+         position: InsertPosition,
+     ) -> Option<Rectangle<f64, Logical>> {
++        if let InsertPosition::Snapped(area) = position {
++            return Some(area);
++        }
+         self.scrolling.insert_hint_area(position)
+     }
+ 
++    /// Where a floating window dropped with the pointer here snaps to, if at a screen's edge:
++    /// the left or right half, a corner's quarter, or from the top all of it.
++    pub fn snap_area(&self, pointer: Point<f64, Logical>) -> Option<Rectangle<f64, Logical>> {
++        const EDGE: f64 = 6.;
++        const CORNER: f64 = 0.2;
++
++        let view = self.view_size;
++        let (left, right) = (pointer.x <= EDGE, pointer.x >= view.w - EDGE);
++        if !left && !right && pointer.y > self.working_area.loc.y + EDGE {
++            return None;
++        }
++
++        let gap = self.options.layout.gaps;
++        let area = self.working_area;
++        let area = Rectangle::new(
++            area.loc + Point::from((gap, gap)),
++            Size::from((area.size.w - gap * 2., area.size.h - gap * 2.)),
++        );
++        let half_w = (area.size.w - gap) / 2.;
++        let half_h = (area.size.h - gap) / 2.;
++        if !left && !right {
++            return Some(area);
++        }
++
++        let x = if left { area.loc.x } else { area.loc.x + half_w + gap };
++        let in_area = (pointer.y - self.working_area.loc.y) / self.working_area.size.h;
++        let (y, h) = if in_area < CORNER {
++            (area.loc.y, half_h)
++        } else if in_area > 1. - CORNER {
++            (area.loc.y + half_h + gap, half_h)
++        } else {
++            (area.loc.y, area.size.h)
++        };
++        Some(Rectangle::new(Point::from((x, y)), Size::from((half_w, h))))
++    }
++
+     pub fn view_offset_gesture_begin(&mut self, is_touchpad: bool) {
+         self.scrolling.view_offset_gesture_begin(is_touchpad);
+     }
+@@ -2037,7 +2091,7 @@ impl<W: LayoutElement> Workspace<W> {
+         assert!(Rc::ptr_eq(&self.options, self.floating.options()));
+         self.floating.verify_invariants();
+ 
+-        if self.floating.is_empty() {
++        if !self.floating.has_visible() {
+             assert!(
+                 !self.floating_is_active.get(),
+                 "when floating is empty it must never be active"
+diff --git a/src/niri.rs b/src/niri.rs
+index ec40e01..06a86db 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -171,6 +171,7 @@ use crate::ui::hotkey_overlay::HotkeyOverlay;
+ use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
+ use crate::ui::screen_transition::{self, ScreenTransition};
+ use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
++use crate::utils::transaction::Transaction;
+ use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
+ use crate::utils::spawning::{CHILD_DISPLAY, CHILD_ENV};
+ use crate::utils::vblank_throttle::VBlankThrottle;
+@@ -971,6 +972,29 @@ impl State {
+ 
+     /// Focus a specific window, taking care of a potential active output change and cursor
+     /// warp.
++    /// Hides a floating window with its closing animation, until it's activated.
++    pub fn minimize_window(&mut self, window: &Window) {
++        let Some((mapped, output)) = self.niri.layout.find_window_and_output(window.toplevel().unwrap().wl_surface()) else {
++            return;
++        };
++        if !mapped.is_floating() {
++            return;
++        }
++        let output = output.cloned();
++
++        self.store_unmap_snapshot(window, output.as_ref());
++        let transaction = Transaction::new();
++        let blocker = transaction.blocker();
++        self.backend.with_primary_renderer(|renderer| {
++            self.niri
++                .layout
++                .start_close_animation_for_window(renderer, window, blocker);
++        });
++        drop(transaction);
++        self.niri.layout.minimize_window(window);
++        self.niri.queue_redraw_all();
++    }
++
+     pub fn focus_window(&mut self, window: &Window) {
+         let active_output = self.niri.layout.active_output().cloned();
+ 
+@@ -2258,7 +2282,7 @@ impl Niri {
+         let compositor_state = CompositorState::new_v6::<State>(&display_handle);
+         let xdg_shell_state = XdgShellState::new_with_capabilities::<State>(
+             &display_handle,
+-            [WmCapabilities::Fullscreen, WmCapabilities::Maximize],
++            [WmCapabilities::Fullscreen, WmCapabilities::Maximize, WmCapabilities::Minimize],
+         );
+         let xdg_decoration_state =
+             XdgDecorationState::new_with_filter::<State, _>(&display_handle, |client| {
+@@ -6173,7 +6197,7 @@ impl Niri {
+     }
+ 
+     pub fn handle_focus_follows_mouse(&mut self, new_focus: &PointContents) {
+-        let Some(ffm) = self.config.borrow().input.focus_follows_mouse else {
++        let Some(ffm) = self.config.borrow().input.focus_follows_mouse.filter(|f| f.off != Some(true)) else {
+             return;
+         };
+ 
+diff --git a/src/protocols/foreign_toplevel.rs b/src/protocols/foreign_toplevel.rs
+index 1137916..958767d 100644
+--- a/src/protocols/foreign_toplevel.rs
++++ b/src/protocols/foreign_toplevel.rs
+@@ -38,6 +38,7 @@ pub struct ForeignToplevelManagerState {
+ pub trait ForeignToplevelHandler {
+     fn foreign_toplevel_manager_state(&mut self) -> &mut ForeignToplevelManagerState;
+     fn activate(&mut self, wl_surface: WlSurface);
++    fn set_minimized(&mut self, wl_surface: WlSurface);
+     fn close(&mut self, wl_surface: WlSurface);
+     fn set_fullscreen(&mut self, wl_surface: WlSurface, wl_output: Option<WlOutput>);
+     fn unset_fullscreen(&mut self, wl_surface: WlSurface);
+@@ -49,7 +50,7 @@ struct ToplevelData {
+     identifier: MappedId,
+     title: Option<String>,
+     app_id: Option<String>,
+-    states: ArrayVec<u32, 3>,
++    states: ArrayVec<u32, 4>,
+     output: Option<Output>,
+ 
+     ext_list_instances: HashSet<ExtForeignToplevelHandleV1>,
+@@ -137,6 +138,7 @@ pub fn refresh(state: &mut State) {
+                     cur,
+                     output,
+                     false,
++                    mapped.is_minimized(),
+                 );
+             }
+         });
+@@ -160,6 +162,7 @@ pub fn refresh(state: &mut State) {
+                 cur,
+                 output.as_ref(),
+                 true,
++                false,
+             );
+         });
+     }
+@@ -198,8 +201,9 @@ fn refresh_toplevel(
+     current: &ToplevelState,
+     output: Option<&Output>,
+     has_focus: bool,
++    minimized: bool,
+ ) {
+-    let states = to_state_vec(&current.states, has_focus);
++    let states = to_state_vec(&current.states, has_focus, minimized);
+ 
+     match protocol_state.toplevels.entry(wl_surface.clone()) {
+         Entry::Occupied(entry) => {
+@@ -586,8 +590,8 @@ where
+             zwlr_foreign_toplevel_handle_v1::Request::UnsetMaximized => {
+                 state.unset_maximized(surface)
+             }
+-            zwlr_foreign_toplevel_handle_v1::Request::SetMinimized => (),
+-            zwlr_foreign_toplevel_handle_v1::Request::UnsetMinimized => (),
++            zwlr_foreign_toplevel_handle_v1::Request::SetMinimized => state.set_minimized(surface),
++            zwlr_foreign_toplevel_handle_v1::Request::UnsetMinimized => state.activate(surface),
+             zwlr_foreign_toplevel_handle_v1::Request::Activate { .. } => {
+                 state.activate(surface);
+             }
+@@ -619,8 +623,11 @@ where
+     }
+ }
+ 
+-fn to_state_vec(states: &ToplevelStateSet, has_focus: bool) -> ArrayVec<u32, 3> {
++fn to_state_vec(states: &ToplevelStateSet, has_focus: bool, minimized: bool) -> ArrayVec<u32, 4> {
+     let mut rv = ArrayVec::new();
++    if minimized {
++        rv.push(zwlr_foreign_toplevel_handle_v1::State::Minimized as u32);
++    }
+     if states.contains(xdg_toplevel::State::Maximized) {
+         rv.push(zwlr_foreign_toplevel_handle_v1::State::Maximized as u32);
+     }
+diff --git a/src/render_helpers/shaders/minimize_genie.frag b/src/render_helpers/shaders/minimize_genie.frag
+new file mode 100644
+index 0000000..9ad88b5
+--- /dev/null
++++ b/src/render_helpers/shaders/minimize_genie.frag
+@@ -0,0 +1,24 @@
++// A minimizing window drawn into the bottom middle of the screen, where the dock is.
++vec4 close_color(vec3 coords_geo, vec3 size_geo) {
++    vec3 target = niri_input_to_geo * vec3(0.5, 1.0, 1.0);
++    float p = niri_clamped_progress;
++
++    // Its bottom goes first, its top after, so it pours down.
++    float top = mix(0.0, target.y, smoothstep(0.25, 1.0, p));
++    float bottom = mix(1.0, target.y, smoothstep(0.0, 0.8, p));
++    float height = max(bottom - top, 0.0001);
++    float v = (coords_geo.y - top) / height;
++
++    // Narrower and nearer the target the lower down, more as it goes.
++    float down = clamp(coords_geo.y / max(target.y, 0.0001), 0.0, 1.0);
++    float funnel = smoothstep(0.0, 1.0, down) * smoothstep(0.0, 0.6, p);
++    float center = mix(0.5, target.x, funnel);
++    float half_width = mix(0.5, 0.03, funnel);
++    float u = (coords_geo.x - center) / (2.0 * half_width) + 0.5;
++
++    if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0)
++        return vec4(0.0);
++
++    vec3 coords_tex = niri_geo_to_tex * vec3(u, v, 1.0);
++    return texture2D(niri_tex, coords_tex.st);
++}
+diff --git a/src/render_helpers/shaders/mod.rs b/src/render_helpers/shaders/mod.rs
+index 7be9b15..c2510c0 100644
+--- a/src/render_helpers/shaders/mod.rs
++++ b/src/render_helpers/shaders/mod.rs
+@@ -16,6 +16,7 @@ pub struct Shaders {
+     pub clipped_surface: Option<GlesTexProgram>,
+     pub postprocess_and_clip: Option<GlesTexProgram>,
+     pub resize: Option<ShaderProgram>,
++    pub minimize: Option<ShaderProgram>,
+     pub gradient_fade: Option<GlesTexProgram>,
+     pub blur: Option<BlurProgram>,
+     pub custom_resize: RefCell<Option<ShaderProgram>>,
+@@ -29,6 +30,7 @@ pub enum ProgramType {
+     Shadow,
+     Resize,
+     Close,
++    Minimize,
+     Open,
+ }
+ 
+@@ -148,7 +150,12 @@ impl Shaders {
+             })
+             .ok();
+ 
++        let minimize = compile_close_program(renderer, include_str!("minimize_genie.frag"))
++            .map_err(|err| warn!("error compiling the minimize shader: {err:?}"))
++            .ok();
++
+         Self {
++            minimize,
+             border,
+             shadow,
+             clipped_surface,
+@@ -206,6 +213,7 @@ impl Shaders {
+                 .clone()
+                 .or_else(|| self.resize.clone()),
+             ProgramType::Close => self.custom_close.borrow().clone(),
++            ProgramType::Minimize => self.minimize.clone(),
+             ProgramType::Open => self.custom_open.borrow().clone(),
+         }
+     }
+diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+index 3db1f66..376dd3e 100644
+--- a/src/window/mapped.rs
++++ b/src/window/mapped.rs
+@@ -97,6 +97,9 @@ pub struct Mapped {
+     /// Whether this window is floating.
+     is_floating: bool,
+ 
++    /// Whether this window is hidden until it's activated.
++    is_minimized: bool,
++
+     /// Whether this window is a target of a window cast.
+     is_window_cast_target: bool,
+ 
+@@ -289,6 +292,7 @@ impl Mapped {
+             is_focused: false,
+             is_active_in_column: true,
+             is_floating: false,
++            is_minimized: false,
+             is_window_cast_target: false,
+             ignore_opacity_window_rule: false,
+             block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
+@@ -379,6 +383,10 @@ impl Mapped {
+         self.is_floating
+     }
+ 
++    pub fn is_minimized(&self) -> bool {
++        self.is_minimized
++    }
++
+     pub fn is_window_cast_target(&self) -> bool {
+         self.is_window_cast_target
+     }
+@@ -995,6 +1003,10 @@ impl LayoutElement for Mapped {
+         self.need_to_recompute_rules |= changed;
+     }
+ 
++    fn set_minimized(&mut self, minimized: bool) {
++        self.is_minimized = minimized;
++    }
++
+     fn set_floating(&mut self, floating: bool) {
+         let changed = self.is_floating != floating;
+         self.is_floating = floating;

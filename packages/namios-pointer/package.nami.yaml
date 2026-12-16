@@ -1,0 +1,49 @@
+# namiOS's pointer: the WhiteSur cursor theme (vinceliuice/WhiteSur-cursors, GPL-3.0).
+# Rendered from its SVGs at every size Settings offers, and at 2x, so none is scaled.
+name: namios-pointer
+version: 0-unstable-2025-01-13
+source:
+  url: https://github.com/vinceliuice/WhiteSur-cursors/archive/c8759f13de18612051e7c1250946f54e49128b61.tar.gz
+  name: WhiteSur-cursors-c8759f13.tar.gz
+  sha256: 08d79c80d8f2ce12f2e8892ea63e1c32cf23a2205c3eaa4a59731dbe2f919f76
+build-deps:
+  - librsvg.out
+  - xcursorgen
+install: |
+  sizes="24 30 32 36 48 64 72 96 128"
+  png=$PWD/png
+  # WhiteSur's images are a third larger than their nominal size.
+  for s in $sizes; do
+    mkdir -p $png/$s
+    w=$(( (s * 4 + 1) / 3 ))
+    for f in src/svg/*.svg; do
+      rsvg-convert -w $w -h $w "$f" -o $png/$s/$(basename "$f" .svg).png
+    done
+  done
+  d=$out/share/icons/WhiteSur-cursors/cursors
+  mkdir -p $d
+  for c in src/config/*.cursor; do
+    n=$(basename "$c" .cursor)
+    # Frames from the 48 config (64 px images); hotspots WhiteSur's own where it has the size,
+    # else scaled.
+    awk -v sizes="$sizes" -v png=$png '
+      $1 == 48 { lines[++k] = $0 }
+      { n[$1]++; hx[$1, n[$1]] = $2; hy[$1, n[$1]] = $3 }
+      END {
+        m = split(sizes, s, " ")
+        for (i = 1; i <= m; i++) for (j = 1; j <= k; j++) {
+          split(lines[j], f, " ")
+          w = int((s[i] * 4 + 1) / 3)
+          sub(/^x2\//, "", f[4])
+          x = int(f[2] * w / 64 + 0.5); y = int(f[3] * w / 64 + 0.5)
+          if ((s[i], j) in hx) { x = hx[s[i], j]; y = hy[s[i], j] }
+          printf "%d %d %d %s/%d/%s%s\n", s[i], x, y, png, s[i], f[4], (f[5] != "" ? " " f[5] : "")
+        }
+      }' "$c" > cfg
+    xcursorgen cfg $d/$n
+  done
+  # Aliases (left_ptr, watch, hand2, ...).
+  while read -r to from; do
+    [ -e "$d/$to" ] || ln -s "$from" "$d/$to"
+  done < src/cursorList
+  printf '[Icon Theme]\nName=WhiteSur Cursors\n' > $out/share/icons/WhiteSur-cursors/index.theme

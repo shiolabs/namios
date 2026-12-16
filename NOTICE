@@ -1,0 +1,34 @@
+namiOS is MIT-licensed (LICENSE), except for the parts below, which keep
+their own licences.
+
+desktop/niri/*.patch
+  Changes to niri (github.com/YaLTeR/niri). Copyright the niri authors and
+  Shio Labs. niri is GPL-3.0-or-later, and so are these patches and the niri
+  built with them: https://www.gnu.org/licenses/gpl-3.0.html.
+
+packages/namios-wallpapers/src/*.jpg
+  Photos by NASA, in the public domain; saturn.jpg is NASA/JPL-Caltech/SSI.
+  packages/namios-wallpapers/package.nami.yaml says where each is from.
+  NASA doesn't endorse namiOS.
+
+packages/namios-icons/icons/places/network-server.svg,
+network-workgroup.svg, user-bookmarks.svg
+  From GNOME's Adwaita icon theme, recoloured. Copyright the GNOME Project.
+  CC BY-SA 3.0 or LGPL-3.0, at your choice.
+
+gui/desktop/emoji.txt
+  Made by gui/desktop/emoji-data.py from Unicode's emoji-test.txt and CLDR's
+  English annotations. Copyright Unicode, Inc. Unicode License v3:
+  LICENSES/Unicode.txt.
+
+gui/icons/pods/draw.py
+  Draws the AirPods glyphs (namiOS's own drawings). AirPods and AirPods Max
+  are trademarks of Apple Inc.; namiOS is not affiliated with Apple.
+
+packages/namios-pointer
+  Downloads and draws WhiteSur's pointers (github.com/vinceliuice/
+  WhiteSur-cursors, GPL-3.0) when it's built; none of their files are here.
+
+Built in from nami (github.com/shiolabs/nami), under its own NOTICE files:
+the Geist fonts (SIL Open Font License 1.1) and Lucide's icons (ISC) of
+nami's gui/.

@@ -1,0 +1,24 @@
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -1684,7 +1684,20 @@
+         matches!(
+             self.floating_is_active,
+             FloatingActive::Yes | FloatingActive::NoButRaised
+-        ) || !self.render_above_top_layer()
++        ) || !(self.render_above_top_layer() || self.active_maximized_from_floating())
++    }
++
++    /// Whether the focus is on a floating window that was maximized: it fills the screen, so like
++    /// a fullscreen one it mustn't sit beneath the other floating windows.
++    fn active_maximized_from_floating(&self) -> bool {
++        let Some(active) = self.scrolling.active_window() else {
++            return false;
++        };
++        self.scrolling.tiles().any(|tile| {
++            tile.window().id() == active.id()
++                && tile.restore_to_floating
++                && tile.window().pending_sizing_mode().is_maximized()
++        })
+     }
+ 
+     pub fn store_unmap_snapshot_if_empty(

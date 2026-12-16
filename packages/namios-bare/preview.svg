@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 320 200">
+  <defs><linearGradient id="w" x1="0.37" y1="0" x2="0.63" y2="1"><stop offset="0" stop-color="#45577a"/><stop offset="0.52" stop-color="#2a3650"/><stop offset="1" stop-color="#2c2f38"/></linearGradient><radialGradient id="s" cx="0.18" cy="0" r="0.75"><stop offset="0" stop-color="#8ea3c4" stop-opacity="0.9"/><stop offset="0.7" stop-color="#8ea3c4" stop-opacity="0"/></radialGradient><radialGradient id="d" cx="1" cy="1" r="0.6"><stop offset="0" stop-color="#6f84aa" stop-opacity="0.45"/><stop offset="0.8" stop-color="#6f84aa" stop-opacity="0"/></radialGradient></defs>
+  <rect width="320" height="200" fill="url(#w)"/><rect width="320" height="200" fill="url(#s)"/><rect width="320" height="200" fill="url(#d)"/>
+  <rect x="4" y="4" width="312" height="12" rx="6" fill="#10141c" fill-opacity="0.55" stroke="none"/>
+  <rect x="9" y="8.5" width="9" height="3" rx="1.5" fill="#ececef"/><rect x="21" y="8.5" width="5" height="3" rx="1.5" fill="#52525b"/>
+  <rect x="140" y="8.5" width="40" height="3" rx="1.5" fill="#a1a1aa"/>
+  <rect x="262" y="8.5" width="8" height="3" rx="1.5" fill="#71717a"/><rect x="274" y="8.5" width="8" height="3" rx="1.5" fill="#71717a"/><rect x="286" y="8.5" width="24" height="3" rx="1.5" fill="#71717a"/>
+</svg>

@@ -1,0 +1,18 @@
+# The apps namiOS starts with, one for each job.
+# Line-end comments are each app's shown name: namios/system.nami.yaml is generated from them.
+packages:
+  - firefox
+  - gnome-text-editor   # Text Editor
+  - folio               # Folio: notes
+  - gnome-calculator    # Calculator
+  - loupe               # Image Viewer
+  # Opens when a screenshot's preview is clicked.
+  - satty               # Satty: draws on screenshots
+  - showtime            # Video Player
+  - papers              # Document Viewer: PDFs and more
+  - snapshot            # Camera
+  - gnome-calendar      # Calendar
+  # Scanner drivers come from desktop's scanning.
+  - simple-scan         # Document Scanner
+  - file-roller         # File Roller: zip files and other archives
+  - gnome-disk-utility  # Disks

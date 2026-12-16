@@ -1,0 +1,693 @@
+The start held until it's ready (namiOS's).
+
+With `hold-at-start {}` in the config, every screen is black from niri's first frame, a picture in
+the middle and no pointer, until the desktop says it's all there (`niri msg action reveal-screen`,
+the action `RevealScreen`), or it's been on the screens `max-ms` (8000 by default); then the black
+goes, and everything under it, drawn all along, comes in at once, the pointer with it:
+
+    hold-at-start {
+        max-ms 8000
+        picture-size 56 1440
+        picture-opacity 0.92
+        picture "/run/plymouth/themes/nami/ring-40.png"
+        picture "/run/plymouth/themes/nami/inner-40.png"
+        ...
+    }
+
+Of the pictures (PNGs, read once as niri starts; one that can't be read is left out), those as
+wide as the one nearest `picture-size` (56 pixels on a screen 1440 tall, in proportion to the
+screen's height: a boot splash's own rule) are drawn over each other at `picture-opacity`, in the
+screen's own pixels, in its middle: namiOS's boot screen's mark, where it was, so the handover
+from the boot screen shows nothing. How the black goes is an animation like the others:
+`animations { screen-reveal { duration-ms 500; curve "ease-out-cubic" } }` by default, `off` at
+once. The black is never quite opaque (0.999), so what's under it is drawn and its programs are
+told to draw their next frames as ever. Without `hold-at-start`, niri starts as upstream's does.
+
+--- a/niri-config/src/animations.rs
++++ b/niri-config/src/animations.rs
+@@ -23,6 +23,7 @@
+     pub overview_open_close: OverviewOpenCloseAnim,
+     pub recent_windows_close: RecentWindowsCloseAnim,
+     pub screen_transition: ScreenTransitionAnim,
++    pub screen_reveal: ScreenRevealAnim,
+ }
+ 
+ impl Default for Animations {
+@@ -44,6 +45,7 @@
+             overview_open_close: Default::default(),
+             recent_windows_close: Default::default(),
+             screen_transition: Default::default(),
++            screen_reveal: Default::default(),
+         }
+     }
+ }
+@@ -85,6 +87,8 @@
+     pub recent_windows_close: Option<RecentWindowsCloseAnim>,
+     #[knuffel(child)]
+     pub screen_transition: Option<ScreenTransitionAnim>,
++    #[knuffel(child)]
++    pub screen_reveal: Option<ScreenRevealAnim>,
+ }
+ 
+ impl MergeWith<AnimationsPart> for Animations {
+@@ -116,6 +120,7 @@
+             overview_open_close,
+             recent_windows_close,
+             screen_transition,
++            screen_reveal,
+         );
+     }
+ }
+@@ -385,6 +390,38 @@
+ where
+     S: knuffel::traits::ErrorSpan,
+ {
++    fn decode_node(
++        node: &knuffel::ast::SpannedNode<S>,
++        ctx: &mut knuffel::decode::Context<S>,
++    ) -> Result<Self, DecodeError<S>> {
++        let default = Self::default().0;
++        Ok(Self(Animation::decode_node(node, ctx, default, |_, _| {
++            Ok(false)
++        })?))
++    }
++}
++
++/// The desktop coming in at once over the start's black (`hold-at-start`, `reveal-screen`):
++/// half a second, eased out. With `off`, it's there at once.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct ScreenRevealAnim(pub Animation);
++
++impl Default for ScreenRevealAnim {
++    fn default() -> Self {
++        Self(Animation {
++            off: false,
++            kind: Kind::Easing(EasingParams {
++                duration_ms: 500,
++                curve: Curve::EaseOutCubic,
++            }),
++        })
++    }
++}
++
++impl<S> knuffel::Decode<S> for ScreenRevealAnim
++where
++    S: knuffel::traits::ErrorSpan,
++{
+     fn decode_node(
+         node: &knuffel::ast::SpannedNode<S>,
+         ctx: &mut knuffel::decode::Context<S>,
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -112,6 +112,8 @@
+     Spawn(#[knuffel(arguments)] Vec<String>),
+     SpawnSh(#[knuffel(argument)] String),
+     DoScreenTransition(#[knuffel(property(name = "delay-ms"))] Option<u16>),
++    /// The desktop held at the start (`hold-at-start`) is ready: it fades in.
++    RevealScreen,
+     #[knuffel(skip)]
+     ConfirmScreenshot {
+         write_to_disk: bool,
+@@ -429,6 +431,7 @@
+             niri_ipc::Action::Spawn { command } => Self::Spawn(command),
+             niri_ipc::Action::SpawnSh { command } => Self::SpawnSh(command),
+             niri_ipc::Action::DoScreenTransition { delay_ms } => Self::DoScreenTransition(delay_ms),
++            niri_ipc::Action::RevealScreen {} => Self::RevealScreen,
+             niri_ipc::Action::Screenshot { show_pointer, path } => {
+                 Self::Screenshot(show_pointer, path)
+             }
+--- a/niri-config/src/hold_at_start.rs
++++ b/niri-config/src/hold_at_start.rs
+@@ -0,0 +1,123 @@
++//! The start held (namiOS's): with `hold-at-start {}` in the config, each screen is black from
++//! niri's first frame, a picture in the middle (the boot screen's mark, where it was) and no
++//! pointer, until the desktop says it's ready (the `reveal-screen` action), or `max-ms` has gone
++//! by; then all of it fades in at once, the pointer with it, as `animations { screen-reveal }`
++//! has it (half a second, eased out; `off`: at once).
++//!
++//! ```kdl
++//! hold-at-start {
++//!     max-ms 8000
++//!     picture-size 56 1440
++//!     picture-opacity 0.92
++//!     picture "/run/plymouth/themes/nami/ring-40.png"
++//!     picture "/run/plymouth/themes/nami/inner-40.png"
++//!     picture "/run/plymouth/themes/nami/ring-56.png"
++//!     picture "/run/plymouth/themes/nami/inner-56.png"
++//! }
++//! ```
++//!
++//! Of the pictures, those as wide as the one nearest `picture-size` (56 pixels on a screen 1440
++//! tall, in proportion to the screen's height: a boot splash's own rule) are drawn, each over
++//! the one before, in the screen's own pixels, in its middle. One that can't be read is left
++//! out; with none, it's black alone.
++
++use crate::FloatOrInt;
++
++#[derive(knuffel::Decode, Debug, Clone, PartialEq)]
++pub struct HoldAtStart {
++    #[knuffel(child)]
++    pub off: bool,
++    /// The longest it's on the screens (from the first): then the desktop's shown, ready or not.
++    #[knuffel(child, unwrap(argument), default = 8000)]
++    pub max_ms: u32,
++    #[knuffel(child)]
++    pub picture_size: Option<PictureSize>,
++    #[knuffel(child, unwrap(argument), default = FloatOrInt(1.))]
++    pub picture_opacity: FloatOrInt<0, 1>,
++    #[knuffel(children(name = "picture"))]
++    pub pictures: Vec<Picture>,
++}
++
++/// How wide the picture drawn should be: `pixels` on a screen `height` pixels tall.
++#[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
++pub struct PictureSize {
++    #[knuffel(argument)]
++    pub pixels: u32,
++    #[knuffel(argument)]
++    pub height: u32,
++}
++
++#[derive(knuffel::Decode, Debug, Clone, PartialEq)]
++pub struct Picture {
++    #[knuffel(argument)]
++    pub path: String,
++}
++
++impl HoldAtStart {
++    /// Which of the pictures (their widths given) are drawn on a screen this tall: all those as
++    /// wide as the nearest (the wider of two as near).
++    pub fn pictures_for(&self, widths: &[u32], screen_height: u32) -> Vec<usize> {
++        let want = match self.picture_size {
++            Some(size) if size.height > 0 => {
++                f64::from(screen_height) * f64::from(size.pixels) / f64::from(size.height)
++            }
++            _ => return (0..widths.len()).collect(),
++        };
++        let nearest = widths.iter().copied().min_by(|a, b| {
++            let (da, db) = ((f64::from(*a) - want).abs(), (f64::from(*b) - want).abs());
++            da.total_cmp(&db).then(b.cmp(a))
++        });
++        match nearest {
++            Some(n) => (0..widths.len()).filter(|i| widths[*i] == n).collect(),
++            None => Vec::new(),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn parses_and_picks_as_the_boot_splash_does() {
++        let config = crate::Config::parse_mem(
++            r#"
++            hold-at-start {
++                picture-size 56 1440
++                picture-opacity 0.92
++                picture "ring-40.png"
++                picture "inner-40.png"
++                picture "ring-48.png"
++                picture "ring-56.png"
++                picture "inner-56.png"
++                picture "ring-72.png"
++                picture "ring-84.png"
++                picture "ring-112.png"
++            }
++            "#,
++        )
++        .unwrap();
++        let hold = config.hold_at_start.unwrap();
++        assert_eq!(hold.max_ms, 8000);
++        assert_eq!(hold.picture_opacity.0, 0.92);
++        assert_eq!(hold.pictures.len(), 8);
++        let widths = [40, 40, 48, 56, 56, 72, 84, 112];
++        // (namios-boot's script: 56 at 1440, 40 at 800, 84 at 2160, 112 at 2880, 56 at 1600.)
++        assert_eq!(hold.pictures_for(&widths, 1440), vec![3, 4]);
++        assert_eq!(hold.pictures_for(&widths, 800), vec![0, 1]);
++        assert_eq!(hold.pictures_for(&widths, 2160), vec![6]);
++        assert_eq!(hold.pictures_for(&widths, 2880), vec![7]);
++        assert_eq!(hold.pictures_for(&widths, 1600), vec![3, 4]);
++        // (Half way, the wider: 64 px wanted at 1645.7 is 72, as the splash's `want >= 64`.)
++        assert_eq!(hold.pictures_for(&widths, 1646), vec![5]);
++    }
++
++    #[test]
++    fn off_or_missing_is_no_hold() {
++        assert!(crate::Config::parse_mem("").unwrap().hold_at_start.is_none());
++        let off = crate::Config::parse_mem("hold-at-start { off; }").unwrap();
++        assert!(off.hold_at_start.is_none());
++        let plain = crate::Config::parse_mem("hold-at-start {}").unwrap();
++        let plain = plain.hold_at_start.unwrap();
++        assert_eq!(plain.max_ms, 8000);
++        assert!(plain.pictures.is_empty());
++    }
++}
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -39,6 +39,7 @@
+ pub mod layer_rule;
+ pub mod layout;
+ pub mod mac_keys;
++pub mod hold_at_start;
+ pub mod misc;
+ pub mod output;
+ pub mod recent_windows;
+@@ -57,6 +58,7 @@
+ pub use crate::layer_rule::LayerRule;
+ pub use crate::layout::*;
+ pub use crate::mac_keys::{KeyAs, MacKeys};
++pub use crate::hold_at_start::HoldAtStart;
+ pub use crate::misc::*;
+ pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
+ use crate::recent_windows::RecentWindowsPart;
+@@ -100,6 +102,9 @@
+     pub mac_keys: Option<MacKeys>,
+     /// A letter held for its accents (`hold-for-accents {}`); None: it repeats.
+     pub hold_for_accents: Option<HoldForAccents>,
++    /// The screens black, the boot screen's mark on them, until the desktop's ready
++    /// (`hold-at-start {}`); None: niri's own start.
++    pub hold_at_start: Option<HoldAtStart>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -248,6 +253,10 @@
+                     let part = HoldForAccents::decode_node(node, ctx)?;
+                     config.borrow_mut().hold_for_accents = (!part.off).then_some(part);
+                 }
++                "hold-at-start" => {
++                    let part = HoldAtStart::decode_node(node, ctx)?;
++                    config.borrow_mut().hold_at_start = (!part.off).then_some(part);
++                }
+                 "environment" => {
+                     let part = Environment::decode_node(node, ctx)?;
+                     config.borrow_mut().environment.0.extend(part.0);
+@@ -1689,6 +1698,17 @@
+                         ),
+                     },
+                 ),
++                screen_reveal: ScreenRevealAnim(
++                    Animation {
++                        off: false,
++                        kind: Easing(
++                            EasingParams {
++                                duration_ms: 500,
++                                curve: EaseOutCubic,
++                            },
++                        ),
++                    },
++                ),
+             },
+             blur: Blur {
+                 off: false,
+@@ -2452,6 +2472,7 @@
+             },
+             mac_keys: None,
+             hold_for_accents: None,
++            hold_at_start: None,
+         }
+         "#);
+     }
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -241,6 +241,9 @@
+         #[cfg_attr(feature = "clap", arg(last = true, required = true))]
+         command: String,
+     },
++    /// Show the desktop held at the start (`hold-at-start`): it's ready.
++    #[cfg_attr(feature = "clap", clap(about = "Show the desktop held at the start: it's ready"))]
++    RevealScreen {},
+     /// Do a screen transition.
+     DoScreenTransition {
+         /// Delay in milliseconds for the screen to freeze before starting the transition.
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -895,6 +895,9 @@
+                     self.niri.do_screen_transition(renderer, delay_ms);
+                 });
+             }
++            Action::RevealScreen => {
++                self.niri.reveal_screen();
++            }
+             Action::ScreenshotScreen(write_to_disk, show_pointer, path) => {
+                 let active = self.niri.layout.active_output().cloned();
+                 if let Some(active) = active {
+@@ -5083,6 +5086,8 @@
+             | Action::PowerOnMonitors
+             | Action::SwitchLayout(_)
+             | Action::ToggleKeyboardShortcutsInhibit
++            // (The start held: what's under it is the lock screen, then.)
++            | Action::RevealScreen
+             // (Zoom is for reading the screen, the lock screen's too.)
+             | Action::ZoomToggle
+             | Action::ZoomIn
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -168,6 +168,7 @@
+ use crate::screencasting::Screencasting;
+ use crate::ui::config_error_notification::ConfigErrorNotification;
+ use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
++use crate::ui::hold_at_start::HoldAtStart;
+ use crate::ui::hotkey_overlay::HotkeyOverlay;
+ use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
+ use crate::ui::screen_transition::{self, ScreenTransition};
+@@ -410,6 +411,9 @@
+     pub config_error_notification: ConfigErrorNotification,
+     pub hotkey_overlay: HotkeyOverlay,
+     pub exit_confirm_dialog: ExitConfirmDialog,
++    /// The start held, black with the boot screen's mark, until the desktop's ready
++    /// (`hold-at-start`); None once it's shown.
++    pub hold_at_start: Option<HoldAtStart>,
+ 
+     pub window_mru_ui: WindowMruUi,
+     pub pending_mru_commit: Option<PendingMruCommit>,
+@@ -2582,6 +2586,10 @@
+ 
+         let exit_confirm_dialog = ExitConfirmDialog::new(animation_clock.clone(), config.clone());
+ 
++        let hold_at_start = config_
++            .hold_at_start
++            .clone()
++            .map(|hold| HoldAtStart::new(animation_clock.clone(), hold));
+         #[cfg(feature = "dbus")]
+         let a11y = A11y::new(event_loop.clone());
+ 
+@@ -2771,6 +2779,7 @@
+             config_error_notification,
+             hotkey_overlay,
+             exit_confirm_dialog,
++            hold_at_start,
+ 
+             window_mru_ui,
+             pending_mru_commit: None,
+@@ -2977,6 +2986,23 @@
+     }
+ 
+     pub fn add_output(&mut self, output: Output, refresh_interval: Option<Duration>, vrr: bool) {
++        // The start held: shown anyway once it's been on a screen as long as it may (from the
++        // first screen, not niri's own start, which can wait seconds for the GPU), so a desktop
++        // that never says it's ready doesn't leave the screens black.
++        if let Some(hold) = &mut self.hold_at_start {
++            if let Some(max) = hold.start_counting() {
++                self.event_loop
++                    .insert_source(Timer::from_duration(max), |_, _, state| {
++                        if state.niri.hold_at_start.is_some() {
++                            info!("the start held as long as it may");
++                            state.niri.reveal_screen();
++                        }
++                        TimeoutAction::Drop
++                    })
++                    .unwrap();
++            }
++        }
++
+         let global = output.create_global::<State>(&self.display_handle);
+ 
+         let name = output.user_data().get::<OutputName>().unwrap();
+@@ -4231,6 +4257,10 @@
+         self.screenshot_ui.advance_animations();
+         self.window_mru_ui.advance_animations();
+ 
++        if self.hold_at_start.as_ref().is_some_and(|h| h.is_done()) {
++            self.hold_at_start = None;
++        }
++
+         for state in self.output_state.values_mut() {
+             if let Some(transition) = &mut state.screen_transition {
+                 if transition.is_done() {
+@@ -4421,8 +4451,20 @@
+             push
+         };
+ 
++        // The start held: black and the mark over everything, the pointer too, until it's shown
++        // (then under it, as it goes).
++        let mut held = false;
++        if let Some(hold) = &self.hold_at_start {
++            let (marks, black) = hold.render(ctx.renderer, output);
++            for mark in marks {
++                push(mark.into());
++            }
++            push(black.into());
++            held = hold.cover() >= 1.;
++        }
++
+         // The pointer goes on the top.
+-        if include_pointer && self.pointer_visibility.is_visible() {
++        if include_pointer && self.pointer_visibility.is_visible() && !held {
+             self.render_pointer(ctx.renderer, output, &mut |elem| push(elem.into()));
+         }
+ 
+@@ -4815,6 +4857,8 @@
+             state.unfinished_animations_remain |= self.screenshot_ui.are_animations_ongoing();
+             state.unfinished_animations_remain |= self.window_mru_ui.are_animations_ongoing();
+             state.unfinished_animations_remain |= state.screen_transition.is_some();
++            state.unfinished_animations_remain |=
++                self.hold_at_start.as_ref().is_some_and(|h| h.is_revealing());
+ 
+             // Also keep redrawing if the current cursor is animated.
+             state.unfinished_animations_remain |= self
+@@ -6498,6 +6542,19 @@
+         }
+     }
+ 
++    /// The start held (`hold-at-start`) is shown: everything fades in from its black at once.
++    pub fn reveal_screen(&mut self) {
++        let animation = self.config.borrow().animations.screen_reveal.0;
++        let Some(hold) = &mut self.hold_at_start else {
++            return;
++        };
++        hold.reveal(animation);
++        if hold.is_done() {
++            self.hold_at_start = None;
++        }
++        self.queue_redraw_all();
++    }
++
+     pub fn do_screen_transition(&mut self, renderer: &mut GlesRenderer, delay_ms: Option<u16>) {
+         let _span = tracy_client::span!("Niri::do_screen_transition");
+ 
+--- a/src/ui/hold_at_start.rs
++++ b/src/ui/hold_at_start.rs
+@@ -0,0 +1,214 @@
++//! The start held (namiOS's; the config's in niri-config's hold_at_start.rs): over everything,
++//! black, the boot screen's mark in the middle where it was, and no pointer, from niri's first
++//! frame until the desktop's ready (`reveal-screen`, or `max-ms`); then the black goes, eased,
++//! and all that's under it is there at once, the pointer with it.
++//!
++//! What's under it is drawn all along, and its programs told when to draw their next frame as
++//! ever: so the desktop is whole, and moving, the moment it's shown.
++
++use std::cell::RefCell;
++use std::collections::HashMap;
++use std::time::{Duration, Instant};
++
++use anyhow::Context as _;
++use smithay::backend::allocator::Fourcc;
++use smithay::backend::renderer::element::Kind;
++use smithay::output::Output;
++use smithay::utils::{Physical, Point, Transform};
++
++use crate::animation::{Animation, Clock};
++use crate::render_helpers::memory::MemoryBuffer;
++use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
++use crate::render_helpers::renderer::NiriRenderer;
++use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
++use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
++use crate::utils::output_size;
++
++pub struct HoldAtStart {
++    state: State,
++    clock: Clock,
++    config: niri_config::HoldAtStart,
++    /// Each picture as read (premultiplied, at its opacity), and how wide; None if it couldn't be.
++    pictures: Vec<Option<(u32, u32, Vec<u8>)>>,
++    black: RefCell<HashMap<String, SolidColorBuffer>>,
++    since: Instant,
++    /// When it was first on a screen.
++    shown_since: Option<Instant>,
++}
++
++enum State {
++    Held,
++    Revealing(Animation),
++}
++
++impl HoldAtStart {
++    pub fn new(clock: Clock, config: niri_config::HoldAtStart) -> Self {
++        let opacity = config.picture_opacity.0.clamp(0., 1.);
++        let pictures = config
++            .pictures
++            .iter()
++            .map(|p| match read_png(&p.path, opacity) {
++                Ok(read) => Some(read),
++                Err(err) => {
++                    debug!("the start's picture {}: {err:?}", p.path);
++                    None
++                }
++            })
++            .collect();
++        Self {
++            state: State::Held,
++            clock,
++            config,
++            pictures,
++            black: RefCell::new(HashMap::new()),
++            since: Instant::now(),
++            shown_since: None,
++        }
++    }
++
++    /// On a screen now, the first time: how long it may stay. None after the first.
++    pub fn start_counting(&mut self) -> Option<Duration> {
++        if self.shown_since.is_some() {
++            return None;
++        }
++        self.shown_since = Some(Instant::now());
++        Some(Duration::from_millis(u64::from(self.config.max_ms)))
++    }
++
++    /// Shown: the black goes as `animation` says. False if it was already going.
++    pub fn reveal(&mut self, animation: niri_config::Animation) -> bool {
++        if !matches!(self.state, State::Held) {
++            return false;
++        }
++        info!(
++            "the start held for {} ms on the screen ({} ms since niri started): shown",
++            self.shown_since.unwrap_or(self.since).elapsed().as_millis(),
++            self.since.elapsed().as_millis()
++        );
++        self.state = State::Revealing(Animation::new(self.clock.clone(), 0., 1., 0., animation));
++        true
++    }
++
++    pub fn is_done(&self) -> bool {
++        match &self.state {
++            State::Held => false,
++            State::Revealing(anim) => anim.is_clamped_done(),
++        }
++    }
++
++    pub fn is_revealing(&self) -> bool {
++        matches!(self.state, State::Revealing(_))
++    }
++
++    /// How much of the black is still there: 1 held, down to 0 as it's shown.
++    pub fn cover(&self) -> f64 {
++        match &self.state {
++            State::Held => 1.,
++            State::Revealing(anim) => 1. - anim.clamped_value().clamp(0., 1.),
++        }
++    }
++
++    /// The black and the mark on this output, front first.
++    pub fn render<R: NiriRenderer>(
++        &self,
++        renderer: &mut R,
++        output: &Output,
++    ) -> (Vec<PrimaryGpuTextureRenderElement>, SolidColorRenderElement) {
++        let cover = self.cover() as f32;
++        let scale = output.current_scale().fractional_scale();
++        let size = output_size(output);
++
++        let mut marks = Vec::new();
++        let mode = output.current_mode().unwrap();
++        let physical = output.current_transform().transform_size(mode.size);
++        let widths: Vec<u32> = self
++            .pictures
++            .iter()
++            .map(|p| p.as_ref().map_or(0, |p| p.0))
++            .collect();
++        let read: Vec<usize> = (0..widths.len()).filter(|i| widths[*i] > 0).collect();
++        let read_widths: Vec<u32> = read.iter().map(|i| widths[*i]).collect();
++        for at in self
++            .config
++            .pictures_for(&read_widths, physical.h.max(0) as u32)
++        {
++            let Some((w, h, data)) = &self.pictures[read[at]] else {
++                continue;
++            };
++            let buffer = MemoryBuffer::new(
++                data.clone(),
++                Fourcc::Abgr8888,
++                (*w as i32, *h as i32),
++                scale,
++                Transform::Normal,
++            );
++            let Ok(texture) = TextureBuffer::from_memory_buffer(renderer.as_gles_renderer(), &buffer)
++            else {
++                continue;
++            };
++            // Where the boot screen had it: its top left at half the screen less half the
++            // picture, in whole pixels of the screen's own.
++            let x = physical.w / 2 - *w as i32 / 2;
++            let y = physical.h / 2 - *h as i32 / 2;
++            let location = Point::<i32, Physical>::from((x, y)).to_f64().to_logical(scale);
++            let elem = TextureRenderElement::from_texture_buffer(
++                texture,
++                location,
++                cover,
++                None,
++                None,
++                Kind::Unspecified,
++            );
++            marks.push(PrimaryGpuTextureRenderElement(elem));
++        }
++        // (Front first: the last picture is drawn over the others.)
++        marks.reverse();
++
++        let mut black = self.black.borrow_mut();
++        let buffer = black
++            .entry(output.name())
++            .or_insert_with(|| SolidColorBuffer::new(size, [0., 0., 0., 1.]));
++        buffer.resize(size);
++        // (Never quite opaque, so what's under it is still drawn, and still told to draw on:
++        // black over all of it at 0.999 shows nothing of it.)
++        let black = SolidColorRenderElement::from_buffer(
++            buffer,
++            (0., 0.),
++            cover.min(0.999),
++            Kind::Unspecified,
++        );
++        (marks, black)
++    }
++}
++
++/// A PNG as 8-bit RGBA, premultiplied, at `opacity`: its width, height and pixels.
++fn read_png(path: &str, opacity: f64) -> anyhow::Result<(u32, u32, Vec<u8>)> {
++    let file = std::fs::File::open(path).context("opening it")?;
++    let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
++    decoder.set_transformations(png::Transformations::normalize_to_color8());
++    let mut reader = decoder.read_info()?;
++    let mut buf = vec![0; reader.output_buffer_size().context("too big")?];
++    let info = reader.next_frame(&mut buf)?;
++    let bytes = &buf[..info.buffer_size()];
++    let (w, h) = (info.width, info.height);
++    anyhow::ensure!(w > 0 && h > 0 && w <= 4096 && h <= 4096, "{w}x{h}");
++    let rgba: Vec<[u8; 4]> = match info.color_type {
++        png::ColorType::Rgba => bytes.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect(),
++        png::ColorType::Rgb => bytes.chunks_exact(3).map(|c| [c[0], c[1], c[2], 255]).collect(),
++        png::ColorType::GrayscaleAlpha => {
++            bytes.chunks_exact(2).map(|c| [c[0], c[0], c[0], c[1]]).collect()
++        }
++        png::ColorType::Grayscale => bytes.iter().map(|g| [*g, *g, *g, 255]).collect(),
++        other => anyhow::bail!("{other:?}"),
++    };
++    anyhow::ensure!(rgba.len() == (w * h) as usize, "short");
++    let mut out = Vec::with_capacity(rgba.len() * 4);
++    for [r, g, b, a] in rgba {
++        let a = f64::from(a) / 255. * opacity;
++        for c in [r, g, b] {
++            out.push((f64::from(c) * a).round() as u8);
++        }
++        out.push((a * 255.).round() as u8);
++    }
++    Ok((w, h, out))
++}
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -1,5 +1,6 @@
+ pub mod config_error_notification;
+ pub mod exit_confirm_dialog;
++pub mod hold_at_start;
+ pub mod hotkey_overlay;
+ pub mod mru;
+ pub mod screen_transition;

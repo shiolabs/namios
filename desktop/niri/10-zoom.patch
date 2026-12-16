@@ -1,0 +1,303 @@
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+--- a/niri-config/src/binds.rs	2026-11-07 11:52:49.127123917 +0100
++++ b/niri-config/src/binds.rs	2026-11-07 11:59:10.907084406 +0100
+@@ -371,6 +371,9 @@
+     ToggleOverview,
+     OpenOverview,
+     CloseOverview,
++    ZoomToggle,
++    ZoomIn,
++    ZoomOut,
+     #[knuffel(skip)]
+     ToggleWindowUrgent(u64),
+     #[knuffel(skip)]
+@@ -710,6 +713,9 @@
+             niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
+             niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
+             niri_ipc::Action::CloseOverview {} => Self::CloseOverview,
++            niri_ipc::Action::ZoomToggle {} => Self::ZoomToggle,
++            niri_ipc::Action::ZoomIn {} => Self::ZoomIn,
++            niri_ipc::Action::ZoomOut {} => Self::ZoomOut,
+             niri_ipc::Action::ToggleWindowUrgent { id } => Self::ToggleWindowUrgent(id),
+             niri_ipc::Action::SetWindowUrgent { id } => Self::SetWindowUrgent(id),
+             niri_ipc::Action::UnsetWindowUrgent { id } => Self::UnsetWindowUrgent(id),
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+--- a/niri-ipc/src/lib.rs	2026-11-07 11:52:49.144935426 +0100
++++ b/niri-ipc/src/lib.rs	2026-11-07 11:59:10.906903521 +0100
+@@ -939,6 +939,12 @@
+     OpenOverview {},
+     /// Close the Overview.
+     CloseOverview {},
++    /// Zoom the screen in around the pointer, or back out.
++    ZoomToggle {},
++    /// Zoom the screen in a step around the pointer.
++    ZoomIn {},
++    /// Zoom the screen out a step.
++    ZoomOut {},
+     /// Toggle urgent status of a window.
+     ToggleWindowUrgent {
+         /// Id of the window to toggle urgent.
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs	2026-11-07 11:52:49.145409663 +0100
++++ b/src/input/mod.rs	2026-11-07 11:59:16.206670256 +0100
+@@ -50,6 +50,7 @@
+ use crate::layout::scrolling::ScrollDirection;
+ use crate::layout::{ActivateWindow, HitType, LayoutElement as _};
+ use crate::niri::{CastTarget, PointerVisibility, State};
++use crate::render_helpers::zoom;
+ use crate::ui::mru::{WindowMru, WindowMruUi};
+ use crate::ui::screenshot_ui::ScreenshotUi;
+ use crate::ui::title_bar::TitleBarPart;
+@@ -2288,6 +2289,12 @@
+                     self.niri.queue_redraw_all();
+                 }
+             }
++            Action::ZoomToggle => {
++                let factor = if self.niri.zoom > 1. { 1. } else { self.niri.zoom_kept };
++                self.niri.set_zoom(factor);
++            }
++            Action::ZoomIn => self.niri.set_zoom(zoom::step(self.niri.zoom, true)),
++            Action::ZoomOut => self.niri.set_zoom(zoom::step(self.niri.zoom, false)),
+             Action::ToggleWindowUrgent(id) => {
+                 let window = self
+                     .niri
+@@ -4772,6 +4779,10 @@
+             | Action::PowerOnMonitors
+             | Action::SwitchLayout(_)
+             | Action::ToggleKeyboardShortcutsInhibit
++            // (Zoom is for reading the screen, the lock screen's too.)
++            | Action::ZoomToggle
++            | Action::ZoomIn
++            | Action::ZoomOut
+     )
+ }
+ 
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/niri.rs b/src/niri.rs
+--- a/src/niri.rs	2026-11-07 11:52:49.140212685 +0100
++++ b/src/niri.rs	2026-11-07 11:59:10.905550107 +0100
+@@ -159,6 +159,7 @@
+ use crate::render_helpers::surface::push_elements_from_surface_tree;
+ use crate::render_helpers::texture::TextureBuffer;
+ use crate::render_helpers::xray::{Xray, XrayPos};
++use crate::render_helpers::zoom::{self, ZoomRenderElement};
+ use crate::render_helpers::{
+     encompassing_geo, render_to_dmabuf, render_to_encompassing_texture, render_to_shm,
+     render_to_texture, render_to_vec, shaders, RenderCtx, RenderTarget,
+@@ -370,6 +371,10 @@
+     /// resolution mice.
+     pub notified_activity_this_iteration: bool,
+     pub pointer_inside_hot_corner: bool,
++    /// The screen zoomed in around the pointer: how much (1: not zoomed), and how much it was
++    /// zoomed in last, for `zoom-toggle`.
++    pub zoom: f64,
++    pub zoom_kept: f64,
+     pub tablet_cursor_location: Option<Point<f64, Logical>>,
+     pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
+     pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
+@@ -2607,6 +2612,8 @@
+             pointer_inactivity_timer_got_reset: false,
+             notified_activity_this_iteration: false,
+             pointer_inside_hot_corner: false,
++            zoom: 1.,
++            zoom_kept: zoom::FIRST,
+             tablet_cursor_location: None,
+             gesture_swipe_3f_cumulative: None,
+             overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
+@@ -4213,11 +4220,51 @@
+         let state = self.output_state.get(output).unwrap();
+         ctx.xray = Some(&state.xray);
+ 
+-        self.render_inner(ctx, output, include_pointer, push);
++        // Zoomed in: everything but the pointer, larger around it. (The pointer as it is, on top.)
++        if let Some(at) = self.zoomed_at(output) {
++            if include_pointer && self.pointer_visibility.is_visible() {
++                self.render_pointer(ctx.renderer, output, &mut |elem| push(elem.into()));
++            }
++            let factor = self.zoom;
++            self.render_inner(ctx, output, false, &mut |elem| {
++                push(OutputRenderElements::Zoomed(ZoomRenderElement::new(elem, at, factor)))
++            });
++        } else {
++            self.render_inner(ctx, output, include_pointer, push);
++        }
+ 
+         self.clear_xray_elements(output);
+     }
+ 
++    /// Where the pointer is on this screen, in its pixels, if it's zoomed in there. (Not while
++    /// a screenshot's being chosen: that's of the screen as it is.)
++    fn zoomed_at(&self, output: &Output) -> Option<Point<i32, Physical>> {
++        if self.zoom <= 1. || self.screenshot_ui.is_open() {
++            return None;
++        }
++        let pointer = self.seat.get_pointer()?.current_location();
++        let geo = self.global_space.output_geometry(output)?.to_f64();
++        if !geo.contains(pointer) {
++            return None;
++        }
++        let scale = output.current_scale().fractional_scale();
++        Some((pointer - geo.loc).to_physical(scale).to_i32_round())
++    }
++
++    /// Zoomed in or out (`zoom-in`, `zoom-out`, `zoom-toggle`): the screen drawn again.
++    pub fn set_zoom(&mut self, factor: f64) {
++        let factor = factor.clamp(1., zoom::MOST);
++        if factor == self.zoom {
++            return;
++        }
++        self.zoom = factor;
++        if factor > 1. {
++            self.zoom_kept = factor;
++        }
++        info!("screen zoom {factor:.2}");
++        self.queue_redraw_all();
++    }
++
+     fn render_inner<R: NiriRenderer>(
+         &self,
+         mut ctx: RenderCtx<R>,
+@@ -6609,5 +6656,7 @@
+         Texture = PrimaryGpuTextureRenderElement,
+         // Used for the CPU-rendered panels.
+         RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
++        // (Zoomed in, around the pointer.)
++        Zoomed = ZoomRenderElement<OutputRenderElements<R>>,
+     }
+ }
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/render_helpers/mod.rs b/src/render_helpers/mod.rs
+--- a/src/render_helpers/mod.rs	2026-04-25 13:19:21.000000000 +0200
++++ b/src/render_helpers/mod.rs	2026-11-07 11:59:00.251853959 +0100
+@@ -50,6 +50,7 @@
+ pub mod surface;
+ pub mod texture;
+ pub mod xray;
++pub mod zoom;
+ 
+ /// A rendering context.
+ ///
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/render_helpers/zoom.rs b/src/render_helpers/zoom.rs
+--- a/src/render_helpers/zoom.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/render_helpers/zoom.rs	2026-11-07 12:01:02.112777892 +0100
+@@ -0,0 +1,122 @@
++//! The screen zoomed in (Super+Alt+8): everything larger around the pointer, the point under it
++//! where it is, so what's drawn under the pointer is what's really there and input needs nothing.
++
++use smithay::backend::renderer::element::utils::RescaleRenderElement;
++use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement, UnderlyingStorage};
++use smithay::backend::renderer::utils::{CommitCounter, DamageSet, OpaqueRegions};
++use smithay::backend::renderer::Renderer;
++use smithay::utils::user_data::UserDataMap;
++use smithay::utils::{Buffer, Physical, Point, Rectangle, Scale, Transform};
++
++/// How far `zoom-in` and `zoom-out` go each time, and as far as it goes.
++pub const STEP: f64 = 1.25;
++pub const MOST: f64 = 8.;
++/// What `zoom-toggle` zooms to the first time.
++pub const FIRST: f64 = 2.;
++
++/// An element of the screen, zoomed in. (Boxed: it holds the screen's own kind of element.)
++#[derive(Debug)]
++pub struct ZoomRenderElement<E>(Box<RescaleRenderElement<E>>);
++
++impl<E: Element> ZoomRenderElement<E> {
++    /// `at`: the pointer, in the screen's pixels.
++    pub fn new(element: E, at: Point<i32, Physical>, factor: f64) -> Self {
++        Self(Box::new(RescaleRenderElement::from_element(element, at, factor)))
++    }
++}
++
++impl<E: Element> Element for ZoomRenderElement<E> {
++    fn id(&self) -> &Id {
++        self.0.id()
++    }
++
++    fn current_commit(&self) -> CommitCounter {
++        self.0.current_commit()
++    }
++
++    fn src(&self) -> Rectangle<f64, Buffer> {
++        self.0.src()
++    }
++
++    fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
++        self.0.geometry(scale)
++    }
++
++    fn transform(&self) -> Transform {
++        self.0.transform()
++    }
++
++    fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
++        self.0.damage_since(scale, commit)
++    }
++
++    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
++        self.0.opaque_regions(scale)
++    }
++
++    fn alpha(&self) -> f32 {
++        self.0.alpha()
++    }
++
++    // (Drawn by the GPU, never put on the screen as it is: it isn't, it's larger.)
++    fn kind(&self) -> Kind {
++        Kind::Unspecified
++    }
++
++    fn is_framebuffer_effect(&self) -> bool {
++        self.0.is_framebuffer_effect()
++    }
++}
++
++impl<R: Renderer, E: RenderElement<R>> RenderElement<R> for ZoomRenderElement<E> {
++    fn draw(
++        &self,
++        frame: &mut R::Frame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        damage: &[Rectangle<i32, Physical>],
++        opaque_regions: &[Rectangle<i32, Physical>],
++        cache: Option<&UserDataMap>,
++    ) -> Result<(), R::Error> {
++        self.0.draw(frame, src, dst, damage, opaque_regions, cache)
++    }
++
++    fn underlying_storage(&self, _renderer: &mut R) -> Option<UnderlyingStorage<'_>> {
++        None
++    }
++
++    fn capture_framebuffer(
++        &self,
++        frame: &mut R::Frame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        cache: &UserDataMap,
++    ) -> Result<(), R::Error> {
++        self.0.capture_framebuffer(frame, src, dst, cache)
++    }
++}
++
++/// The next factor, zoomed in or out a step: back to 1 (not zoomed) below a step's worth.
++pub fn step(factor: f64, zoom_in: bool) -> f64 {
++    if zoom_in {
++        (factor * STEP).min(MOST)
++    } else if factor / STEP < 1.01 {
++        1.
++    } else {
++        factor / STEP
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::step;
++
++    #[test]
++    fn steps() {
++        assert_eq!(step(1., true), 1.25);
++        assert_eq!(step(8., true), 8.);
++        assert_eq!(step(1.25, false), 1.);
++        assert_eq!(step(1., false), 1.);
++        assert!((step(2., false) - 1.6).abs() < 1e-9);
++    }
++}

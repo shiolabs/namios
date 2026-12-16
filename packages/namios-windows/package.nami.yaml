@@ -1,0 +1,701 @@
+# How windows behave, each person's own choice (Settings, or Super+Shift+T): Scrolling (niri's
+# row, the default), Tiling (each new window splits the focused one) or Floating, with title bars.
+
+# Patches in nami's niri: desktop/niri/05 (tiling), 06 (title bars), 08 (zoom between bar and
+# Dock), 09 (Super+O overview), 11 (hide). niri reads ~/.local/state/nami/windows.kdl, which
+# this writes or removes (namios-look's config includes it).
+# Round buttons on the left reach each kind of app its own way: GTK 3 and 4 through each person's
+# gtk.css (Flatpaks: a copy in ~/.var/app/<id>/config); Firefox's kind through userChrome.css;
+# Chromium's kind on Chrome's GTK theme and VS Code's kind on niri's title bar (windows-apps);
+# Qt, X11, Java and framed Electron on niri's bar. Apps that draw buttons in their page (Steam,
+# Slack, frameless Electron) are left alone.
+# Applied at session start, on each switch, and on Flathub installs and new Firefox profiles.
+packages:
+  - jq
+  - libnotify
+  # dconf itself: apps read it through the portal; gsettings here may write its own file.
+  - dconf
+  - namios-dock
+  # windows-apps edits Chrome's Preferences JSON.
+  - python3
+services:
+  - nami-namios-windows.service:
+      per-person: true
+  - nami-namios-windows-apps.path:
+      per-person: true
+files:
+  /etc/namios/windows-floating.kdl: |
+    // Floating: what changes from tiled. Apps that ask niri for a title bar (Qt, framed
+    // Electron, X11, foot) get niri's, with the same buttons (desktop/niri/06).
+    prefer-no-csd false
+    layout {
+        title-bars
+        // Workspaces side by side (nami's niri: desktop/niri/27); Tiling and Scrolling stack them.
+        workspaces-sideways
+    }
+    // Ghostty draws no title bar (gtk-titlebar = false): niri gives it a dark one.
+    window-rule {
+        match app-id="^com\\.mitchellh\\.ghostty$"
+        title-bar true
+        title-bar-dark true
+    }
+    window-rule {
+        match app-id="^nami(os)?-"
+        title-bar false
+    }
+    animations {
+        minimize-effect "genie"
+    }
+    input {
+        focus-follows-mouse off=true
+    }
+    window-rule {
+        open-floating true
+    }
+    binds {
+        Mod+F hotkey-overlay-title="Maximize" { maximize-window-to-edges; }
+        Mod+Ctrl+F hotkey-overlay-title="Full screen" { fullscreen-window; }
+        Mod+M hotkey-overlay-title="Minimize" { minimize-window; }
+        Mod+W hotkey-overlay-title="Close the window" { close-window; }
+        Mod+H hotkey-overlay-title="Hide this app" { hide-app; }
+        Mod+Q hotkey-overlay-title="Quit this app" { spawn "/etc/namios/windows" "quit"; }
+    }
+  /etc/namios/windows-tiling.kdl: |
+    // Tiling: what changes from Scrolling; same gaps and corners.
+    layout {
+        dwindle
+        // A floated window (Super+G) gets niri's title bar if it draws none.
+        title-bars
+    }
+    // Ghostty draws no title bar (gtk-titlebar = false): niri gives it one.
+    window-rule {
+        match app-id="^com\\.mitchellh\\.ghostty$"
+        title-bar true
+        title-bar-dark true
+    }
+    window-rule {
+        match app-id="^nami(os)?-"
+        title-bar false
+    }
+    animations {
+        minimize-effect "genie"
+    }
+    binds {
+        Mod+Shift+Left  hotkey-overlay-title="Swap with the window on the left" { move-column-left; }
+        Mod+Shift+Right hotkey-overlay-title="Swap with the window on the right" { move-column-right; }
+        Mod+Shift+Up    hotkey-overlay-title="Swap with the window above" { move-window-up; }
+        Mod+Shift+Down  hotkey-overlay-title="Swap with the window below" { move-window-down; }
+        Mod+Shift+H     { move-column-left; }
+        Mod+Shift+L     { move-column-right; }
+        Mod+Shift+K     { move-window-up; }
+        Mod+Shift+J     { move-window-down; }
+        Mod+Ctrl+Left   hotkey-overlay-title="Narrower" { set-window-width "-5%"; }
+        Mod+Ctrl+Right  hotkey-overlay-title="Wider" { set-window-width "+5%"; }
+        Mod+Ctrl+Up     hotkey-overlay-title="Shorter" { set-window-height "-5%"; }
+        Mod+Ctrl+Down   hotkey-overlay-title="Taller" { set-window-height "+5%"; }
+        Mod+Ctrl+H      { set-window-width "-5%"; }
+        Mod+Ctrl+L      { set-window-width "+5%"; }
+        Mod+Ctrl+K      { set-window-height "-5%"; }
+        Mod+Ctrl+J      { set-window-height "+5%"; }
+        Mod+F hotkey-overlay-title="Fill the screen (and back)" { maximize-window-to-edges; }
+        Mod+G hotkey-overlay-title="This window: floating or tiling" { toggle-window-floating; }
+        Mod+M hotkey-overlay-title="Minimize" { minimize-window; }
+    }
+  # GTK title-bar buttons: 14px slate circles, 6 apart. Only those on the left, so a person's own
+  # right-hand layout keeps GTK's look. GTK reads stylesheets once, at app start.
+  /etc/namios/windows-buttons.css: |
+    /* Plain button in every state; the circle is the image. GTK 4's box adds 3 between, GTK 3's 6. */
+    windowcontrols.start > button, headerbar .left button.titlebutton, .titlebar .left button.titlebutton {
+      min-width: 14px; min-height: 14px; padding: 0; margin: 0;
+      border: none; border-radius: 50%; box-shadow: none; background: none; color: transparent;
+    }
+    windowcontrols.start > button:hover, windowcontrols.start > button:active, windowcontrols.start > button:backdrop { background: none; box-shadow: none; }
+    windowcontrols.start { border-spacing: 0; }
+    windowcontrols.start > button { margin: 0 3px; }
+    windowcontrols.start > button > image {
+      min-width: 14px; min-height: 14px; padding: 0;
+      border-radius: 50%; box-shadow: none; color: transparent;
+      background-color: rgba(100, 112, 138, 0.55);
+    }
+    headerbar .left button.titlebutton, .titlebar .left button.titlebutton { background-color: rgba(100, 112, 138, 0.55); }
+    windowcontrols.start > button:backdrop > image, headerbar .left button.titlebutton:backdrop, .titlebar .left button.titlebutton:backdrop { background-color: rgba(100, 112, 138, 0.25); }
+    windowcontrols.start > button:hover > image, headerbar .left button.titlebutton:hover, .titlebar .left button.titlebutton:hover { color: #f4f5f8; background-color: #45577a; }
+    /* Marks (namios-icons). Hovering GTK 4's box shows all three; GTK 3 has no hover for the box. */
+    /* 14px marks, for crispness. GTK 3's icon is always 16, so the button draws the mark as its
+    background and hides the icon (margin -1 keeps it 14). */
+    windowcontrols.start > button > image { -gtk-icon-size: 14px; }
+    headerbar .left button.titlebutton image, .titlebar .left button.titlebutton image { opacity: 0; margin: -1px; }
+    headerbar .left button.titlebutton, .titlebar .left button.titlebutton { background-size: 14px 14px; background-position: center; background-repeat: no-repeat; }
+    headerbar .left button.titlebutton.close, .titlebar .left button.titlebutton.close { background-image: -gtk-icontheme("window-close-symbolic"); }
+    headerbar .left button.titlebutton.minimize, .titlebar .left button.titlebutton.minimize { background-image: -gtk-icontheme("window-minimize-symbolic"); }
+    headerbar .left button.titlebutton.maximize, .titlebar .left button.titlebutton.maximize { background-image: -gtk-icontheme("window-maximize-symbolic"); }
+    windowcontrols.start:hover > button > image { color: #1d2330; background-color: #9aa3b5; }
+    windowcontrols.start:hover > button:hover > image { color: #f4f5f8; background-color: #45577a; }
+    /* Chrome draws GTK 4's buttons itself, each alone in a windowcontrols of neither side.
+    The gap before them: windows-buttons-gtk4.css. */
+    windowcontrols:not(.start):not(.end) > button {
+      min-width: 14px; min-height: 14px; padding: 0; margin: 0;
+      border: none; border-radius: 50%; box-shadow: none; background: none; color: transparent;
+    }
+    windowcontrols:not(.start):not(.end) > button > image {
+      min-width: 12px; min-height: 12px; padding: 0; -gtk-icon-size: 14px;
+      border-radius: 50%; box-shadow: none; color: transparent;
+      background-color: rgba(100, 112, 138, 0.55);
+    }
+    windowcontrols:not(.start):not(.end) > button:backdrop > image { background-color: rgba(100, 112, 138, 0.25); }
+    windowcontrols:not(.start):not(.end) > button:hover > image { color: #f4f5f8; background-color: #45577a; }
+  # GTK 4 only: Chrome's header bar has GTK 3's class, which no GTK 4 app uses.
+  /etc/namios/windows-buttons-gtk4.css: |
+    headerbar.header-bar { padding-left: 10px; }
+  # Firefox: each profile's chrome/userChrome.css imports it (`windows setup`).
+  /etc/namios/firefox-buttons.css: |
+    /* namiOS window buttons, when they're on the left. */
+    @media (-moz-gtk-csd-reversed-placement) {
+      .titlebar-buttonbox {
+        --titlebar-button-size: 14px !important;
+        --titlebar-button-spacing: 3px !important;
+        --titlebar-button-end-spacing: 3px !important;
+      }
+      .titlebar-buttonbox-container { padding-inline: 7px !important; }
+      .titlebar-button > .toolbarbutton-icon {
+        border-radius: 50% !important;
+        background-color: rgba(100, 112, 138, 0.55) !important;
+        background-image: none !important;
+        background-size: 14px !important;
+        background-position: center !important;
+        transition: none !important;
+      }
+      .titlebar-button:-moz-window-inactive > .toolbarbutton-icon { background-color: rgba(100, 112, 138, 0.25) !important; }
+      .titlebar-buttonbox:hover .titlebar-button > .toolbarbutton-icon { background-color: #9aa3b5 !important; }
+      .titlebar-buttonbox:hover .titlebar-button:hover > .toolbarbutton-icon { background-color: #45577a !important; }
+      /* Marks drawn by Firefox at 14px: its own rendering of GTK's icons is soft. */
+      .titlebar-buttonbox:hover .titlebar-close > .toolbarbutton-icon { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='%231d2330'><rect x='2.757' y='6' width='8.485' height='2' transform='rotate(45 7 7)'/><rect x='2.757' y='6' width='8.485' height='2' transform='rotate(-45 7 7)'/></svg>") !important; }
+      .titlebar-buttonbox:hover .titlebar-min > .toolbarbutton-icon { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='%231d2330'><rect x='3' y='6' width='8' height='2'/></svg>") !important; }
+      .titlebar-buttonbox:hover :is(.titlebar-max, .titlebar-restore) > .toolbarbutton-icon { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='%231d2330'><path d='M3 6h3V3h2v3h3v2H8v3H6V8H3z'/></svg>") !important; }
+      .titlebar-buttonbox:hover .titlebar-close:hover > .toolbarbutton-icon { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='%23f4f5f8'><rect x='2.757' y='6' width='8.485' height='2' transform='rotate(45 7 7)'/><rect x='2.757' y='6' width='8.485' height='2' transform='rotate(-45 7 7)'/></svg>") !important; }
+      .titlebar-buttonbox:hover .titlebar-min:hover > .toolbarbutton-icon { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='%23f4f5f8'><rect x='3' y='6' width='8' height='2'/></svg>") !important; }
+      .titlebar-buttonbox:hover :is(.titlebar-max, .titlebar-restore):hover > .toolbarbutton-icon { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='%23f4f5f8'><path d='M3 6h3V3h2v3h3v2H8v3H6V8H3z'/></svg>") !important; }
+    }
+  # Per person, at session start: GTK and Firefox get the button look before anything opens.
+  # Runs beside niri starting, not before it, so session apps still start after.
+  /etc/systemd/user/nami-namios-windows.service: |
+    [Unit]
+    Description=namiOS's window buttons for GTK's apps, Firefox, Chrome and VS Code
+    Before=graphical-session.target
+    ConditionUser=!@system
+    [Service]
+    Type=oneshot
+    ExecStart=/etc/namios/windows setup
+    [Install]
+    WantedBy=graphical-session-pre.target
+  # Again on a Flathub install (the app's own GTK styles) or a new Firefox profile.
+  /etc/systemd/user/nami-namios-windows-apps.path: |
+    [Unit]
+    Description=Watches for new apps, for namiOS's window buttons
+    PartOf=graphical-session.target
+    ConditionUser=!@system
+    [Path]
+    PathChanged=%h/.local/share/flatpak/app
+    PathChanged=/var/lib/flatpak/app
+    PathChanged=%h/.var/app
+    PathChanged=%h/.mozilla/firefox
+    PathChanged=%h/.config/mozilla/firefox
+    PathChanged=%h/.thunderbird
+    Unit=nami-namios-windows.service
+    [Install]
+    WantedBy=graphical-session.target
+  /etc/namios/windows-apps:
+    mode: "0755"
+    content: |
+      #!/run/current-system/sw/bin/python3 -I
+      # Round window buttons for apps that draw their own (namios-windows).
+      #
+      #   windows-apps on    as windows float or tile
+      #   windows-apps off   back in Scrolling: only what this changed, if still as it left it
+      #   windows-apps wait  after on or off with one open: until each closes, then as windows go
+      #
+      # Chromium's kind goes on Chrome's GTK theme (extensions.theme.system_theme: 0 Classic, 1 GTK,
+      # 2 Qt); VS Code's kind on the native title bar ("window.titleBarStyle"). Never while the app is
+      # open (Chrome rewrites Preferences on close), never over a theme or titleBarStyle the person
+      # set, and never again once they change it back. What it set is in
+      # ~/.local/state/nami/windows-apps.json, so `off` restores just that.
+      import json, os, re, socket, subprocess, sys
+      from pathlib import Path
+
+      home = Path.home()
+      config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+      state_file = home / ".local/state/nami/windows-apps.json"
+      # Tiling's or Floating's file there; none in Scrolling.
+      mode_file = home / ".local/state/nami/windows.kdl"
+      GTK = 1
+      NATIVE = '"window.titleBarStyle": "native"'
+
+
+      def load_state():
+          try:
+              return json.loads(state_file.read_text())
+          except (OSError, ValueError):
+              return {}
+
+
+      def save_state(state):
+          state_file.parent.mkdir(parents=True, exist_ok=True)
+          new = state_file.with_suffix(".new")
+          new.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
+          new.replace(state_file)
+
+
+      def write(path, text):
+          # Atomic replace, keeping permissions.
+          new = path.with_name(path.name + ".namios-new")
+          new.write_text(text)
+          try:
+              os.chmod(new, path.stat().st_mode & 0o7777)
+          except OSError:
+              pass
+          new.replace(path)
+
+
+      # ~/.config/<app>, one level deeper, and each Flatpak's ~/.var/app/<id>/config/<app>.
+      def app_dirs():
+          roots = [config] + sorted((home / ".var/app").glob("*/config"))
+          for root in roots:
+              for d in sorted(root.glob("*")) + sorted(root.glob("*/*")):
+                  if d.is_dir() and (d / "Local State").is_file():
+                      yield d
+
+
+      _procs = None
+      # App folders that were open when this would have changed them.
+      waiting = set()
+
+
+      def processes():
+          global _procs
+          if _procs is None:
+              _procs = []
+              for p in Path("/proc").iterdir():
+                  if p.name.isdigit():
+                      try:
+                          _procs.append(p.joinpath("cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace"))
+                      except OSError:
+                          pass
+          return _procs
+
+
+      # Open: Chromium's lock names this host and a live process, a Flatpak app is running, or a
+      # process names the folder (--user-data-dir=, --database=).
+      def running(d):
+          if is_open(d):
+              waiting.add(d)
+              return True
+          return False
+
+
+      def is_open(d):
+          lock = d / "SingletonLock"
+          flatpak = d.parts[len(home.parts):len(home.parts) + 2] == (".var", "app")
+          if flatpak:
+              app = d.parts[len(home.parts) + 2]
+              try:
+                  ps = subprocess.run(["flatpak", "ps", "--columns=application"], capture_output=True, text=True, timeout=10)
+                  if ps.returncode == 0:
+                      return app in ps.stdout.split()
+              except (OSError, subprocess.SubprocessError):
+                  pass
+              # No flatpak to ask: trust the lock.
+              if os.path.islink(lock):
+                  return True
+          if os.path.islink(lock):
+              host, _, pid = os.readlink(lock).rpartition("-")
+              if host == socket.gethostname() and pid.isdigit() and Path("/proc", pid).exists():
+                  return True
+          s = str(d)
+          return any(s + "/" in c or (s + " ") in c for c in processes())
+
+
+      def dig(prefs, *keys):
+          for k in keys:
+              if not isinstance(prefs, dict) or k not in prefs:
+                  return None
+              prefs = prefs[k]
+          return prefs
+
+
+      # The person's own theme: an extension, a colour (the account's before the computer's), grey.
+      def own_theme(prefs):
+          if dig(prefs, "extensions", "theme", "id"):
+              return True
+          if dig(prefs, "autogenerated", "theme", "color") is not None:
+              return True
+          colour = dig(prefs, "account_values", "browser", "theme", "user_color")
+          if colour is None:
+              colour = dig(prefs, "browser", "theme", "user_color")
+          if colour not in (None, 0):
+              return True
+          return bool(dig(prefs, "browser", "theme", "is_grayscale"))
+
+
+      # Chrome's own format: one line, < as < (only ever in a string).
+      def as_chrome(prefs):
+          return json.dumps(prefs, separators=(",", ":"), ensure_ascii=False).replace("<", "\\u003C")
+
+
+      def chrome_profiles():
+          for d in app_dirs():
+              for p in sorted(d.glob("*/Preferences")):
+                  if p.parent.name == "Default" or p.parent.name.startswith("Profile "):
+                      yield d, p
+
+
+      def chrome(state, on):
+          for d, p in chrome_profiles():
+              key = str(p)
+              rec = state.get(key)
+              if rec and rec.get("theirs"):
+                  continue
+              if not on and not rec:
+                  continue
+              if running(d):
+                  continue
+              try:
+                  prefs = json.loads(p.read_text())
+              except (OSError, ValueError):
+                  continue
+              now = dig(prefs, "extensions", "theme", "system_theme")
+              if on:
+                  if rec:
+                      if now != GTK:
+                          # Back to Classic (or Qt) by them: theirs.
+                          state[key] = {"kind": "chrome", "theirs": True}
+                      continue
+                  if now not in (None, 0) or own_theme(prefs):
+                      continue
+                  prefs.setdefault("extensions", {}).setdefault("theme", {})["system_theme"] = GTK
+                  write(p, as_chrome(prefs))
+                  state[key] = {"kind": "chrome", "was": now}
+                  print(f"{p}: Chrome's GTK theme")
+              else:
+                  if now == GTK:
+                      theme = prefs["extensions"]["theme"]
+                      if rec.get("was") is not None:
+                          theme["system_theme"] = rec["was"]
+                      else:
+                          # None before: remove it, and its parent if that's all it held.
+                          del theme["system_theme"]
+                          if not theme:
+                              del prefs["extensions"]["theme"]
+                              if not prefs["extensions"]:
+                                  del prefs["extensions"]
+                      write(p, as_chrome(prefs))
+                      print(f"{p}: Chrome's theme as it was")
+                  del state[key]
+
+
+      # VS Code's kind: a User folder beside Chromium's Local State.
+      def code_settings():
+          for d in app_dirs():
+              if (d / "User").is_dir() and not any(d.glob("Default/Preferences")):
+                  yield d, d / "User/settings.json"
+
+
+      def code(state, on):
+          for d, s in code_settings():
+              key = str(s)
+              rec = state.get(key)
+              if rec and rec.get("theirs"):
+                  continue
+              if not on and not rec:
+                  continue
+              try:
+                  text = s.read_text()
+              except FileNotFoundError:
+                  text = ""
+              except OSError:
+                  continue
+              ours = re.search(r'^[ \t]*"window\.titleBarStyle"[ \t]*:[ \t]*"native"[ \t]*,?[ \t]*\n', text, re.M)
+              if on:
+                  if rec:
+                      if not ours:
+                          state[key] = {"kind": "code", "theirs": True}
+                      continue
+                  if '"window.titleBarStyle"' in text or running(d):
+                      continue
+                  if re.sub(r"[\s{}]", "", text):
+                      # (JSON with comments: the line goes in after the first brace that starts a line.)
+                      new, n = re.subn(r"^([ \t]*)\{", "\\1{\n  " + NATIVE + ",", text, count=1, flags=re.M)
+                      if not n:
+                          continue
+                  else:
+                      new = "{\n  " + NATIVE + "\n}\n"
+                  write(s, new)
+                  state[key] = {"kind": "code", "made": not text}
+                  print(f"{s}: the system's title bar")
+              else:
+                  if ours and not running(d):
+                      left = text[:ours.start()] + text[ours.end():]
+                      if rec.get("made") and not re.sub(r"[\s{}]", "", left):
+                          s.unlink()
+                      else:
+                          write(s, left)
+                      print(f"{s}: its own title bar again")
+                      del state[key]
+                  elif not ours:
+                      del state[key]
+
+
+      def once(on):
+          global _procs
+          _procs = None
+          waiting.clear()
+          state = load_state()
+          before = json.dumps(state, sort_keys=True)
+          chrome(state, on)
+          code(state, on)
+          if json.dumps(state, sort_keys=True) != before:
+              save_state(state)
+
+
+      def main():
+          if len(sys.argv) != 2 or sys.argv[1] not in ("on", "off", "wait"):
+              print("usage: windows-apps on|off", file=sys.stderr)
+              return 2
+          if sys.argv[1] != "wait":
+              once(sys.argv[1] == "on")
+              if waiting:
+                  subprocess.Popen([sys.argv[0], "wait"], start_new_session=True, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              return 0
+          # One waiter at a time (others exit), checking every 10 s, for a day at most.
+          import fcntl, time
+          state_file.parent.mkdir(parents=True, exist_ok=True)
+          lock = open(state_file.with_suffix(".lock"), "w")
+          try:
+              fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+          except OSError:
+              return 0
+          for _ in range(8640):
+              time.sleep(10)
+              once(mode_file.exists())
+              if not waiting:
+                  break
+          return 0
+
+
+      sys.exit(main())
+  /etc/namios/windows:
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      # nami-windows: this person's window behaviour, on niri.
+      #
+      #   nami-windows scrolling  niri's scrolling row (the default; "tiled" is its old name)
+      #   nami-windows tiling     windows share the screen
+      #   nami-windows floating   floating, with title bars
+      #   nami-windows toggle     the next one, with a notification (Super+Shift+T)
+      #   nami-windows status     which it is
+      #   nami-windows hide       hide the focused app
+      #   nami-windows quit       close all the focused app's windows
+      #   nami-windows setup      button look for GTK (Flatpaks too), Firefox, Chrome and VS Code
+      #
+      # Open windows switch at once; Chrome and VS Code the next time they open (windows-apps).
+      set -u
+      PATH=/run/current-system/sw/bin
+      state=$HOME/.local/state/nami/windows.kdl
+      own=$HOME/.config/niri/config.kdl
+
+      now() {
+        if grep -qs windows-tiling "$state"; then echo tiling
+        elif [ -e "$state" ]; then echo floating
+        else echo scrolling; fi
+      }
+      # Dock on for minimized windows (Tiling and Floating); restored after.
+      dock_on() {
+        if [ "$(/etc/namios/dock status 2>/dev/null)" = off ]; then
+          /etc/namios/dock on && touch "${state%/*}/dock-from-floating"
+        fi
+      }
+      dock_back() {
+        if [ -e "${state%/*}/dock-from-floating" ]; then
+          /etc/namios/dock off
+          rm -f "${state%/*}/dock-from-floating"
+        fi
+      }
+      # Buttons stay on the left: all three where windows minimize, close alone in Scrolling.
+      # Written only when changed: each GTK app lays out its bar again on it.
+      layout() {
+        [ "$(dconf read /org/gnome/desktop/wm/preferences/button-layout 2>/dev/null)" = "$1" ] ||
+          dconf write /org/gnome/desktop/wm/preferences/button-layout "$1" 2>/dev/null
+      }
+      all_buttons() {
+        layout "'close,minimize,maximize:'"
+        /etc/namios/windows-apps on
+      }
+      # Written, not reset: the portal sees a person's own change but keeps the computer's from its start.
+      plain_bars() {
+        layout "'close:'"
+        /etc/namios/windows-apps off
+        rm -f "${state%/*}/ghostty-floating"
+      }
+      say() { notify-send -a namiOS -t 4000 "$1" "$2" 2>/dev/null; }
+      # Mac key mode, as nami-desktop told niri.
+      mac() { grep -qs keys-mac.kdl "${state%/*}/desktop.kdl"; }
+      # Button look: a line at the top of each GTK styles file (each Flatpak's copy too) and in each
+      # Firefox profile, plus the pref that makes Firefox read it.
+      mark='/* namiOS floating windows */'
+      # First in the file, once, replacing an older line of ours. One at a time, through its own temp
+      # file: /etc/namios/first-login.sh edits these too.
+      first() {
+        grep -qxF "$1" "$2" 2>/dev/null && return
+        (
+          flock 9 2>/dev/null || true
+          grep -qxF "$1" "$2" 2>/dev/null && exit 0
+          { echo "$1"; [ ! -e "$2" ] || grep -vF "$mark" "$2"; } > "$2.new.$$"
+          cat "$2.new.$$" > "$2"
+          rm -f "$2.new.$$"
+        ) 9>"${XDG_RUNTIME_DIR:-/tmp}/namios-gtk-css-$(id -u).lock"
+      }
+      # Copied only if changed.
+      copy() { cmp -s "$1" "$2" || cp "$1" "$2"; }
+      buttons() {
+        for d in "${XDG_CONFIG_HOME:-$HOME/.config}"/gtk-3.0 "${XDG_CONFIG_HOME:-$HOME/.config}"/gtk-4.0; do
+          mkdir -p "$d"
+          line="@import url(\"/etc/namios/windows-buttons.css\"); $mark"
+          # GTK 4's includes Chrome's header bar.
+          case $d in */gtk-4.0) line="@import url(\"/etc/namios/windows-buttons.css\"); @import url(\"/etc/namios/windows-buttons-gtk4.css\"); $mark" ;; esac
+          first "$line" "$d/gtk.css"
+        done
+        # Flatpak sandboxes can't see /etc/namios: a copy goes in each installed app's
+        # ~/.var/app/<id>/config, before it first opens.
+        for a in "$HOME"/.local/share/flatpak/app/*/ /var/lib/flatpak/app/*/ "$HOME"/.var/app/*/; do
+          [ -d "$a" ] || continue
+          id=${a%/}; id=${id##*/}
+          for d in "$HOME/.var/app/$id/config/gtk-3.0" "$HOME/.var/app/$id/config/gtk-4.0"; do
+            mkdir -p "$d"
+            copy /etc/namios/windows-buttons.css "$d/namios-windows-buttons.css"
+            line="@import url(\"namios-windows-buttons.css\"); $mark"
+            case $d in */gtk-4.0)
+              copy /etc/namios/windows-buttons-gtk4.css "$d/namios-windows-buttons-gtk4.css"
+              line="@import url(\"namios-windows-buttons.css\"); @import url(\"namios-windows-buttons-gtk4.css\"); $mark" ;;
+            esac
+            first "$line" "$d/gtk.css"
+          done
+        done
+        # Firefox's kind (Thunderbird, LibreWolf, Zen, Floorp), wherever its profiles are, Flatpaks too.
+        for p in "$HOME"/.mozilla/firefox/*/ "${XDG_CONFIG_HOME:-$HOME/.config}"/mozilla/firefox/*/ \
+          "$HOME"/.thunderbird/*/ "$HOME"/.librewolf/*/ "$HOME"/.zen/*/ "$HOME"/.floorp/*/ \
+          "$HOME"/.var/app/*/.mozilla/firefox/*/ "$HOME"/.var/app/*/config/mozilla/firefox/*/ \
+          "$HOME"/.var/app/*/.thunderbird/*/ "$HOME"/.var/app/*/.librewolf/*/ "$HOME"/.var/app/*/.zen/*/; do
+          [ -e "$p/prefs.js" ] || [ -e "$p/times.json" ] || continue
+          mkdir -p "$p/chrome"
+          copy /etc/namios/firefox-buttons.css "$p/chrome/namios-buttons.css"
+          f=$p/chrome/userChrome.css
+          if ! grep -qF namios-buttons.css "$f" 2>/dev/null; then
+            { echo "@import url(\"namios-buttons.css\"); $mark"; [ ! -e "$f" ] || cat "$f"; } > "$f.new"
+            mv "$f.new" "$f"
+          fi
+          grep -qs 'legacyUserProfileCustomizations.stylesheets' "$p/user.js" ||
+            echo 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true); // namiOS window buttons' >> "$p/user.js"
+        done
+      }
+      # GTK reads its stylesheet only at start: restart Files if it has no window (never anyone's windows).
+      background_again() {
+        if ! niri msg -j windows 2>/dev/null | jq -e '.[] | select(.app_id == "org.gnome.Nautilus")' >/dev/null; then
+          timeout 5 nautilus --quit >/dev/null 2>&1
+        fi
+      }
+
+      apply() {
+        # Someone's own niri config has to read the file.
+        if [ -e "$own" ] && ! grep -q 'nami/windows\.kdl' "$own"; then
+          echo "$own doesn't include ~/.local/state/nami/windows.kdl: add this line to it:" >&2
+          echo 'include optional=true "~/.local/state/nami/windows.kdl"' >&2
+          say "Windows stay as they are" "Your own niri config doesn't read this setting."
+          exit 1
+        fi
+        # nami's niri (desktop/niri/16) remembers each window per mode and puts it back when the config
+        # is read again. Asked before the config changes, which drops Tiling's places.
+        remembered=
+        niri msg action windows-mode --from "$(now)" "$1" >/dev/null 2>&1 && remembered=1
+        case $1 in
+          floating)
+            mkdir -p "${state%/*}"
+            printf 'include "/etc/namios/windows-floating.kdl"\n' > "$state.new" && mv "$state.new" "$state"
+            all_buttons
+            buttons
+            background_again
+            dock_on
+            # Ghostty's bar is niri's now.
+            rm -f "${state%/*}/ghostty-floating"
+            move=move-window-to-floating want=false
+            ;;
+          tiling)
+            # niri takes the windows from the row; floating ones tile below.
+            mkdir -p "${state%/*}"
+            printf 'include "/etc/namios/windows-tiling.kdl"\n' > "$state.new" && mv "$state.new" "$state"
+            rm -f "${state%/*}/ghostty-floating"
+            all_buttons
+            dock_on
+            move=move-window-to-tiling want=true
+            ;;
+          scrolling)
+            rm -f "$state"
+            plain_bars
+            dock_back
+            move=move-window-to-tiling want=true
+            ;;
+        esac
+        niri msg action load-config-file >/dev/null 2>&1
+        [ -z "$remembered" ] || return 0
+        # A niri without that: move each window here.
+        focused=$(niri msg -j focused-window | jq -r '.id // empty')
+        for id in $(niri msg -j windows | jq -r --argjson w "$want" '.[] | select(.is_floating == $w) | .id'); do
+          niri msg action "$move" --id "$id"
+        done
+        # Back in a row: start at the screen's left edge, focus unchanged.
+        if [ "$1" = scrolling ]; then
+          niri msg action focus-column-first >/dev/null 2>&1
+          [ -z "$focused" ] || niri msg action focus-window --id "$focused" >/dev/null 2>&1
+        fi
+      }
+
+      # The focused window's app's windows.
+      app_windows() {
+        niri msg -j windows | jq -r --argjson f "$(niri msg -j focused-window)" '.[] | select(.app_id == $f.app_id) | .id'
+      }
+
+      case ${1:-status} in
+        scrolling|tiling|floating) apply "$1" ;;
+        # Buttons on the left from this session on, also for someone who had them on the right.
+        setup) buttons; if [ "$(now)" = scrolling ]; then plain_bars; else all_buttons; fi ;;
+        tiled) apply scrolling ;;
+        hide) niri msg action hide-app ;;
+        quit) for id in $(app_windows); do niri msg action close-window --id "$id"; done ;;
+        toggle)
+          # Scrolling, then Tiling, then Floating, and round again.
+          case $(now) in
+            scrolling)
+              apply tiling
+              if mac; then
+                say "Tiling" "Windows share the screen. Super+Ctrl+arrows go between them, Super+Ctrl+Shift+arrows swap them."
+              else
+                say "Tiling" "Windows share the screen. Super+arrows go between them, Super+Shift+arrows swap them."
+              fi
+              ;;
+            tiling)
+              apply floating
+              if mac; then
+                say "Floating" "Windows float freely. Super+Alt+F zooms one, Super+Tab goes between apps."
+              else
+                say "Floating" "Windows float freely. Super+F zooms one, Super+Tab goes between apps."
+              fi
+              ;;
+            *)
+              apply scrolling
+              say "Scrolling" "Side by side in a row, as they started."
+              ;;
+          esac
+          ;;
+        status) now ;;
+        *) echo "usage: nami-windows scrolling|tiling|floating|toggle|status|hide|quit|setup" >&2; exit 2 ;;
+      esac

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Something about nami itself
+    url: https://github.com/shiolabs/nami/issues
+    about: Installing apps, the catalog, nami on other distributions

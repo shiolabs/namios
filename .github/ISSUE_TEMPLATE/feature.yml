@@ -1,0 +1,23 @@
+name: Idea or request
+description: Something namiOS should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What would you like to do?
+      description: Describe it from your side of the screen, not how namiOS should do it.
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      options:
+        - The desktop (bar, Dock, Control Center, windows)
+        - Settings
+        - Installing, or the namiOS USB Writer
+        - Updates and earlier versions
+        - Backups
+        - Hardware (sleep, Wi-Fi, screens, sound)
+        - Not sure

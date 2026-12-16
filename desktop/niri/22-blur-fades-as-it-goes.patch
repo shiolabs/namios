@@ -1,0 +1,327 @@
+diff --git a/src/layer/mapped.rs b/src/layer/mapped.rs
+index 7ccab2c..584c279 100644
+--- a/src/layer/mapped.rs
++++ b/src/layer/mapped.rs
+@@ -12,7 +12,7 @@ use crate::animation::Clock;
+ use crate::handlers::popup_asked_for_grab;
+ use crate::layout::shadow::Shadow;
+ use crate::niri_render_elements;
+-use crate::render_helpers::background_effect::BackgroundEffectElement;
++use crate::render_helpers::background_effect::{BackgroundEffectElement, BlurFade};
+ use crate::render_helpers::renderer::NiriRenderer;
+ use crate::render_helpers::shadow::ShadowRenderElement;
+ use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
+@@ -54,6 +54,9 @@ pub struct MappedLayer {
+ 
+     /// Clock for driving animations.
+     clock: Clock,
++
++    /// The blur fading where the surface stopped taking the pointer (`blur-input-region`).
++    blur_fade: BlurFade,
+ }
+ 
+ niri_render_elements! {
+@@ -91,6 +94,7 @@ impl MappedLayer {
+             shadow: Shadow::new(shadow_config),
+             blur_config: config.blur,
+             clock,
++            blur_fade: BlurFade::default(),
+         }
+     }
+ 
+@@ -125,10 +129,19 @@ impl MappedLayer {
+         // FIXME: is_active based on keyboard focus?
+         self.shadow
+             .update_render_elements(size, true, radius, self.scale, 1.);
++
++        self.blur_fade.update(
++            self.surface.wl_surface(),
++            size,
++            &self.clock,
++            self.blur_config,
++            radius,
++            self.rules.background_effect,
++        );
+     }
+ 
+     pub fn are_animations_ongoing(&self) -> bool {
+-        self.rules.baba_is_float
++        self.rules.baba_is_float || self.blur_fade.is_fading()
+     }
+ 
+     pub fn surface(&self) -> &LayerSurface {
+@@ -254,6 +267,17 @@ impl MappedLayer {
+             xray_pos,
+             &mut |elem| push(elem.into()),
+         );
++        if !should_block_out {
++            self.blur_fade.render(
++                ctx.as_gles(),
++                ns,
++                geometry,
++                self.scale,
++                surface,
++                xray_pos,
++                &mut |elem| push(elem.into()),
++            );
++        }
+     }
+ 
+     pub fn render_popups<R: NiriRenderer>(
+diff --git a/src/render_helpers/background_effect.rs b/src/render_helpers/background_effect.rs
+index 4934ec2..ccafffa 100644
+--- a/src/render_helpers/background_effect.rs
++++ b/src/render_helpers/background_effect.rs
+@@ -2,10 +2,11 @@ use std::sync::{Arc, Mutex};
+ 
+ use niri_config::CornerRadius;
+ use smithay::backend::renderer::gles::GlesRenderer;
+-use smithay::utils::{Logical, Point, Rectangle, Scale};
++use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
+ use smithay::wayland::compositor::{with_states, RectangleKind, SurfaceAttributes, SurfaceData};
+ use wayland_server::protocol::wl_surface::WlSurface;
+ 
++use crate::animation::{Animation, Clock, Curve};
+ use crate::handlers::background_effect::get_cached_blur_region;
+ use crate::niri_render_elements;
+ use crate::render_helpers::blur::BlurOptions;
+@@ -154,6 +155,7 @@ impl BackgroundEffect {
+         ns: Option<usize>,
+         mut params: RenderParams,
+         xray_pos: XrayPos,
++        alpha: f32,
+         push: &mut dyn FnMut(BackgroundEffectElement),
+     ) {
+         if !self.is_visible() {
+@@ -193,13 +195,14 @@ impl BackgroundEffect {
+                 blur,
+                 noise,
+                 saturation,
++                alpha,
+                 &mut |elem| push(elem.into()),
+             );
+         } else {
+             // Render non-xray effect.
+             let elem = self
+                 .nonxray
+-                .render(ns, params, blur_options, noise, saturation);
++                .render(ns, params, blur_options, noise, saturation, alpha);
+             push(elem.into());
+         }
+     }
+@@ -344,6 +347,132 @@ pub fn render_for_tile(
+         };
+ 
+         let xray_pos = xray_pos.offset(params.geometry.loc - geometry.loc);
+-        background_effect.render(ctx, ns, params, xray_pos, push);
++        background_effect.render(ctx, ns, params, xray_pos, 1., push);
+     });
+ }
++
++/// How long the blur takes to fade where a surface stops taking the pointer.
++const BLUR_FADE_MS: u64 = 180;
++
++/// The blur of a `blur-input-region` surface where it stops taking the pointer: it fades out
++/// rather than going in one frame. (A panel closing makes its input region empty at once, so
++/// clicks fall through while it fades; without this its blur went before the panel did.)
++#[derive(Debug, Default)]
++pub struct BlurFade {
++    /// Where the surface was blurred when last looked at.
++    blurred: Vec<Rectangle<i32, Logical>>,
++    /// What it has given up since, still fading.
++    fading: Option<Fading>,
++}
++
++#[derive(Debug)]
++struct Fading {
++    rects: Arc<Vec<Rectangle<i32, Logical>>>,
++    alpha: Animation,
++    /// Its own effect, so that it's damaged apart from the surface's.
++    effect: BackgroundEffect,
++}
++
++impl BlurFade {
++    /// Looks at where the surface takes the pointer now: once a frame, before rendering.
++    pub fn update(
++        &mut self,
++        surface: &WlSurface,
++        size: Size<f64, Logical>,
++        clock: &Clock,
++        blur_config: niri_config::Blur,
++        radius: CornerRadius,
++        effect: niri_config::BackgroundEffect,
++    ) {
++        if effect.blur_input_region != Some(true) || effect.blur == Some(false) || blur_config.off {
++            *self = Self::default();
++            return;
++        }
++
++        // As render_for_tile() reads it: no input region at all is all of the surface.
++        let blurred = match with_states(surface, input_region_rects) {
++            Some(rects) => Arc::unwrap_or_clone(rects),
++            None if effect.blur == Some(true) => vec![Rectangle::from_size(size.to_i32_ceil())],
++            None => Vec::new(),
++        };
++
++        // Where it takes the pointer again is blurred in full at once, by render_for_tile();
++        // what it gives up joins what's fading, at the fade's alpha.
++        // Still blurred somewhere (a notification sliding, a panel changing shape): nothing it
++        // left fades, or something moving would trail a box of blur behind it. Only blur given
++        // up whole (a panel closing) fades.
++        if !blurred.is_empty() {
++            self.fading = None;
++            self.blurred = blurred;
++            return;
++        }
++        let mut fading = self.fading.take();
++        let mut rects = match &fading {
++            Some(f) => {
++                Rectangle::subtract_rects_many(f.rects.iter().copied(), blurred.iter().copied())
++            }
++            None => Vec::new(),
++        };
++        rects.extend(Rectangle::subtract_rects_many(
++            self.blurred.iter().copied(),
++            blurred.iter().copied(),
++        ));
++        self.blurred = blurred;
++
++        if rects.is_empty() {
++            return;
++        }
++        let f = fading.get_or_insert_with(|| Fading {
++            rects: Arc::default(),
++            alpha: Animation::ease(clock.clone(), 1., 0., 0., BLUR_FADE_MS, Curve::EaseOutCubic),
++            effect: BackgroundEffect::new(),
++        });
++        f.rects = Arc::new(rects);
++        f.effect.update_config(blur_config);
++        f.effect.update_render_elements(radius, effect, true);
++        // Its alpha changes every frame.
++        f.effect.damage();
++
++        // Done, it's dropped; with animations off it's done at once, and goes as before.
++        self.fading = fading.filter(|f| !f.alpha.is_done());
++    }
++
++    pub fn is_fading(&self) -> bool {
++        self.fading.is_some()
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    pub fn render(
++        &self,
++        ctx: RenderCtx<GlesRenderer>,
++        ns: Option<usize>,
++        geometry: Rectangle<f64, Logical>,
++        scale: f64,
++        surface: &WlSurface,
++        xray_pos: XrayPos,
++        push: &mut dyn FnMut(BackgroundEffectElement),
++    ) {
++        let Some(fading) = &self.fading else {
++            return;
++        };
++        let alpha = fading.alpha.value().clamp(0., 1.) as f32;
++
++        with_states(surface, |states| {
++            let surface_geo = surface_geo(states).unwrap_or_default().to_f64();
++            let Some(params) = render_params_for_tile(
++                geometry,
++                scale,
++                false,
++                false,
++                Some(fading.rects.clone()),
++                surface_geo,
++                Scale::from(1.),
++            ) else {
++                return;
++            };
++
++            let xray_pos = xray_pos.offset(params.geometry.loc - geometry.loc);
++            fading.effect.render(ctx, ns, params, xray_pos, alpha, push);
++        });
++    }
++}
+diff --git a/src/render_helpers/framebuffer_effect.rs b/src/render_helpers/framebuffer_effect.rs
+index 4dc529d..6a1100d 100644
+--- a/src/render_helpers/framebuffer_effect.rs
++++ b/src/render_helpers/framebuffer_effect.rs
+@@ -38,6 +38,7 @@ pub struct FramebufferEffectElement {
+     blur_options: Option<BlurOptions>,
+     noise: f32,
+     saturation: f32,
++    alpha: f32,
+ }
+ 
+ #[derive(Debug)]
+@@ -68,6 +69,7 @@ impl FramebufferEffect {
+         blur_options: Option<BlurOptions>,
+         noise: f32,
+         saturation: f32,
++        alpha: f32,
+     ) -> FramebufferEffectElement {
+         let (clip_geo, corner_radius) = params
+             .clip
+@@ -89,6 +91,7 @@ impl FramebufferEffect {
+             blur_options,
+             noise,
+             saturation,
++            alpha,
+         }
+     }
+ }
+@@ -402,7 +405,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
+             &[],
+             // The intermediate texture has the same transform as the frame.
+             frame.transformation().invert(),
+-            1.,
++            self.alpha,
+             program.as_ref(),
+             uniforms,
+         )
+diff --git a/src/render_helpers/xray.rs b/src/render_helpers/xray.rs
+index f4b4f86..d632660 100644
+--- a/src/render_helpers/xray.rs
++++ b/src/render_helpers/xray.rs
+@@ -80,6 +80,7 @@ pub struct XrayElement {
+     noise: f32,
+     saturation: f32,
+     bg_color: Color32F,
++    alpha: f32,
+     program: Option<GlesTexProgram>,
+ }
+ 
+@@ -102,6 +103,7 @@ impl Xray {
+         blur: bool,
+         noise: f32,
+         saturation: f32,
++        alpha: f32,
+         push: &mut dyn FnMut(XrayElement),
+     ) {
+         let program = Shaders::get(ctx.renderer).postprocess_and_clip.clone();
+@@ -201,6 +203,7 @@ impl Xray {
+                     noise,
+                     saturation,
+                     bg_color: *bg_color,
++                    alpha,
+                     program: program.clone(),
+                 };
+                 push(elem);
+@@ -251,6 +254,7 @@ impl Xray {
+                 noise,
+                 saturation,
+                 bg_color: self.backdrop_color,
++                alpha,
+                 program: program.clone(),
+             };
+             push(elem);
+@@ -350,7 +354,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
+             // FIXME: opaque regions need to be filtered like damage.
+             &[],
+             Transform::Normal,
+-            1.,
++            self.alpha,
+             self.program.as_ref(),
+             uniforms,
+         )

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- *.nami is the older extension. -->
+  <mime-type type="text/x-nami">
+    <comment>nami file</comment>
+    <sub-class-of type="application/yaml"/>
+    <generic-icon name="text-x-generic"/>
+    <glob pattern="*.nami.yaml" weight="60"/>
+    <glob pattern="*.nami.yml" weight="60"/>
+    <glob pattern="*.nami"/>
+  </mime-type>
+  <!-- `nami bundle` output, marked in the ELF header's unused padding (bytes 9-15), so it is
+       detected by content: downloads have no executable bit and any name. -->
+  <mime-type type="application/x-tray-bundle">
+    <comment>App in one file</comment>
+    <generic-icon name="application-x-executable"/>
+    <magic priority="80">
+      <match type="string" offset="0" value="\177ELF">
+        <match type="string" offset="9" value="TRAYBUN"/>
+      </match>
+    </magic>
+  </mime-type>
+</mime-info>

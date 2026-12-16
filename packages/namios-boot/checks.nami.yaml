@@ -1,0 +1,10 @@
+"the login screen comes without sitting out a timer (idle's is 6 seconds)":
+  run: a=$(systemctl show -P InactiveExitTimestampMonotonic plymouth-quit-wait); b=$(systemctl show -P ActiveEnterTimestampMonotonic plymouth-quit-wait); echo WAIT=$(( (b - a) / 1000000 ))
+  expect: "^WAIT=[0-4]$"
+"the mark shows when the computer goes off or restarts":
+  run: systemctl show -P Wants poweroff.target; systemctl show -P Wants reboot.target
+  expect: "plymouth-reboot.service"
+# ExecMainStatus is checked because the unit's "-" hides failures from Result.
+"the boot menu's titles seen to as it started, never a failed service":
+  run: systemctl show -p ActiveState -p Result -p ExecMainStatus --no-pager nami-boot-menu | sort | tr '\n' ' '
+  expect: "^ActiveState=inactive ExecMainStatus=0 Result=success $"

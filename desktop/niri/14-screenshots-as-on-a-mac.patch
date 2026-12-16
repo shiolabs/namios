@@ -1,0 +1,846 @@
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -507,6 +507,30 @@
+                 }
+ 
+                 if let Some(Keysym::space) = raw {
++                    // (namiOS's: Space with no button down picks a window to
++                    // capture instead of an area, or goes back; with it down, it moves the area.)
++                    if pressed
++                        && this.niri.screenshot_ui.is_open()
++                        && !this.niri.screenshot_ui.is_button_down()
++                        && !mods.ctrl
++                        && !mods.alt
++                        && !mods.shift
++                    {
++                        this.niri.screenshot_ui.toggle_window_mode();
++                        let pos = this.niri.seat.get_pointer().unwrap().current_location();
++                        this.screenshot_follow_window(pos);
++                        let icon = if this.niri.screenshot_ui.is_window_mode() {
++                            CursorIcon::Pointer
++                        } else {
++                            CursorIcon::Crosshair
++                        };
++                        this.niri
++                            .cursor_manager
++                            .set_cursor_image(CursorImageStatus::Named(icon));
++                        this.niri.queue_redraw_all();
++                        this.niri.suppressed_keys.insert(key_code);
++                        return FilterResult::Intercept(None);
++                    }
+                     this.niri.screenshot_ui.set_space_down(pressed);
+                 }
+ 
+@@ -2717,6 +2741,7 @@
+ 
+             self.niri.screenshot_ui.pointer_motion(point, None);
+         }
++        self.screenshot_follow_window(new_pos);
+ 
+         if let Some(mru_output) = self.niri.window_mru_ui.output() {
+             if let Some((output, pos_within_output)) = self.niri.output_under(new_pos) {
+@@ -2855,6 +2880,7 @@
+ 
+             self.niri.screenshot_ui.pointer_motion(point, None);
+         }
++        self.screenshot_follow_window(pos);
+ 
+         if let Some(mru_output) = self.niri.window_mru_ui.output() {
+             if let Some((output, pos_within_output)) = self.niri.output_under(pos) {
+@@ -3858,6 +3884,7 @@
+ 
+             self.niri.screenshot_ui.pointer_motion(point, None);
+         }
++        self.screenshot_follow_window(pos);
+ 
+         if let Some(mru_output) = self.niri.window_mru_ui.output() {
+             if let Some((output, pos_within_output)) = self.niri.output_under(pos) {
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -2389,6 +2389,16 @@
+         mon.window_under(pos_within_output)
+     }
+ 
++    /// The window under a point and its tile's rectangle within the output (namiOS's).
++    pub fn tile_rect_under(
++        &self,
++        output: &Output,
++        pos_within_output: Point<f64, Logical>,
++    ) -> Option<(&W, Rectangle<f64, Logical>)> {
++        let mon = self.monitor_for_output(output)?;
++        mon.tile_rect_under(pos_within_output)
++    }
++
+     pub fn resize_edges_under(
+         &self,
+         output: &Output,
+diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
+--- a/src/layout/monitor.rs
++++ b/src/layout/monitor.rs
+@@ -1588,6 +1588,23 @@
+         }
+     }
+ 
++    /// The window under a point and where its tile is drawn, within the output (namiOS's: the
++    /// screenshot UI picks a window). None in the overview.
++    pub fn tile_rect_under(
++        &self,
++        pos_within_output: Point<f64, Logical>,
++    ) -> Option<(&W, Rectangle<f64, Logical>)> {
++        if self.overview_progress.is_some() {
++            return None;
++        }
++        let (ws, geo) = self.workspace_under(pos_within_output)?;
++        let (win, _) = ws.window_under(pos_within_output - geo.loc)?;
++        let (tile, pos, _) = ws
++            .tiles_with_render_positions()
++            .find(|(tile, _, _)| std::ptr::eq(tile.window(), win))?;
++        Some((win, Rectangle::new(pos + geo.loc, tile.tile_size())))
++    }
++
+     pub fn resize_edges_under(&self, pos_within_output: Point<f64, Logical>) -> Option<ResizeEdge> {
+         if self.overview_progress.is_some() {
+             return None;
+diff --git a/src/niri.rs b/src/niri.rs
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -2090,12 +2090,60 @@
+         self.niri.queue_redraw_all();
+     }
+ 
++    /// Picking a window to capture (namiOS's, Space in the screenshot UI): the one under the
++    /// pointer, at `pos`, lit.
++    pub fn screenshot_follow_window(&mut self, pos: Point<f64, Logical>) {
++        if !self.niri.screenshot_ui.is_window_mode() {
++            return;
++        }
++        let picked = self.niri.output_under(pos).and_then(|(output, pos_within_output)| {
++            let (window, rect) = self.niri.layout.tile_rect_under(output, pos_within_output)?;
++            let scale = output.current_scale().fractional_scale();
++            let rect = rect.to_physical_precise_round(scale);
++            Some((output.clone(), rect, window.id().get()))
++        });
++        if self.niri.screenshot_ui.set_window(picked) {
++            self.niri.queue_redraw_all();
++        }
++    }
++
+     pub fn confirm_screenshot(&mut self, write_to_disk: bool) {
++        // (Nothing drawn or picked yet: still open for it.)
++        if !self.niri.screenshot_ui.has_selection() {
++            return;
++        }
++        let picked = self.niri.screenshot_ui.window_picked();
+         let ScreenshotUi::Open { path, .. } = &mut self.niri.screenshot_ui else {
+             return;
+         };
+         let path = path.take();
+ 
++        // A window picked: that window alone, as `screenshot-window` takes it.
++        if let Some(id) = picked {
++            self.niri.screenshot_ui.close();
++            self.niri
++                .cursor_manager
++                .set_cursor_image(CursorImageStatus::default_named());
++            self.niri.queue_redraw_all();
++            let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
++            if let Some((Some(monitor), mapped)) = window {
++                let output = monitor.output();
++                self.backend.with_primary_renderer(|renderer| {
++                    if let Err(err) = self.niri.screenshot_window(
++                        renderer,
++                        output,
++                        mapped,
++                        write_to_disk,
++                        false,
++                        path,
++                    ) {
++                        warn!("error taking screenshot: {err:?}");
++                    }
++                });
++            }
++            return;
++        }
++
+         self.backend.with_primary_renderer(|renderer| {
+             match self.niri.screenshot_ui.capture(renderer) {
+                 Ok((size, pixels)) => {
+diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
+--- a/src/ui/screenshot_ui.rs
++++ b/src/ui/screenshot_ui.rs
+@@ -1,7 +1,6 @@
+ use std::cell::RefCell;
+ use std::cmp::{max, min};
+ use std::collections::HashMap;
+-use std::f64::consts::TAU;
+ use std::iter::zip;
+ use std::rc::Rc;
+ 
+@@ -33,15 +32,22 @@
+ const SELECTION_BORDER: i32 = 2;
+ 
+ const PADDING: i32 = 8;
+-const RADIUS: i32 = 16;
+-const FONT: &str = "sans 14px";
+-const BORDER: i32 = 4;
+-const TEXT_HIDE_P: &str =
+-    "Press <span face='mono' bgcolor='#2C2C2C'> Space </span> to save the screenshot.\n\
+-     Press <span face='mono' bgcolor='#2C2C2C'> P </span> to hide the pointer.";
+-const TEXT_SHOW_P: &str =
+-    "Press <span face='mono' bgcolor='#2C2C2C'> Space </span> to save the screenshot.\n\
+-     Press <span face='mono' bgcolor='#2C2C2C'> P </span> to show the pointer.";
++// namiOS's: a drag takes the picture as it's let go, Space picks a window instead,
++// Escape goes back; in namiOS's look (its slates, Geist), with a word on how.
++const FONT: &str = "Geist 13px";
++const TEXT_AREA: &str = "Drag across what to capture    \
++     <span face='Geist Mono' bgcolor='#45577a'> Space </span>  a window    \
++     <span face='Geist Mono' bgcolor='#45577a'> Esc </span>  cancel";
++const TEXT_WINDOW: &str = "Click the window to capture    \
++     <span face='Geist Mono' bgcolor='#45577a'> Space </span>  an area    \
++     <span face='Geist Mono' bgcolor='#45577a'> Esc </span>  cancel";
++/// What's not being captured: namiOS's slate (#2a3650), dimmed (premultiplied).
++const DIM: [f32; 4] = [0.165 * 0.45, 0.212 * 0.45, 0.314 * 0.45, 0.45];
++/// An area's edge: plain white.
++const EDGE: [f32; 4] = [1., 1., 1., 1.];
++/// A window's: namiOS's light slate (#8ea3c4), and a little of it over the window.
++const SLATE: [f32; 4] = [0.557, 0.639, 0.769, 1.];
++const SLATE_TINT: [f32; 4] = [0.557 * 0.16, 0.639 * 0.16, 0.769 * 0.16, 0.16];
+ 
+ // Ideally the screenshot UI should support cross-output selections. However, that poses some
+ // technical challenges when the outputs have different scales and such. So, this implementation
+@@ -64,6 +70,11 @@
+         clock: Clock,
+         config: Rc<RefCell<Config>>,
+         path: Option<String>,
++        /// Whether an area's been drawn (a drag, or the keys): none to start with.
++        drawn: bool,
++        /// Picking a window (Space), and the one under the pointer: where it is and its id.
++        window_mode: bool,
++        window: Option<(Output, Rectangle<i32, Physical>, u64)>,
+     },
+ }
+ 
+@@ -92,8 +103,8 @@
+     transform: Transform,
+     // Output, screencast, screen capture.
+     screenshot: [OutputScreenshot; 3],
+-    buffers: [SolidColorBuffer; 8],
+-    locations: [Point<i32, Physical>; 8],
++    buffers: [SolidColorBuffer; 9],
++    locations: [Point<i32, Physical>; 9],
+     panel: Option<(TextureBuffer<GlesTexture>, TextureBuffer<GlesTexture>)>,
+ }
+ 
+@@ -191,25 +202,26 @@
+                 let size = transform.transform_size(output_mode.size);
+                 let scale = output.current_scale().fractional_scale();
+                 let buffers = [
+-                    SolidColorBuffer::new((0., 0.), [1., 1., 1., 1.]),
+-                    SolidColorBuffer::new((0., 0.), [1., 1., 1., 1.]),
+-                    SolidColorBuffer::new((0., 0.), [1., 1., 1., 1.]),
+-                    SolidColorBuffer::new((0., 0.), [1., 1., 1., 1.]),
+-                    SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.5]),
+-                    SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.5]),
+-                    SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.5]),
+-                    SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.5]),
++                    SolidColorBuffer::new((0., 0.), EDGE),
++                    SolidColorBuffer::new((0., 0.), EDGE),
++                    SolidColorBuffer::new((0., 0.), EDGE),
++                    SolidColorBuffer::new((0., 0.), EDGE),
++                    SolidColorBuffer::new((0., 0.), DIM),
++                    SolidColorBuffer::new((0., 0.), DIM),
++                    SolidColorBuffer::new((0., 0.), DIM),
++                    SolidColorBuffer::new((0., 0.), DIM),
++                    SolidColorBuffer::new((0., 0.), SLATE_TINT),
+                 ];
+-                let locations = [Default::default(); 8];
++                let locations = [Default::default(); 9];
+ 
+                 let mut render_panel_ = |text| {
+                     render_panel(renderer, scale, text)
+                         .map_err(|err| warn!("error rendering help panel: {err:?}"))
+                         .ok()
+                 };
+-                let panel_show = render_panel_(TEXT_SHOW_P);
+-                let panel_hide = render_panel_(TEXT_HIDE_P);
+-                let panel = Option::zip(panel_show, panel_hide);
++                let panel_area = render_panel_(TEXT_AREA);
++                let panel_window = render_panel_(TEXT_WINDOW);
++                let panel = Option::zip(panel_area, panel_window);
+ 
+                 let data = OutputData {
+                     size,
+@@ -238,6 +250,9 @@
+             clock: clock.clone(),
+             config: config.clone(),
+             path,
++            drawn: false,
++            window_mode: false,
++            window: None,
+         };
+ 
+         self.update_buffers();
+@@ -245,6 +260,89 @@
+         true
+     }
+ 
++    /// Space, with no button down: a window to capture instead of an area, or back.
++    pub fn toggle_window_mode(&mut self) {
++        if let Self::Open {
++            window_mode,
++            window,
++            button: Button::Up,
++            ..
++        } = self
++        {
++            *window_mode = !*window_mode;
++            *window = None;
++            self.update_buffers();
++        }
++    }
++
++    pub fn is_window_mode(&self) -> bool {
++        matches!(
++            self,
++            Self::Open {
++                window_mode: true,
++                ..
++            }
++        )
++    }
++
++    pub fn is_button_down(&self) -> bool {
++        matches!(self, Self::Open { button, .. } if button.is_down())
++    }
++
++    /// The window under the pointer, while a window's being picked: whether that's new.
++    pub fn set_window(&mut self, picked: Option<(Output, Rectangle<i32, Physical>, u64)>) -> bool {
++        let Self::Open {
++            window_mode: true,
++            window,
++            ..
++        } = self
++        else {
++            return false;
++        };
++        if *window == picked {
++            return false;
++        }
++        *window = picked;
++        self.update_buffers();
++        true
++    }
++
++    /// The window picked to capture, while one's being picked.
++    pub fn window_picked(&self) -> Option<u64> {
++        match self {
++            Self::Open {
++                window_mode: true,
++                window,
++                ..
++            } => window.as_ref().map(|(_, _, id)| *id),
++            _ => None,
++        }
++    }
++
++    /// Whether there's something to capture: an area drawn, or a window picked.
++    pub fn has_selection(&self) -> bool {
++        match self {
++            Self::Open {
++                window_mode: true,
++                window,
++                ..
++            } => window.is_some(),
++            Self::Open { drawn, .. } => *drawn,
++            Self::Closed { .. } => false,
++        }
++    }
++
++    /// The keys move or size the area: there's one now (the last, or the middle of the screen).
++    fn mark_drawn(&mut self) {
++        if let Self::Open {
++            drawn, window_mode, ..
++        } = self
++        {
++            *drawn = true;
++            *window_mode = false;
++        }
++    }
++
+     pub fn close(&mut self) -> bool {
+         let Self::Open {
+             selection,
+@@ -312,6 +410,7 @@
+     }
+ 
+     pub fn move_left(&mut self) {
++        self.mark_drawn();
+         let Self::Open {
+             selection: (output, a, b),
+             output_data,
+@@ -332,6 +431,7 @@
+     }
+ 
+     pub fn move_right(&mut self) {
++        self.mark_drawn();
+         let Self::Open {
+             selection: (output, a, b),
+             output_data,
+@@ -352,6 +452,7 @@
+     }
+ 
+     pub fn move_up(&mut self) {
++        self.mark_drawn();
+         let Self::Open {
+             selection: (output, a, b),
+             output_data,
+@@ -372,6 +473,7 @@
+     }
+ 
+     pub fn move_down(&mut self) {
++        self.mark_drawn();
+         let Self::Open {
+             selection: (output, a, b),
+             output_data,
+@@ -398,6 +500,7 @@
+     /// windows can go partially outside the view, while the screenshot selection cannot. So, we
+     /// clamp it to new output bounds, trying to preserve the size if possible.
+     pub fn move_to_output(&mut self, new_output: Output) {
++        self.mark_drawn();
+         let Self::Open {
+             selection,
+             output_data,
+@@ -461,6 +564,7 @@
+     }
+ 
+     pub fn set_width(&mut self, change: SizeChange) {
++        self.mark_drawn();
+         let Self::Open {
+             selection: (output, a, b),
+             output_data,
+@@ -499,6 +603,7 @@
+     }
+ 
+     pub fn set_height(&mut self, change: SizeChange) {
++        self.mark_drawn();
+         let Self::Open {
+             selection: (output, a, b),
+             output_data,
+@@ -550,6 +655,9 @@
+         let Self::Open {
+             selection,
+             output_data,
++            drawn,
++            window_mode,
++            window,
+             ..
+         } = self
+         else {
+@@ -559,23 +667,43 @@
+         let (selection_output, a, b) = selection;
+         let mut rect = rect_from_corner_points(*a, *b);
+ 
+-        for (output, data) in output_data {
++        // Check if the selection is still valid. If not, reset it back to default.
++        if let Some(data) = output_data.get(selection_output) {
++            let size = data.size;
++            if !Rectangle::from_size(size).contains_rect(rect) {
++                rect = Rectangle::new(
++                    Point::from((size.w / 4, size.h / 4)),
++                    Size::from((size.w / 2, size.h / 2)),
++                );
++                *a = rect.loc;
++                *b = rect.loc + rect.size - Size::from((1, 1));
++            }
++        }
++
++        // What's lit: the window picked, the area drawn, or nothing yet (all of it dimmed).
++        let lit: Option<(&Output, Rectangle<i32, Physical>, bool)> = if *window_mode {
++            window.as_ref().map(|(output, rect, _)| (output, *rect, true))
++        } else if *drawn {
++            Some((&*selection_output, rect, false))
++        } else {
++            None
++        };
++
++        for (output, data) in output_data.iter_mut() {
+             let buffers = &mut data.buffers;
+             let locations = &mut data.locations;
+             let size = data.size;
+             let scale = data.scale;
+ 
+-            if output == selection_output {
+-                // Check if the selection is still valid. If not, reset it back to default.
+-                if !Rectangle::from_size(size).contains_rect(rect) {
+-                    rect = Rectangle::new(
+-                        Point::from((size.w / 4, size.h / 4)),
+-                        Size::from((size.w / 2, size.h / 2)),
+-                    );
+-                    *a = rect.loc;
+-                    *b = rect.loc + rect.size - Size::from((1, 1));
+-                }
++            // (A window partly off the screen: the part on it.)
++            let here = lit
++                .filter(|(o, _, _)| *o == output)
++                .and_then(|(_, rect, is_window)| {
++                    rect.intersection(Rectangle::from_size(size))
++                        .map(|rect| (rect, is_window))
++                });
+ 
++            if let Some((rect, is_window)) = here {
+                 let border = to_physical_precise_round(scale, SELECTION_BORDER);
+ 
+                 let resize = move |buffer: &mut SolidColorBuffer, w: i32, h: i32| {
+@@ -583,6 +711,11 @@
+                     buffer.resize(size.to_f64().to_logical(scale));
+                 };
+ 
++                let edge = if is_window { SLATE } else { EDGE };
++                for buffer in &mut buffers[0..4] {
++                    buffer.set_color(edge);
++                }
++
+                 resize(&mut buffers[0], rect.size.w + border * 2, border);
+                 resize(&mut buffers[1], rect.size.w + border * 2, border);
+                 resize(&mut buffers[2], border, rect.size.h);
+@@ -596,15 +729,22 @@
+                     size.w - rect.loc.x - rect.size.w,
+                     rect.size.h,
+                 );
++                if is_window {
++                    resize(&mut buffers[8], rect.size.w, rect.size.h);
++                } else {
++                    buffers[8].resize((0., 0.));
++                }
+ 
+                 locations[0] = Point::from((rect.loc.x - border, rect.loc.y - border));
+                 locations[1] = Point::from((rect.loc.x - border, rect.loc.y + rect.size.h));
+                 locations[2] = Point::from((rect.loc.x - border, rect.loc.y));
+                 locations[3] = Point::from((rect.loc.x + rect.size.w, rect.loc.y));
+ 
++                locations[4] = Point::from((0, 0));
+                 locations[5] = Point::from((0, rect.loc.y + rect.size.h));
+                 locations[6] = Point::from((0, rect.loc.y));
+                 locations[7] = Point::from((rect.loc.x + rect.size.w, rect.loc.y));
++                locations[8] = rect.loc;
+             } else {
+                 buffers[0].resize((0., 0.));
+                 buffers[1].resize((0., 0.));
+@@ -612,9 +752,11 @@
+                 buffers[3].resize((0., 0.));
+ 
+                 buffers[4].resize(size.to_f64().to_logical(data.scale));
++                locations[4] = Point::from((0, 0));
+                 buffers[5].resize((0., 0.));
+                 buffers[6].resize((0., 0.));
+                 buffers[7].resize((0., 0.));
++                buffers[8].resize((0., 0.));
+             }
+         }
+     }
+@@ -632,6 +774,7 @@
+             show_pointer,
+             button,
+             open_anim,
++            window_mode,
+             ..
+         } = self
+         else {
+@@ -646,12 +789,13 @@
+         let progress = open_anim.clamped_value().clamp(0., 1.) as f32;
+ 
+         // The help panel goes on top.
+-        if let Some((show, hide)) = &output_data.panel {
+-            let buffer = if *show_pointer { hide } else { show };
+-            let alpha = if button.is_dragging_selection() {
+-                0.3
++        // (Out of the way while an area's being drawn.)
++        if let Some((area, window)) = &output_data.panel {
++            let buffer = if *window_mode { window } else { area };
++            let alpha = if button.is_dragging_selection() && !*window_mode {
++                0.
+             } else {
+-                0.9
++                0.95
+             };
+             let location = panel_location(output_data, buffer.texture().size())
+                 .to_f64()
+@@ -803,6 +947,7 @@
+         let Self::Open {
+             selection,
+             output_data,
++            window_mode,
+             button:
+                 Button::Down {
+                     touch_slot,
+@@ -822,7 +967,8 @@
+ 
+         last_pos.1 = point;
+ 
+-        if *on_capture_button {
++        // (Picking a window: the press only picks the one lit, as it's let go.)
++        if *on_capture_button || *window_mode {
+             return;
+         }
+ 
+@@ -853,8 +999,9 @@
+         let Self::Open {
+             selection,
+             output_data,
+-            show_pointer,
+             button,
++            drawn,
++            window_mode,
+             ..
+         } = self
+         else {
+@@ -883,24 +1030,8 @@
+             return false;
+         }
+ 
+-        let Some(output_data) = output_data.get(&output) else {
++        if !output_data.contains_key(&output) {
+             return false;
+-        };
+-
+-        if let Some((show, hide)) = &output_data.panel {
+-            let buffer = if *show_pointer { hide } else { show };
+-            let panel_size = buffer.texture().size();
+-            let location = panel_location(output_data, panel_size);
+-
+-            if is_within_capture_button(output_data.scale, panel_size, point - location) {
+-                *button = Button::Down {
+-                    touch_slot: slot,
+-                    on_capture_button: true,
+-                    last_pos: (output, point),
+-                    move_state: None,
+-                };
+-                return false;
+-            }
+         }
+ 
+         *button = Button::Down {
+@@ -909,7 +1040,11 @@
+             last_pos: (output.clone(), point),
+             move_state: None,
+         };
++        if *window_mode {
++            return false;
++        }
+         *selection = (output, point, point);
++        *drawn = true;
+ 
+         self.update_buffers();
+ 
+@@ -919,9 +1054,10 @@
+     pub fn pointer_up(&mut self, slot: Option<TouchSlot>) -> Option<bool> {
+         let Self::Open {
+             selection,
+-            output_data,
+             button,
+-            show_pointer,
++            drawn,
++            window_mode,
++            window,
+             ..
+         } = self
+         else {
+@@ -930,8 +1066,6 @@
+ 
+         let Button::Down {
+             touch_slot,
+-            on_capture_button,
+-            ref last_pos,
+             ref mut move_state,
+             ..
+         } = *button
+@@ -951,48 +1085,24 @@
+             return None;
+         }
+ 
+-        let last_pos = last_pos.clone();
+         *button = Button::Up;
+ 
+-        // Check if we released still on the capture button.
+-        if on_capture_button {
+-            let (output, point) = last_pos;
+-
+-            #[allow(clippy::question_mark)]
+-            let Some(output_data) = output_data.get(&output) else {
+-                return None;
+-            };
+-
+-            if let Some((show, hide)) = &output_data.panel {
+-                let buffer = if *show_pointer { hide } else { show };
+-                let panel_size = buffer.texture().size();
+-                let location = panel_location(output_data, panel_size);
+-
+-                if is_within_capture_button(output_data.scale, panel_size, point - location) {
+-                    return Some(true);
+-                }
+-            }
+-        }
+-
+-        // Check if the resulting selection is zero-sized, and try to come up with a small
+-        // default rectangle.
+-        let (output, a, b) = selection;
+-        let mut rect = rect_from_corner_points(*a, *b);
+-        if rect.size.is_empty() || rect.size == Size::from((1, 1)) {
+-            let data = &output_data[output];
+-            rect = Rectangle::new(
+-                Point::from((rect.loc.x - 16, rect.loc.y - 16)),
+-                Size::from((32, 32)),
+-            )
+-            .intersection(Rectangle::from_size(data.size))
+-            .unwrap_or_default();
+-            *a = rect.loc;
+-            *b = rect.loc + rect.size - Size::from((1, 1));
++        // A window picked: it's taken, if there's one under the pointer.
++        if *window_mode {
++            return Some(window.is_some());
++        }
++
++        // As on a Mac, an area dragged across is taken as it's let go. A click, or barely a
++        // drag, isn't one: nothing's drawn, and it's still open for one.
++        let (_, a, b) = selection;
++        let rect = rect_from_corner_points(*a, *b);
++        if rect.size.w < 4 || rect.size.h < 4 {
++            *drawn = false;
++            self.update_buffers();
++            return Some(false);
+         }
+ 
+-        self.update_buffers();
+-
+-        Some(false)
++        Some(true)
+     }
+ }
+ 
+@@ -1052,7 +1162,7 @@
+         return None;
+     }
+ 
+-    if !mods.ctrl && (raw == Keysym::space || raw == Keysym::Return) {
++    if !mods.ctrl && (raw == Keysym::Return || raw == Keysym::KP_Enter) {
+         return Some(Action::ConfirmScreenshot {
+             write_to_disk: true,
+         });
+@@ -1091,21 +1201,6 @@
+     Point::from((x, y))
+ }
+ 
+-fn is_within_capture_button(
+-    scale: f64,
+-    panel_size: Size<i32, Buffer>,
+-    pos_within_panel: Point<i32, Physical>,
+-) -> bool {
+-    let padding: i32 = to_physical_precise_round(scale, PADDING);
+-    let radius = to_physical_precise_round::<i32>(scale, RADIUS) - 2;
+-
+-    let xc = padding + radius;
+-    let yc = panel_size.h / 2;
+-    let pos = pos_within_panel;
+-
+-    (pos.x - xc) * (pos.x - xc) + (pos.y - yc) * (pos.y - yc) <= radius * radius
+-}
+-
+ fn render_panel(
+     renderer: &mut GlesRenderer,
+     scale: f64,
+@@ -1114,14 +1209,7 @@
+     let _span = tracy_client::span!("screenshot_ui::render_panel");
+ 
+     let padding: i32 = to_physical_precise_round(scale, PADDING);
+-    // Keep the border width even to avoid blurry edges.
+-    let border_width = (f64::from(BORDER) / 2. * scale).round() * 2.;
+-    let half_border_width = (border_width / 2.) as i32;
+-    let radius: i32 = to_physical_precise_round(scale, RADIUS);
+-    let circle_stroke: f64 = to_physical_precise_round(scale, 2.);
+-
+-    // Add 2 px of spacing to separate the backgrounds of the "Space" and "P" keys.
+-    let spacing = to_physical_precise_round::<i32>(scale, 2) * 1024;
++    let across: i32 = to_physical_precise_round(scale, 14);
+ 
+     let mut font = FontDescription::from_string(FONT);
+     font.set_absolute_size(to_physical_precise_round(scale, font.size()));
+@@ -1133,60 +1221,37 @@
+     layout.set_font_description(Some(&font));
+     layout.set_alignment(Alignment::Left);
+     layout.set_markup(text);
+-    layout.set_spacing(spacing);
+-
+-    let (mut width, mut height) = layout.pixel_size();
+ 
+-    width += padding + radius * 2 + padding - half_border_width + padding;
+-    height = max(height, radius * 2);
+-    height += padding * 2;
++    let (text_width, text_height) = layout.pixel_size();
++    let width = text_width + across * 2;
++    let height = text_height + padding * 2;
+ 
+     let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
+     let cr = cairo::Context::new(&surface)?;
+-    cr.set_source_rgb(0.1, 0.1, 0.1);
+-    cr.paint()?;
+-
+-    let padding = f64::from(padding);
+-    let half_border_width = f64::from(half_border_width);
+-    let r = f64::from(radius);
+-
+-    let yc = f64::from(height / 2);
+-
+-    cr.new_sub_path();
+-    cr.arc(padding + r, yc, r, 0., TAU);
+-    cr.set_source_rgb(1., 1., 1.);
+-    cr.fill()?;
+ 
++    // A pill, namiOS's slate (#2a3650), with a fine lighter line round it.
++    let (w, h) = (f64::from(width), f64::from(height));
++    let r = h / 2.;
++    let line = (scale).max(1.);
+     cr.new_sub_path();
+-    cr.arc(padding + r, yc, r - circle_stroke, 0., TAU);
+-    cr.set_source_rgb(0.1, 0.1, 0.1);
+-    cr.fill()?;
+-
+-    cr.new_sub_path();
+-    cr.arc(padding + r, yc, r - circle_stroke * 2., 0., TAU);
+-    cr.set_source_rgb(1., 1., 1.);
+-    cr.fill()?;
+-
+-    cr.move_to(padding + r * 2. + padding - half_border_width, padding);
++    cr.arc(r, r, r - line / 2., std::f64::consts::FRAC_PI_2, 3. * std::f64::consts::FRAC_PI_2);
++    cr.arc(w - r, r, r - line / 2., -std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
++    cr.close_path();
++    cr.set_source_rgba(0.165, 0.212, 0.314, 0.96);
++    cr.fill_preserve()?;
++    cr.set_source_rgba(1., 1., 1., 0.14);
++    cr.set_line_width(line);
++    cr.stroke()?;
+ 
++    cr.move_to(f64::from(across), f64::from(padding));
+     let layout = pangocairo::functions::create_layout(&cr);
+     layout.context().set_round_glyph_positions(false);
+     layout.set_font_description(Some(&font));
+     layout.set_alignment(Alignment::Left);
+     layout.set_markup(text);
+-    layout.set_spacing(spacing);
+ 
+-    cr.set_source_rgb(1., 1., 1.);
++    cr.set_source_rgb(0.96, 0.96, 0.97);
+     pangocairo::functions::show_layout(&cr, &layout);
+-
+-    cr.move_to(0., 0.);
+-    cr.line_to(width.into(), 0.);
+-    cr.line_to(width.into(), height.into());
+-    cr.line_to(0., height.into());
+-    cr.line_to(0., 0.);
+-    cr.set_source_rgb(0.3, 0.3, 0.3);
+-    cr.set_line_width(border_width);
+-    cr.stroke()?;
+     drop(cr);
+ 
+     let data = surface.take_data().unwrap();

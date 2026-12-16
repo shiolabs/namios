@@ -1,0 +1,1071 @@
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -151,6 +151,15 @@
+     MinimizeWindow,
+     #[knuffel(skip)]
+     MinimizeWindowById(u64),
++    /// All of the focused window's app's windows go: back when the app is
++    /// activated (any of its windows focused: the switcher, the dock).
++    HideApp,
++    #[knuffel(skip)]
++    HideAppById(u64),
++    /// The other apps' windows go.
++    HideOthers,
++    /// Takes the key back from a bind before it (`Mod+V { unbind; }`): it goes to the app.
++    Unbind,
+     FullscreenWindow,
+     #[knuffel(skip)]
+     FullscreenWindowById(u64),
+@@ -445,6 +454,9 @@
+             niri_ipc::Action::CloseWindow { id: Some(id) } => Self::CloseWindowById(id),
+             niri_ipc::Action::MinimizeWindow { id: None } => Self::MinimizeWindow,
+             niri_ipc::Action::MinimizeWindow { id: Some(id) } => Self::MinimizeWindowById(id),
++            niri_ipc::Action::HideApp { id: None } => Self::HideApp,
++            niri_ipc::Action::HideApp { id: Some(id) } => Self::HideAppById(id),
++            niri_ipc::Action::HideOthers {} => Self::HideOthers,
+             niri_ipc::Action::FullscreenWindow { id: None } => Self::FullscreenWindow,
+             niri_ipc::Action::FullscreenWindow { id: Some(id) } => Self::FullscreenWindowById(id),
+             niri_ipc::Action::ToggleWindowedFullscreen { id: None } => {
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -37,6 +37,7 @@
+ pub mod input;
+ pub mod layer_rule;
+ pub mod layout;
++pub mod mac_keys;
+ pub mod misc;
+ pub mod output;
+ pub mod recent_windows;
+@@ -53,6 +54,7 @@
+ pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
+ pub use crate::layer_rule::LayerRule;
+ pub use crate::layout::*;
++pub use crate::mac_keys::{KeyAs, MacKeys};
+ pub use crate::misc::*;
+ pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
+ use crate::recent_windows::RecentWindowsPart;
+@@ -92,6 +94,8 @@
+     pub debug: Debug,
+     pub workspaces: Vec<Workspace>,
+     pub recent_windows: RecentWindows,
++    /// Super as Command, in apps (`mac-keys {}`); None for niri's own.
++    pub mac_keys: Option<MacKeys>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -228,6 +232,13 @@
+                     binds.retain(|bind| !part.0.iter().any(|new| new.key == bind.key));
+                     // Add all new binds.
+                     binds.extend(part.0);
++                    // `unbind` takes a key back from what bound it before: it does nothing in
++                    // niri, and goes to the app.
++                    binds.retain(|bind| bind.action != Action::Unbind);
++                }
++                "mac-keys" => {
++                    let part = MacKeys::decode_node(node, ctx)?;
++                    config.borrow_mut().mac_keys = (!part.off).then_some(part);
+                 }
+                 "environment" => {
+                     let part = Environment::decode_node(node, ctx)?;
+@@ -2393,6 +2404,7 @@
+                     },
+                 ],
+             },
++            mac_keys: None,
+         }
+         "#);
+     }
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -119,6 +119,8 @@
+     OverviewState,
+     /// Request information about screencasts.
+     Casts,
++    /// Request the keys that are bound, as the config has them now.
++    Binds,
+ }
+ 
+ /// Reply from niri to client.
+@@ -165,6 +167,31 @@
+     OverviewState(Overview),
+     /// Information about screencasts.
+     Casts(Vec<Cast>),
++    /// The keys that are bound.
++    Binds(KeyBinds),
++}
++
++/// The keys that are bound, in the config's order; and whether Super is a Mac's Command in apps
++/// (`mac-keys {}`): then Super with any other key goes to the app, as Ctrl with it.
++#[derive(Serialize, Deserialize, Debug, Clone)]
++#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
++pub struct KeyBinds {
++    /// Each bind.
++    pub binds: Vec<KeyBind>,
++    /// Whether Super with a key that isn't bound goes to the app as Ctrl.
++    pub mac_keys: bool,
++}
++
++/// A key that's bound.
++#[derive(Serialize, Deserialize, Debug, Clone)]
++#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
++pub struct KeyBind {
++    /// The keys, as `Super+Shift+T`.
++    pub key: String,
++    /// Its `hotkey-overlay-title`, if it has one (and isn't hidden with `null`).
++    pub title: Option<String>,
++    /// What it does, as niri says it.
++    pub action: String,
+ }
+ 
+ /// Overview information.
+@@ -303,6 +330,18 @@
+         #[cfg_attr(feature = "clap", arg(long))]
+         id: Option<u64>,
+     },
++    /// Hide an app: all its windows go until it's activated again.
++    #[cfg_attr(feature = "clap", clap(about = "Hide the focused window's app"))]
++    HideApp {
++        /// Id of a window of the app to hide.
++        ///
++        /// If `None`, uses the focused window.
++        #[cfg_attr(feature = "clap", arg(long))]
++        id: Option<u64>,
++    },
++    /// Hide the other apps.
++    #[cfg_attr(feature = "clap", clap(about = "Hide all apps but the focused window's"))]
++    HideOthers {},
+     /// Toggle fullscreen on a window.
+     #[cfg_attr(
+         feature = "clap",
+@@ -1382,6 +1421,9 @@
+     /// Whether this window is minimized: hidden until it's activated.
+     #[serde(default)]
+     pub is_minimized: bool,
++    /// Whether this window is hidden with its app (a Mac's Hide): back when the app is.
++    #[serde(default)]
++    pub is_hidden: bool,
+     /// Whether this window requests your attention.
+     pub is_urgent: bool,
+     /// Position- and size-related properties of the window.
+diff --git a/src/cli.rs b/src/cli.rs
+--- a/src/cli.rs
++++ b/src/cli.rs
+@@ -109,6 +109,8 @@
+     OverviewState,
+     /// List screencasts.
+     Casts,
++    /// List the keys that are bound.
++    Binds,
+ }
+ 
+ #[derive(Clone, Debug, clap::ValueEnum)]
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -49,7 +49,7 @@
+ use crate::dbus::freedesktop_a11y::KbMonBlock;
+ use crate::layout::scrolling::ScrollDirection;
+ use crate::layout::{ActivateWindow, HitType, LayoutElement as _};
+-use crate::niri::{CastTarget, PointerVisibility, State};
++use crate::niri::{CastTarget, KeyboardFocus, PointerVisibility, State};
+ use crate::render_helpers::zoom;
+ use crate::ui::mru::{WindowMru, WindowMruUi};
+ use crate::ui::screenshot_ui::ScreenshotUi;
+@@ -510,6 +510,14 @@
+                     this.niri.screenshot_ui.set_space_down(pressed);
+                 }
+ 
++                // A key that went to the app as another (Super as Command): let go as that.
++                if !pressed {
++                    if let Some(sent) = this.niri.mac_keys_held.remove(&key_code) {
++                        this.mac_key_let_go(sent, time);
++                        return FilterResult::Intercept(None);
++                    }
++                }
++
+                 let res = {
+                     let config = this.niri.config.borrow();
+                     let bindings =
+@@ -540,6 +548,16 @@
+                         }
+                     }
+ 
++                    // Super as Command: a key with it that no bind takes goes to the app
++                    // as Ctrl with it (`mac-keys`).
++                    if pressed && !is_inhibiting_shortcuts && mods.logo {
++                        if let Some(raw) = raw {
++                            if this.mac_key(key_code, raw, *mods, &keysym, time) {
++                                return FilterResult::Intercept(None);
++                            }
++                        }
++                    }
++
+                     // Interaction with the active window, immediately update the active window's
+                     // focus timestamp without waiting for a possible pending MRU lock-in delay.
+                     this.niri.mru_apply_keyboard_commit();
+@@ -560,6 +578,116 @@
+         self.start_key_repeat(bind);
+     }
+ 
++    /// Super with a key, as the app is to have it (`mac-keys`): what goes instead, sent to what
++    /// has the keyboard with the modifiers that go with it. Whether it went.
++    fn mac_key(
++        &mut self,
++        key_code: Keycode,
++        raw: Keysym,
++        mods: ModifiersState,
++        keysym: &smithay::input::keyboard::KeysymHandle<'_>,
++        time: u32,
++    ) -> bool {
++        // Only an app's, or the desktop's own panels': not the lock screen, the overview, a
++        // screenshot being taken.
++        let terminal = match &self.niri.keyboard_focus {
++            KeyboardFocus::Layout { surface: Some(_) } => {
++                let config = self.niri.config.borrow();
++                let Some(mac) = &config.mac_keys else {
++                    return false;
++                };
++                let app = self.niri.layout.focus().and_then(|m| {
++                    crate::utils::with_toplevel_role(m.toplevel(), |role| role.app_id.clone())
++                });
++                mac.is_terminal(app.as_deref())
++            }
++            KeyboardFocus::LayerShell { .. } => false,
++            _ => return false,
++        };
++        if is_modifier(raw) {
++            return false;
++        }
++        let letter = (Keysym::a.raw()..=Keysym::z.raw()).contains(&raw.raw());
++        let sent = {
++            let config = self.niri.config.borrow();
++            let Some(mac) = &config.mac_keys else {
++                return false;
++            };
++            match mac.sent(raw.raw(), modifiers_from_state(mods), letter, terminal) {
++                Some(sent) => sent,
++                None => return false,
++            }
++        };
++        // Each key by where it is on this keyboard, as it is now.
++        let code_of = |sym: Option<u32>| -> Option<Keycode> {
++            let Some(sym) = sym else {
++                return Some(key_code);
++            };
++            let want = lower(sym);
++            let xkb = keysym.xkb().lock().unwrap();
++            // SAFETY: the keymap's only looked at here, while the lock's held.
++            let keymap = unsafe { xkb.keymap() };
++            let layout = xkb.active_layout();
++            (keymap.min_keycode().raw()..=keymap.max_keycode().raw())
++                .map(Keycode::new)
++                .find(|code| {
++                    xkb.raw_syms_for_key_in_layout(*code, layout)
++                        .iter()
++                        .any(|s| lower(s.raw()) == want)
++                })
++        };
++        let keys: Option<Vec<(Keycode, Modifiers)>> = sent
++            .keys
++            .iter()
++            .map(|(sym, with)| code_of(*sym).map(|code| (code, *with)))
++            .collect();
++        let Some(keys) = keys else {
++            return false;
++        };
++
++        let keyboard = self.niri.seat.get_keyboard().unwrap();
++        let n = keys.len();
++        for (i, (code, with)) in keys.into_iter().enumerate() {
++            let mut as_sent = mods;
++            as_sent.logo = false;
++            as_sent.ctrl = with.contains(Modifiers::CTRL);
++            as_sent.shift = with.contains(Modifiers::SHIFT);
++            as_sent.alt = with.contains(Modifiers::ALT);
++            keyboard.set_modifier_state(as_sent);
++            keyboard.advertise_modifier_state(self);
++            let serial = SERIAL_COUNTER.next_serial();
++            keyboard.input_forward(self, code, KeyState::Pressed, serial, time, false);
++            if i + 1 < n {
++                let serial = SERIAL_COUNTER.next_serial();
++                keyboard.input_forward(self, code, KeyState::Released, serial, time, false);
++            } else {
++                // The last is held as the key is (the app repeats it); one of several isn't.
++                let held = if n == 1 { Some(code) } else {
++                    let serial = SERIAL_COUNTER.next_serial();
++                    keyboard.input_forward(self, code, KeyState::Released, serial, time, false);
++                    None
++                };
++                self.niri.mac_keys_held.insert(key_code, held);
++            }
++        }
++        // niri's own state as the keys are; the app has what it was sent until they change.
++        keyboard.set_modifier_state(mods);
++        if n > 1 {
++            keyboard.advertise_modifier_state(self);
++        }
++        true
++    }
++
++    /// A key that went to the app as another, let go: that one, and the modifiers as they are.
++    fn mac_key_let_go(&mut self, sent: Option<Keycode>, time: u32) {
++        let keyboard = self.niri.seat.get_keyboard().unwrap();
++        if let Some(code) = sent {
++            let serial = SERIAL_COUNTER.next_serial();
++            keyboard.input_forward(self, code, KeyState::Released, serial, time, false);
++            keyboard.advertise_modifier_state(self);
++        }
++    }
++
+     fn start_key_repeat(&mut self, bind: Bind) {
+         if !bind.repeat {
+             return;
+@@ -824,6 +952,27 @@
+                     self.minimize_window(&window);
+                 }
+             }
++            Action::HideApp => {
++                let focus = self.niri.layout.focus().map(|m| m.window.clone());
++                if let Some(window) = focus {
++                    self.hide_app_of(&window);
++                }
++            }
++            Action::HideAppById(id) => {
++                let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
++                let window = window.map(|(_, m)| m.window.clone());
++                if let Some(window) = window {
++                    self.hide_app_of(&window);
++                }
++            }
++            Action::HideOthers => {
++                let focus = self.niri.layout.focus().map(|m| m.window.clone());
++                if let Some(window) = focus {
++                    self.hide_others(&window);
++                }
++            }
++            // (Gone from the binds as they're read: never here.)
++            Action::Unbind => {}
+             Action::FullscreenWindow => {
+                 let focus = self.niri.layout.focus().map(|m| m.window.clone());
+                 if let Some(window) = focus {
+@@ -4674,6 +4823,38 @@
+         .map(|switch_action| Action::Spawn(switch_action.spawn.clone()))
+ }
+ 
++/// A letter's keysym, small (as it is on the key, without Shift).
++fn lower(sym: u32) -> u32 {
++    if (Keysym::A.raw()..=Keysym::Z.raw()).contains(&sym) {
++        sym + (Keysym::a.raw() - Keysym::A.raw())
++    } else {
++        sym
++    }
++}
++
++/// A modifier's own key: it goes as it is, with Super or not.
++fn is_modifier(sym: Keysym) -> bool {
++    matches!(
++        sym,
++        Keysym::Shift_L
++            | Keysym::Shift_R
++            | Keysym::Control_L
++            | Keysym::Control_R
++            | Keysym::Super_L
++            | Keysym::Super_R
++            | Keysym::Alt_L
++            | Keysym::Alt_R
++            | Keysym::Meta_L
++            | Keysym::Meta_R
++            | Keysym::Hyper_L
++            | Keysym::Hyper_R
++            | Keysym::ISO_Level3_Shift
++            | Keysym::ISO_Level5_Shift
++            | Keysym::Caps_Lock
++            | Keysym::Num_Lock
++    )
++}
++
+ fn modifiers_from_state(mods: ModifiersState) -> Modifiers {
+     let mut modifiers = Modifiers::empty();
+     if mods.ctrl {
+diff --git a/src/ipc/client.rs b/src/ipc/client.rs
+--- a/src/ipc/client.rs
++++ b/src/ipc/client.rs
+@@ -48,6 +48,7 @@
+         Msg::EventStream => Request::EventStream,
+         Msg::RequestError => Request::ReturnError,
+         Msg::OverviewState => Request::OverviewState,
++        Msg::Binds => Request::Binds,
+         Msg::Casts => Request::Casts,
+     };
+ 
+@@ -509,6 +510,28 @@
+                 }
+             }
+         }
++        Msg::Binds => {
++            let Response::Binds(response) = response else {
++                bail!("unexpected response: expected Binds, got {response:?}");
++            };
++
++            if json {
++                let response =
++                    serde_json::to_string(&response).context("error formatting response")?;
++                println!("{response}");
++                return Ok(());
++            }
++
++            for bind in &response.binds {
++                match &bind.title {
++                    Some(title) => println!("{}: {title} ({})", bind.key, bind.action),
++                    None => println!("{}: {}", bind.key, bind.action),
++                }
++            }
++            if response.mac_keys {
++                println!("Super with any other key goes to the app as Ctrl with it.");
++            }
++        }
+         Msg::OverviewState => {
+             let Response::OverviewState(response) = response else {
+                 bail!("unexpected response: expected Overview, got {response:?}");
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -14,7 +14,7 @@
+ use directories::BaseDirs;
+ use futures_util::io::{AsyncReadExt, BufReader};
+ use futures_util::{select_biased, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, FutureExt as _};
+-use niri_config::OutputName;
++use niri_config::{ModKey, OutputName};
+ use niri_ipc::state::{EventStreamState, EventStreamStatePart as _};
+ use niri_ipc::{
+     Action, Event, KeyboardLayouts, OutputConfigChanged, Overview, Reply, Request, Response,
+@@ -450,6 +450,28 @@
+             let is_open = state.overview.is_open;
+             Response::OverviewState(Overview { is_open })
+         }
++        Request::Binds => {
++            let (tx, rx) = async_channel::bounded(1);
++            ctx.event_loop.insert_idle(move |state| {
++                let config = state.niri.config.borrow();
++                let binds = config
++                    .binds
++                    .0
++                    .iter()
++                    .map(|bind| niri_ipc::KeyBind {
++                        key: crate::ui::hotkey_overlay::key_name(false, ModKey::Super, &bind.key)
++                            .replace(" + ", "+"),
++                        title: bind.hotkey_overlay_title.clone().flatten(),
++                        action: format!("{:?}", bind.action),
++                    })
++                    .collect();
++                let mac_keys = config.mac_keys.is_some();
++                let _ = tx.send_blocking(niri_ipc::KeyBinds { binds, mac_keys });
++            });
++            let result = rx.recv().await;
++            let binds = result.map_err(|_| String::from("error getting the binds"))?;
++            Response::Binds(binds)
++        }
+         Request::Casts => {
+             let state = ctx.event_stream_state.borrow();
+             let casts = state.casts.casts.values().cloned().collect();
+@@ -526,6 +548,7 @@
+         is_focused: mapped.is_focused(),
+         is_floating: mapped.is_floating(),
+         is_minimized: mapped.is_minimized(),
++        is_hidden: mapped.is_hidden(),
+         is_urgent: mapped.is_urgent(),
+         layout,
+         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
+@@ -722,7 +745,8 @@
+             let mut changed =
+                 ipc_win.workspace_id != workspace_id
+                     || ipc_win.is_floating != mapped.is_floating()
+-                    || ipc_win.is_minimized != mapped.is_minimized();
++                    || ipc_win.is_minimized != mapped.is_minimized()
++                    || ipc_win.is_hidden != mapped.is_hidden();
+ 
+             changed |= with_toplevel_role(mapped.toplevel(), |role| {
+                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -545,10 +545,36 @@
+         true
+     }
+ 
++    /// Hides a window with its app: as minimizing it does, without the effect;
++    /// it comes back with the app (`raise_app_of`).
++    pub fn hide_window(&mut self, id: &W::Id) -> bool {
++        if !self.minimize_window(id) {
++            return false;
++        }
++        if let Some(closing) = self.closing_windows.last_mut() {
++            closing.genie = false;
++        }
++        let idx = self.idx_of(id).unwrap();
++        self.tiles[idx].hidden = true;
++        self.tiles[idx].window_mut().set_hidden(true);
++        true
++    }
++
++    /// The app's hidden windows, back.
++    pub fn unhide_app(&mut self, app: &str) {
++        for idx in 0..self.tiles.len() {
++            if self.tiles[idx].hidden && self.tiles[idx].window().app_id().as_deref() == Some(app) {
++                self.unminimize(idx);
++            }
++        }
++    }
++
+     fn unminimize(&mut self, idx: usize) {
+         if self.tiles[idx].minimized {
+             self.tiles[idx].minimized = false;
+             self.tiles[idx].window_mut().set_minimized(false);
++            self.tiles[idx].hidden = false;
++            self.tiles[idx].window_mut().set_hidden(false);
+             self.tiles[idx].start_open_animation();
+             let id = self.tiles[idx].window().id().clone();
+             self.dwindle_relayout(true, true, Some(&id));
+@@ -750,6 +776,8 @@
+         // Leaving (to tile, or to another screen): it shows again.
+         tile.minimized = false;
+         tile.window_mut().set_minimized(false);
++        tile.hidden = false;
++        tile.window_mut().set_hidden(false);
+ 
+         if self.tiles.is_empty() {
+             self.active_window_id = None;
+@@ -1997,6 +2025,8 @@
+         tile.update_config(self.view_size, self.scale, self.options.clone());
+         tile.minimized = false;
+         tile.window_mut().set_minimized(false);
++        tile.hidden = false;
++        tile.window_mut().set_hidden(false);
+ 
+         let id = tile.window().id().clone();
+         let drop = tile.tiling_drop.take();
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -244,6 +244,7 @@
+     fn set_active_in_column(&mut self, active: bool);
+     fn set_floating(&mut self, floating: bool);
+     fn set_minimized(&mut self, _minimized: bool) {}
++    fn set_hidden(&mut self, _hidden: bool) {}
+     fn set_bounds(&self, bounds: Size<i32, Logical>);
+     fn is_ignoring_opacity_window_rule(&self) -> bool;
+ 
+@@ -1572,6 +1573,13 @@
+     /// Brings this window's app's floating windows up in front of the others, as they were among
+     /// themselves.
+     pub fn raise_app_of(&mut self, window: &W::Id) {
++        // An app hidden (a Mac's Hide) comes back whole as it's gone to, wherever its windows are.
++        let app = self.windows().find(|(_, w)| w.id() == window).and_then(|(_, w)| w.app_id());
++        if let Some(app) = app {
++            for ws in self.workspaces_mut() {
++                ws.unhide_app(&app);
++            }
++        }
+         for ws in self.workspaces_mut() {
+             if ws.has_window(window) {
+                 ws.raise_app_of(window);
+@@ -3621,6 +3629,20 @@
+                 return;
+             }
+         }
++    }
++
++    pub fn hide_window(&mut self, id: &W::Id) {
++        if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
++            if move_.tile.window().id() == id {
++                return;
++            }
++        }
++
++        for ws in self.workspaces_mut() {
++            if ws.hide_window(id) {
++                return;
++            }
++        }
+     }
+ 
+     pub fn set_maximized(&mut self, id: &W::Id, maximize: bool) {
+diff --git a/src/layout/tests/floating_mac.rs b/src/layout/tests/floating_mac.rs
+--- a/src/layout/tests/floating_mac.rs
++++ b/src/layout/tests/floating_mac.rs
+@@ -260,3 +260,41 @@
+     let layout = check_ops(ops);
+     assert!(layout.active_workspace().unwrap().floating().spread_slots().is_none());
+ }
++
++/// The floating windows that show, front to back.
++fn showing(layout: &Layout<TestWindow>) -> Vec<usize> {
++    let ws = layout.active_workspace().unwrap();
++    ws.floating().tiles().filter(|tile| !tile.minimized).map(|tile| tile.window().0.id).collect()
++}
++
++#[test]
++fn a_hidden_app_comes_back_whole() {
++    // 1 and 2 are one app's, 3 and 4 another's.
++    let ops = [
++        Op::AddOutput(1),
++        floating(1, 300, 200),
++        floating(3, 300, 200),
++        floating(2, 300, 200),
++        floating(4, 300, 200),
++    ];
++    let mut layout = check_ops(ops);
++    // One of the first app's minimized by itself: it stays so.
++    layout.minimize_window(&2);
++    layout.hide_window(&1);
++    assert_eq!(showing(&layout), [4, 3]);
++
++    // Going to the app (any of its windows: the switcher, the dock) brings back what was hidden
++    // with it, and only that.
++    layout.raise_app_of(&1);
++    check_ops_on_layout(&mut layout, [Op::FocusWindow(1)]);
++    assert_eq!(showing(&layout), [1, 4, 3]);
++
++    // Hidden again; a click on the other app's leaves it hidden.
++    layout.hide_window(&1);
++    check_ops_on_layout(&mut layout, [Op::FocusWindow(3)]);
++    assert_eq!(showing(&layout), [3, 4]);
++    // Its minimized one, gone to: the hidden one comes along.
++    layout.raise_app_of(&2);
++    check_ops_on_layout(&mut layout, [Op::FocusWindow(2)]);
++    assert_eq!(showing(&layout), [2, 1, 3, 4]);
++}
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -67,6 +67,10 @@
+     /// Whether this floating tile is hidden until it's activated.
+     pub(super) minimized: bool,
+ 
++    /// Whether it's hidden with its app (a Mac's Hide): it's minimized too, and comes back with
++    /// the app.
++    pub(super) hidden: bool,
++
+     /// The window's size from before it snapped to a screen's edge: it gets it back as it's
+     /// dragged away.
+     pub(super) size_before_snap: Option<Size<i32, Logical>>,
+@@ -226,6 +230,7 @@
+             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
+             restore_to_floating: false,
+             minimized: false,
++            hidden: false,
+             size_before_snap: None,
+             pos_before_snap: None,
+             tiling_drop: None,
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -1976,6 +1976,21 @@
+         true
+     }
+ 
++    /// Hides a window with its app (a Mac's Hide); one that can't minimize can't be.
++    pub fn hide_window(&mut self, window: &W::Id) -> bool {
++        if !self.floating.hide_window(window) {
++            return false;
++        }
++        if !self.floating.has_visible() {
++            self.floating_is_active = FloatingActive::No;
++        }
++        true
++    }
++
++    pub fn unhide_app(&mut self, app: &str) {
++        self.floating.unhide_app(app);
++    }
++
+     pub fn raise_app_of(&mut self, window: &W::Id) {
+         self.floating.raise_app_of(window);
+     }
+diff --git a/src/niri.rs b/src/niri.rs
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -327,6 +327,9 @@
+     pub seat: Seat<State>,
+     /// Scancodes of the keys to suppress.
+     pub suppressed_keys: HashSet<Keycode>,
++    /// Keys pressed with Super that went to the app as others (`mac-keys`): what each went as,
++    /// held until it's let go (None: several, already pressed and let go).
++    pub mac_keys_held: HashMap<Keycode, Option<Keycode>>,
+     /// Button codes of the mouse buttons to suppress.
+     pub suppressed_buttons: HashSet<u32>,
+     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
+@@ -981,9 +984,42 @@
+     /// warp.
+     /// Hides a floating window with its closing animation, until it's activated.
+     pub fn minimize_window(&mut self, window: &Window) {
++        self.tuck_away(window, false);
++    }
++
++    /// Hides the window's app: all of its windows go, without the minimize
++    /// effect, and come back as the app is gone to again (the switcher, the dock).
++    pub fn hide_app_of(&mut self, window: &Window) {
++        use crate::utils::with_toplevel_role;
++        let app = |w: &Window| with_toplevel_role(w.toplevel().unwrap(), |role| role.app_id.clone());
++        let Some(id) = app(window) else {
++            self.tuck_away(window, true);
++            return;
++        };
++        let all: Vec<Window> = self.niri.layout.windows().map(|(_, m)| m.window.clone()).filter(|w| app(w).as_deref() == Some(id.as_str())).collect();
++        for w in all {
++            self.tuck_away(&w, true);
++        }
++    }
++
++    /// Hides every other app's windows (a Mac's Hide Others).
++    pub fn hide_others(&mut self, window: &Window) {
++        use crate::utils::with_toplevel_role;
++        let app = |w: &Window| with_toplevel_role(w.toplevel().unwrap(), |role| role.app_id.clone());
++        let id = app(window);
++        let others: Vec<Window> = self.niri.layout.windows().map(|(_, m)| m.window.clone()).filter(|w| w != window && (id.is_none() || app(w) != id)).collect();
++        for w in others {
++            self.tuck_away(&w, true);
++        }
++    }
++
++    fn tuck_away(&mut self, window: &Window, hide: bool) {
+         let Some((mapped, output)) = self.niri.layout.find_window_and_output(window.toplevel().unwrap().wl_surface()) else {
+             return;
+         };
++        if mapped.is_minimized() {
++            return;
++        }
+         // (Floating ones, and those that tile in namiOS's Tiling.)
+         if !mapped.is_floating() && !self.niri.layout.is_tiling(window) {
+             return;
+@@ -999,7 +1035,11 @@
+                 .start_close_animation_for_window(renderer, window, blocker);
+         });
+         drop(transaction);
+-        self.niri.layout.minimize_window(window);
++        if hide {
++            self.niri.layout.hide_window(window);
++        } else {
++            self.niri.layout.minimize_window(window);
++        }
+         self.niri.queue_redraw_all();
+     }
+ 
+@@ -1663,10 +1703,12 @@
+             }
+ 
+             if set_xkb_config {
+-                // If xkb is unset in the niri config, use settings from locale1.
+-                if xkb == Xkb::default() {
++                // If xkb is unset in the niri config, use settings from locale1 (with the
++                // config's options, if it has only those: Swap Alt and Super, say, on the
++                // computer's own layout).
++                if let Some(own) = only_options(&xkb, self.niri.xkb_from_locale1.as_ref()) {
+                     trace!("using xkb from locale1");
+-                    xkb = self.niri.xkb_from_locale1.clone().unwrap_or_default();
++                    xkb = own;
+                 }
+ 
+                 self.set_xkb_config(xkb.to_xkb_config());
+@@ -2241,20 +2283,42 @@
+         trace!("locale1 xkb settings changed: {xkb:?}");
+         let xkb = self.niri.xkb_from_locale1.insert(xkb);
+ 
+-        {
++        let xkb = {
+             let config = self.niri.config.borrow();
+-            if config.input.keyboard.xkb != Xkb::default() {
+-                trace!("ignoring locale1 xkb change because niri config has xkb settings");
+-                return;
++            match only_options(&config.input.keyboard.xkb, Some(xkb)) {
++                Some(xkb) => xkb,
++                None => {
++                    trace!("ignoring locale1 xkb change because niri config has xkb settings");
++                    return;
++                }
+             }
+-        }
++        };
+ 
+-        let xkb = xkb.clone();
+         self.set_xkb_config(xkb.to_xkb_config());
+         self.ipc_keyboard_layouts_changed();
+     }
+ }
+ 
++/// The computer's own keyboard (locale1's), with the config's options on it, when the config
++/// says nothing else of the keyboard; None when it does.
++fn only_options(config: &Xkb, locale1: Option<&Xkb>) -> Option<Xkb> {
++    let only = Xkb {
++        options: None,
++        ..config.clone()
++    };
++    if only != Xkb::default() {
++        return None;
++    }
++    let mut own = locale1.cloned().unwrap_or_default();
++    if let Some(options) = config.options.as_deref().filter(|o| !o.is_empty()) {
++        own.options = Some(match own.options.as_deref().filter(|o| !o.is_empty()) {
++            Some(theirs) => format!("{theirs},{options}"),
++            None => options.to_string(),
++        });
++    }
++    Some(own)
++}
++
+ impl Niri {
+     pub fn new(
+         config: Rc<RefCell<Config>>,
+@@ -2584,6 +2648,7 @@
+             popups: PopupManager::default(),
+             popup_grab: None,
+             suppressed_keys: HashSet::new(),
++            mac_keys_held: HashMap::new(),
+             suppressed_buttons: HashSet::new(),
+             bind_cooldown_timers: HashMap::new(),
+             bind_repeat_timer: Option::default(),
+diff --git a/src/ui/hotkey_overlay.rs b/src/ui/hotkey_overlay.rs
+--- a/src/ui/hotkey_overlay.rs
++++ b/src/ui/hotkey_overlay.rs
+@@ -493,7 +493,7 @@
+     }
+ }
+ 
+-fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
++pub(crate) fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
+     let mut name = String::new();
+ 
+     let has_comp_mod = key.modifiers.contains(Modifiers::COMPOSITOR);
+diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+--- a/src/window/mapped.rs
++++ b/src/window/mapped.rs
+@@ -101,6 +101,9 @@
+     /// Whether this window is hidden until it's activated.
+     is_minimized: bool,
+ 
++    /// Whether it's hidden with its app (a Mac's Hide), not minimized by itself.
++    is_hidden: bool,
++
+     /// Whether this window is a target of a window cast.
+     is_window_cast_target: bool,
+ 
+@@ -300,6 +303,7 @@
+             is_active_in_column: true,
+             is_floating: false,
+             is_minimized: false,
++            is_hidden: false,
+             is_window_cast_target: false,
+             ignore_opacity_window_rule: false,
+             block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
+@@ -396,6 +400,10 @@
+         self.is_minimized
+     }
+ 
++    pub fn is_hidden(&self) -> bool {
++        self.is_hidden
++    }
++
+     pub fn is_window_cast_target(&self) -> bool {
+         self.is_window_cast_target
+     }
+@@ -1025,6 +1033,10 @@
+         self.is_minimized = minimized;
+     }
+ 
++    fn set_hidden(&mut self, hidden: bool) {
++        self.is_hidden = hidden;
++    }
++
+     fn set_floating(&mut self, floating: bool) {
+         let changed = self.is_floating != floating;
+         self.is_floating = floating;
+diff --git a/niri-config/src/mac_keys.rs b/niri-config/src/mac_keys.rs
+--- /dev/null
++++ b/niri-config/src/mac_keys.rs
+@@ -0,0 +1,183 @@
++//! Mac keys: Super as Command. With `mac-keys {}` in the config, Super with a key that no
++//! bind takes goes to the app as Ctrl with it (Super+C copies, as Ctrl+C does), in a terminal as
++//! Ctrl+Shift with a letter (Super+C copies there too, and Ctrl+C still interrupts); `key` says
++//! what goes instead for one key (Super+Left as Home, the start of the line).
++//!
++//! ```kdl
++//! mac-keys {
++//!     terminals "^com\\.mitchellh\\.ghostty$"
++//!     key "Super+Left" "Home"
++//!     key "Super+BackSpace" "Shift+Home" "BackSpace"
++//!     key "Super+BackSpace" "Ctrl+u" terminal=true
++//! }
++//! ```
++//!
++//! Without it (or with `off` in it), Super is the desktop's alone, as niri has it.
++
++use crate::binds::{Key, Modifiers, Trigger};
++use crate::utils::RegexEq;
++
++#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
++pub struct MacKeys {
++    #[knuffel(child)]
++    pub off: bool,
++    /// Which apps are terminals, by their app id: Super with a letter goes as Ctrl+Shift there.
++    #[knuffel(child, unwrap(argument, str))]
++    pub terminals: Option<RegexEq>,
++    #[knuffel(children(name = "key"))]
++    pub keys: Vec<KeyAs>,
++}
++
++/// A key with Super, and what goes to the app instead: one key, held as it's held, or several,
++/// one after another.
++#[derive(knuffel::Decode, Debug, Clone, PartialEq)]
++pub struct KeyAs {
++    #[knuffel(argument, str)]
++    pub from: Key,
++    #[knuffel(arguments, str)]
++    pub to: Vec<Key>,
++    /// Only in terminals (true), only elsewhere (false), or in both (unset).
++    #[knuffel(property)]
++    pub terminal: Option<bool>,
++}
++
++/// What a key with Super goes to an app as: keys, with the modifiers that go with each.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Sent {
++    /// The keysym of each key, or None for the same key that was pressed.
++    pub keys: Vec<(Option<u32>, Modifiers)>,
++}
++
++impl MacKeys {
++    /// What Super with `keysym`, and `held` (the modifiers down, Super among them), goes to the
++    /// app as; `letter` if the key's a letter, `terminal` if the app is one. None when Super
++    /// isn't down.
++    pub fn sent(&self, keysym: u32, held: Modifiers, letter: bool, terminal: bool) -> Option<Sent> {
++        if !held.contains(Modifiers::SUPER) {
++            return None;
++        }
++        let others = held - Modifiers::SUPER - Modifiers::COMPOSITOR;
++        // The rule that names the most of what's held, the terminal's own before the rest.
++        let rule = self
++            .keys
++            .iter()
++            .filter(|rule| rule.terminal.is_none_or(|t| t == terminal))
++            .filter(|rule| rule.from.trigger == Trigger::Keysym(keysym.into()))
++            .filter(|rule| {
++                let wants = super_of(rule.from.modifiers);
++                wants.contains(Modifiers::SUPER) && held.contains(wants)
++            })
++            .max_by_key(|rule| (super_of(rule.from.modifiers).bits().count_ones(), rule.terminal.is_some()));
++        if let Some(rule) = rule {
++            // What's held beyond what the rule names goes along with the last key (Shift, to
++            // select as it goes).
++            let extra = held - super_of(rule.from.modifiers) - Modifiers::COMPOSITOR;
++            let n = rule.to.len();
++            let keys = rule
++                .to
++                .iter()
++                .enumerate()
++                .map(|(i, key)| {
++                    let sym = match key.trigger {
++                        Trigger::Keysym(sym) => Some(sym.raw()),
++                        _ => None,
++                    };
++                    let mods = super_of(key.modifiers) - Modifiers::SUPER;
++                    (sym, if i + 1 == n { mods | extra } else { mods })
++                })
++                .collect();
++            return Some(Sent { keys });
++        }
++        let mut mods = others | Modifiers::CTRL;
++        if terminal && letter {
++            mods |= Modifiers::SHIFT;
++        }
++        Some(Sent { keys: vec![(None, mods)] })
++    }
++
++    pub fn is_terminal(&self, app_id: Option<&str>) -> bool {
++        match (&self.terminals, app_id) {
++            (Some(re), Some(app_id)) => re.0.is_match(app_id),
++            _ => false,
++        }
++    }
++}
++
++/// Mod written for Super (it's Super that's Command).
++fn super_of(mods: Modifiers) -> Modifiers {
++    if mods.contains(Modifiers::COMPOSITOR) {
++        (mods - Modifiers::COMPOSITOR) | Modifiers::SUPER
++    } else {
++        mods
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use smithay::input::keyboard::Keysym;
++
++    use super::*;
++
++    fn keys() -> MacKeys {
++        let text = r#"
++            mac-keys {
++                terminals "^com\\.mitchellh\\.ghostty$"
++                key "Super+Left" "Home"
++                key "Super+Up" "Ctrl+Home"
++                key "Super+BackSpace" "Shift+Home" "BackSpace"
++                key "Super+BackSpace" "Ctrl+u" terminal=true
++            }
++        "#;
++        let config = crate::Config::parse_mem(text).unwrap();
++        config.mac_keys.unwrap()
++    }
++
++    #[test]
++    fn super_goes_as_ctrl() {
++        let k = keys();
++        let c = Keysym::c.raw();
++        let sent = k.sent(c, Modifiers::SUPER, true, false).unwrap();
++        assert_eq!(sent.keys, vec![(None, Modifiers::CTRL)]);
++        // Shift goes along: Super+Shift+Z is Ctrl+Shift+Z, redo.
++        let sent = k.sent(Keysym::z.raw(), Modifiers::SUPER | Modifiers::SHIFT, true, false).unwrap();
++        assert_eq!(sent.keys, vec![(None, Modifiers::CTRL | Modifiers::SHIFT)]);
++        // Not without Super.
++        assert!(k.sent(c, Modifiers::CTRL, true, false).is_none());
++    }
++
++    #[test]
++    fn in_a_terminal_a_letter_goes_with_shift() {
++        let k = keys();
++        assert!(k.is_terminal(Some("com.mitchellh.ghostty")));
++        assert!(!k.is_terminal(Some("firefox")) && !k.is_terminal(None));
++        let sent = k.sent(Keysym::v.raw(), Modifiers::SUPER, true, true).unwrap();
++        assert_eq!(sent.keys, vec![(None, Modifiers::CTRL | Modifiers::SHIFT)]);
++        // Not a letter: as anywhere (Super+Minus, smaller text).
++        let sent = k.sent(Keysym::minus.raw(), Modifiers::SUPER, false, true).unwrap();
++        assert_eq!(sent.keys, vec![(None, Modifiers::CTRL)]);
++    }
++
++    #[test]
++    fn a_key_of_its_own() {
++        let k = keys();
++        let sent = k.sent(Keysym::Left.raw(), Modifiers::SUPER, false, false).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::empty())]);
++        // With Shift: selecting to the start of the line.
++        let sent = k.sent(Keysym::Left.raw(), Modifiers::SUPER | Modifiers::SHIFT, false, false).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::SHIFT)]);
++        let sent = k.sent(Keysym::Up.raw(), Modifiers::SUPER | Modifiers::SHIFT, false, false).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::CTRL | Modifiers::SHIFT)]);
++        // Several, one after another; and the terminal's own there.
++        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, false).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::SHIFT), (Some(Keysym::BackSpace.raw()), Modifiers::empty())]);
++        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, true).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::u.raw()), Modifiers::CTRL)]);
++    }
++
++    #[test]
++    fn off_is_none() {
++        let config = crate::Config::parse_mem("mac-keys { off; }").unwrap();
++        assert!(config.mac_keys.is_none());
++        assert!(crate::Config::parse_mem("").unwrap().mac_keys.is_none());
++    }
++}

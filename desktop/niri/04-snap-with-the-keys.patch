@@ -1,0 +1,308 @@
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -477,6 +477,22 @@
+         #[cfg_attr(feature = "clap", arg(long))]
+         id: Option<u64>,
+     },
++    /// Snap a floating window to half of its screen, a quarter, or all of it; or put it back.
++    #[cfg_attr(
++        feature = "clap",
++        clap(about = "Snap the focused floating window to a part of the screen, or put it back")
++    )]
++    SnapWindow {
++        /// Where: left, right, top, bottom, top-left, top-right, bottom-left, bottom-right, fill
++        /// (when it already fills it: back), or restore.
++        #[cfg_attr(feature = "clap", arg())]
++        to: SnapTo,
++        /// Id of the window to snap.
++        ///
++        /// If `None`, uses the focused window.
++        #[cfg_attr(feature = "clap", arg(long))]
++        id: Option<u64>,
++    },
+     /// Center all fully visible columns on the screen.
+     CenterVisibleColumns {},
+     /// Focus the workspace below.
+@@ -1006,6 +1022,32 @@
+     Index(u8),
+ }
+ 
++/// Where a floating window snaps to.
++#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
++#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
++pub enum SnapTo {
++    /// The left half.
++    Left,
++    /// The right half.
++    Right,
++    /// The top half.
++    Top,
++    /// The bottom half.
++    Bottom,
++    /// The top left quarter.
++    TopLeft,
++    /// The top right quarter.
++    TopRight,
++    /// The bottom left quarter.
++    BottomLeft,
++    /// The bottom right quarter.
++    BottomRight,
++    /// All of it; when it already fills it, back.
++    Fill,
++    /// Back where it was, as big as it was.
++    Restore,
++}
++
+ /// How windows display in a column.
+ #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+ #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+@@ -1846,6 +1888,26 @@
+         }
+     }
+ }
++
++impl FromStr for SnapTo {
++    type Err = &'static str;
++
++    fn from_str(s: &str) -> Result<Self, Self::Err> {
++        match s {
++            "left" => Ok(Self::Left),
++            "right" => Ok(Self::Right),
++            "top" => Ok(Self::Top),
++            "bottom" => Ok(Self::Bottom),
++            "top-left" => Ok(Self::TopLeft),
++            "top-right" => Ok(Self::TopRight),
++            "bottom-left" => Ok(Self::BottomLeft),
++            "bottom-right" => Ok(Self::BottomRight),
++            "fill" => Ok(Self::Fill),
++            "restore" => Ok(Self::Restore),
++            _ => Err("invalid snap, can be \"left\", \"right\", \"top\", \"bottom\", \"top-left\", \"top-right\", \"bottom-left\", \"bottom-right\", \"fill\" or \"restore\""),
++        }
++    }
++}
+ 
+ impl FromStr for ColumnDisplay {
+     type Err = &'static str;
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -7,7 +7,7 @@
+ use knuffel::errors::DecodeError;
+ use miette::miette;
+ use niri_ipc::{
+-    ColumnDisplay, LayoutSwitchTarget, PositionChange, SizeChange, WorkspaceReferenceArg,
++    ColumnDisplay, LayoutSwitchTarget, PositionChange, SizeChange, SnapTo, WorkspaceReferenceArg,
+ };
+ use smithay::input::keyboard::keysyms::KEY_NoSymbol;
+ use smithay::input::keyboard::xkb::{keysym_from_name, KEYSYM_CASE_INSENSITIVE, KEYSYM_NO_FLAGS};
+@@ -215,6 +215,12 @@
+     CenterWindow,
+     #[knuffel(skip)]
+     CenterWindowById(u64),
++    SnapWindow(#[knuffel(argument, str)] SnapTo),
++    #[knuffel(skip)]
++    SnapWindowById {
++        id: u64,
++        to: SnapTo,
++    },
+     CenterVisibleColumns,
+     FocusWorkspaceDown,
+     #[knuffel(skip)]
+@@ -508,6 +514,8 @@
+             niri_ipc::Action::CenterColumn {} => Self::CenterColumn,
+             niri_ipc::Action::CenterWindow { id: None } => Self::CenterWindow,
+             niri_ipc::Action::CenterWindow { id: Some(id) } => Self::CenterWindowById(id),
++            niri_ipc::Action::SnapWindow { to, id: None } => Self::SnapWindow(to),
++            niri_ipc::Action::SnapWindow { to, id: Some(id) } => Self::SnapWindowById { id, to },
+             niri_ipc::Action::CenterVisibleColumns {} => Self::CenterVisibleColumns,
+             niri_ipc::Action::FocusWorkspaceDown {} => Self::FocusWorkspaceDown,
+             niri_ipc::Action::FocusWorkspaceUp {} => Self::FocusWorkspaceUp,
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -1640,6 +1640,18 @@
+                 // FIXME: granular
+                 self.niri.queue_redraw_all();
+             }
++            Action::SnapWindow(to) => {
++                self.niri.layout.snap_window(None, to);
++                self.niri.queue_redraw_all();
++            }
++            Action::SnapWindowById { id, to } => {
++                let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
++                let window = window.map(|(_, m)| m.window.clone());
++                if let Some(window) = window {
++                    self.niri.layout.snap_window(Some(&window), to);
++                    self.niri.queue_redraw_all();
++                }
++            }
+             Action::CenterWindowById(id) => {
+                 let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
+                 let window = window.map(|(_, m)| m.window.clone());
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -2266,6 +2266,22 @@
+         workspace.center_window(id);
+     }
+ 
++    pub fn snap_window(&mut self, id: Option<&W::Id>, to: niri_ipc::SnapTo) {
++        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
++            if id.is_none() || id == Some(move_.tile.window().id()) {
++                return;
++            }
++        }
++
++        let workspace = match id {
++            Some(id) => self.workspaces_mut().find(|ws| ws.has_window(id)),
++            None => self.active_workspace_mut(),
++        };
++        if let Some(workspace) = workspace {
++            workspace.snap_window(id, to);
++        }
++    }
++
+     pub fn center_visible_columns(&mut self) {
+         let Some(workspace) = self.active_workspace_mut() else {
+             return;
+@@ -4020,6 +4036,7 @@
+                 // Dragged away from where it snapped: as big as it was.
+                 if let Some(size) = tile.size_before_snap.take() {
+                     tile.window_mut().request_size_once(size, true);
++                    tile.pos_before_snap = None;
+                 }
+ 
+                 let mut data = InteractiveMoveData {
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -68,6 +68,8 @@
+     /// The window's size from before it snapped to a screen's edge: it gets it back as it's
+     /// dragged away.
+     pub(super) size_before_snap: Option<Size<i32, Logical>>,
++    /// And where it was, when it was snapped with the keys: it goes back there.
++    pub(super) pos_before_snap: Option<Point<f64, Logical>>,
+ 
+     /// The size that the window should assume when going floating.
+     ///
+@@ -205,6 +207,7 @@
+             restore_to_floating: false,
+             minimized: false,
+             size_before_snap: None,
++            pos_before_snap: None,
+             floating_window_size: None,
+             floating_pos: None,
+             floating_preset_width_idx: None,
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -1935,6 +1935,48 @@
+         Some(Rectangle::new(Point::from((x, y)), Size::from((half_w, h))))
+     }
+ 
++    /// Snaps a floating window to a part of the screen (all of it again: back), or puts it back.
++    pub fn snap_window(&mut self, id: Option<&W::Id>, to: niri_ipc::SnapTo) {
++        use niri_ipc::SnapTo;
++
++        let id = match id {
++            Some(id) => id.clone(),
++            None if self.floating_is_active.get() => match self.floating.active_window() {
++                Some(window) => window.id().clone(),
++                None => return,
++            },
++            None => return,
++        };
++        if !self.floating.has_window(&id) {
++            return;
++        }
++
++        let gap = self.options.layout.gaps;
++        let area = self.working_area;
++        let area = Rectangle::new(
++            area.loc + Point::from((gap, gap)),
++            Size::from((area.size.w - gap * 2., area.size.h - gap * 2.)),
++        );
++        let half: Size<f64, Logical> =
++            Size::from(((area.size.w - gap) / 2., (area.size.h - gap) / 2.));
++        let (x1, y1) = (area.loc.x, area.loc.y);
++        let (x2, y2) = (x1 + half.w + gap, y1 + half.h + gap);
++        let at = |x: f64, y: f64, w: f64, h: f64| Some(Rectangle::new(Point::from((x, y)), Size::from((w, h))));
++        let target = match to {
++            SnapTo::Restore => None,
++            SnapTo::Fill => Some(area),
++            SnapTo::Left => at(x1, y1, half.w, area.size.h),
++            SnapTo::Right => at(x2, y1, half.w, area.size.h),
++            SnapTo::Top => at(x1, y1, area.size.w, half.h),
++            SnapTo::Bottom => at(x1, y2, area.size.w, half.h),
++            SnapTo::TopLeft => at(x1, y1, half.w, half.h),
++            SnapTo::TopRight => at(x2, y1, half.w, half.h),
++            SnapTo::BottomLeft => at(x1, y2, half.w, half.h),
++            SnapTo::BottomRight => at(x2, y2, half.w, half.h),
++        };
++        self.floating.snap_window(&id, target, to == SnapTo::Fill);
++    }
++
+     pub fn view_offset_gesture_begin(&mut self, is_touchpad: bool) {
+         self.scrolling.view_offset_gesture_begin(is_touchpad);
+     }
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -1060,6 +1060,63 @@
+         self.move_to(idx, pos, animate);
+     }
+ 
++    /// Takes this area (`None`: back as it was). (`toggle`: already in it, back too.)
++    pub fn snap_window(
++        &mut self,
++        id: &W::Id,
++        area: Option<Rectangle<f64, Logical>>,
++        toggle: bool,
++    ) {
++        let Some(idx) = self.idx_of(id) else {
++            return;
++        };
++        let pos = self.data[idx].logical_pos;
++        let working_area = self.working_area;
++        let tile = &mut self.tiles[idx];
++        let now = {
++            let win = tile.window();
++            win.expected_size().unwrap_or_else(|| win.size())
++        };
++        let size_for = |tile: &Tile<W>, area: Rectangle<f64, Logical>| -> Size<i32, Logical> {
++            let (min, max) = (tile.window().min_size(), tile.window().max_size());
++            Size::from((
++                ensure_min_max_size(tile.window_width_for_tile_width(area.size.w).round() as i32, min.w, max.w),
++                ensure_min_max_size(tile.window_height_for_tile_height(area.size.h).round() as i32, min.h, max.h),
++            ))
++        };
++
++        let area = area.filter(|area| {
++            let size = size_for(tile, *area);
++            let there = tile.size_before_snap.is_some()
++                && (pos.x - area.loc.x).abs() < 1.
++                && (pos.y - area.loc.y).abs() < 1.
++                && (now.w - size.w).abs() <= 1
++                && (now.h - size.h).abs() <= 1;
++            !(toggle && there)
++        });
++
++        let Some(area) = area else {
++            let Some(size) = tile.size_before_snap.take() else {
++                return;
++            };
++            tile.window_mut().request_size_once(size, true);
++            let back = tile
++                .pos_before_snap
++                .take()
++                .unwrap_or_else(|| center_preferring_top_left_in_area(working_area, size.to_f64()));
++            self.move_to(idx, back, true);
++            return;
++        };
++
++        if tile.size_before_snap.is_none() {
++            tile.size_before_snap = Some(now);
++            tile.pos_before_snap = Some(pos);
++        }
++        let size = size_for(tile, area);
++        tile.window_mut().request_size_once(size, true);
++        self.move_to(idx, area.loc, true);
++    }
++
+     pub fn center_window(&mut self, id: Option<&W::Id>) {
+         let Some(id) = id.or(self.active_window_id.as_ref()).cloned() else {
+             return;

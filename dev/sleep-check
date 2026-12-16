@@ -1,0 +1,275 @@
+#!/bin/sh
+# How well a laptop sleeps and what keeps it from deep sleep; run after a long sleep on
+# battery. Read-only.
+#
+# usage: namios/dev/sleep-check [how many sleeps (5)]
+#        sudo namios/dev/sleep-check   (adds the processor's own counters, which need root)
+#
+# s2idle only saves power while the CPU is in S0i3/S0ix; one device that won't idle or keeps
+# waking it ruins that. Per recent sleep (from namios-sleep's journal lines): length, share in
+# hardware sleep (90%+ is good), drain per hour, wake reason; then the settings and devices
+# that could keep it awake, and what to try.
+set -u
+n=${1:-5}
+PATH=/run/current-system/sw/bin:$PATH
+sys=${NAMI_SLEEP_SYS:-/sys}
+proc=${NAMI_SLEEP_PROC:-/proc}
+# Tests: journal lines from a file.
+journal() {
+  if [ -n "${NAMI_SLEEP_JOURNAL:-}" ]; then grep -h -- "$1" "$NAMI_SLEEP_JOURNAL" 2>/dev/null; return; fi
+  case $1 in
+    namios-sleep) journalctl -t namios-sleep -o short-iso --no-pager -q -n 2000 2>/dev/null | grep ' woke ' ;;
+    kernel) journalctl -k -b -o short-iso --no-pager -q 2>/dev/null ;;
+  esac
+}
+root=; [ "$(id -u)" = 0 ] && root=1
+say() { printf '%s\n' "$*"; }
+bad() { printf '  ! %s\n' "$*"; }
+ok() { printf '    %s\n' "$*"; }
+
+what() {
+  case $1 in
+    PNP0C0D*|LID*) echo "the lid" ;;
+    PNP0C0C*|LNXPWRBN*) echo "the power button" ;;
+    PNP0C0E*|LNXSLPBN*) echo "the sleep button" ;;
+    ACPI0003*) echo "the power adapter" ;;
+    PNP0C0A*) echo "the battery" ;;
+    PNP0C09*) echo "the embedded controller (the lid, keys, battery or charger)" ;;
+    alarmtimer*|rtc*) echo "an alarm (a timer set to wake it)" ;;
+    serio0|i8042|atkbd*) echo "the keyboard" ;;
+    acpi) echo "ACPI (the lid, the power button, the battery or the charger)" ;;
+    pinctrl_amd|amd_gpio|*GPIO*|*gpio*) echo "a GPIO pin (often the touchpad, or a USB controller)" ;;
+    xhci*) echo "a USB controller" ;;
+    *)
+      if [ -e "$sys/bus/thunderbolt/devices/$1" ]; then echo "the USB4 / Thunderbolt ports"
+      elif [ -e "$sys/bus/usb/devices/$1/product" ]; then echo "USB: $(cat "$sys/bus/usb/devices/$1/product")"
+      elif [ -e "$sys/bus/i2c/devices/$1" ]; then echo "the touchpad or touchscreen ($1)"
+      elif [ -e "$sys/bus/pci/devices/$1" ]; then echo "$(lspci -s "$1" 2>/dev/null | cut -d' ' -f2- | grep . || echo "PCI device $1")"
+      else echo "$1"; fi ;;
+  esac
+}
+
+vendor=other
+grep -qs AuthenticAMD "$proc/cpuinfo" && vendor=amd
+grep -qs GenuineIntel "$proc/cpuinfo" && vendor=intel
+
+main() {
+say "sleep-check, $(date '+%F %T')"
+say "computer: $(cat "$sys/class/dmi/id/sys_vendor" "$sys/class/dmi/id/product_name" 2>/dev/null | tr '\n' ' ')($(sed -n 's/^model name[^:]*: //p' "$proc/cpuinfo" 2>/dev/null | head -1))"
+say "kernel: $(uname -r); firmware $(cat "$sys/class/dmi/id/bios_version" 2>/dev/null) ($(cat "$sys/class/dmi/id/bios_date" 2>/dev/null))"
+mode=$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$sys/power/mem_sleep" 2>/dev/null)
+modes=$(tr -d '[]' < "$sys/power/mem_sleep" 2>/dev/null)
+kernel_log=$(journal kernel)
+say
+
+# --- The last sleeps.
+say "The last sleeps (namios-sleep's notes, as each woke):"
+records=$(journal namios-sleep | tail -n "$n")
+if [ -z "$records" ]; then
+  if [ -z "$(journalctl --system -n 1 -q --no-pager 2>/dev/null)" ] && [ -z "${NAMI_SLEEP_JOURNAL:-}" ]; then
+    ok "(The journal isn't readable as you: run it with sudo.)"
+  else
+    ok "None yet: put it to sleep (on battery, the lid closed, an hour or more), then run this again."
+  fi
+  # The kernel's report of this boot's last sleep.
+  last=$(cat "$sys/power/suspend_stats/last_hw_sleep" 2>/dev/null)
+  [ -n "$last" ] && [ "$(cat "$sys/power/suspend_stats/success" 2>/dev/null || echo 0)" != 0 ] && ok "The kernel says the last sleep had $(awk -v u="$last" 'BEGIN { printf "%.0f", u / 1e6 }') seconds of hardware sleep."
+fi
+# Each: time, then key=value.
+summary=$(printf '%s\n' "$records" | grep . | while read -r when _host _tag line; do
+  set -- $line
+  slept= asleep= hw= battery= wh= power= lid= by= irq= alarm= m=
+  for kv; do case $kv in
+    slept=*) slept=${kv#*=} ;; asleep=*) asleep=${kv#*=} ;; hw=*) hw=${kv#*=} ;; battery=*) battery=${kv#*=} ;;
+    wh=*) wh=${kv#*=} ;; power=*) power=${kv#*=} ;; lid=*) lid=${kv#*=} ;; by=*) by=${kv#*=} ;;
+    irq=*) irq=${kv#*=} ;; alarm=*) alarm=${kv#*=} ;; mode=*) m=${kv#*=} ;;
+  esac; done
+  [ -n "$asleep" ] || continue
+  awk -v when="${when%%+*}" -v s="$asleep" -v h="${hw:--}" -v b="$battery" -v w="$wh" -v p="$power" -v m="$m" 'BEGIN {
+    split(b, pb, "-"); split(w, pw, "-")
+    hrs = s / 3600; d = s >= 3600 ? sprintf("%dh %02dm", s / 3600, (s % 3600) / 60) : sprintf("%dm %02ds", s / 60, s % 60)
+    sub("T", " ", when); printf "  %s  asleep %s (%s)", substr(when, 1, 16), d, m
+    if (h != "-" && s > 0) { r = h * 100 / s; if (r > 100) r = 100; printf ", hardware sleep %.0f%%", r } else printf ", hardware sleep: not counted"
+    if (p == "battery-battery" && hrs >= 0.25 && pb[1] != "-") {
+      printf ", battery %s%% to %s%% (%.1f%% an hour", pb[1], pb[2], (pb[1] - pb[2]) / hrs
+      if (pw[1] != "-" && pw[2] != "-") printf ", %.2f W", (pw[1] - pw[2]) / hrs
+      printf ")"
+    } else if (p != "battery-battery") printf ", on the power adapter"
+    print ""
+  }'
+  if [ "$alarm" = 1 ]; then
+    ok "  woken by its own alarm, to look at the battery"
+  else
+    words=$(for b in $(echo "$by" | tr ',' ' '); do [ "$b" = - ] || what "$b"; done | sort -u | paste -sd, - | sed 's/,/, /g')
+    i=${irq#*:}; [ "$irq" = - ] && i=
+    [ -n "$words" ] || words=$([ -n "$i" ] && what "$i")
+    case $lid in
+      closed-closed) bad "  woken with the lid closed, by: ${words:-something it couldn't name}" ;;
+      *) ok "  woken by: ${words:-something it couldn't name}${i:+ (interrupt ${irq})}" ;;
+    esac
+  fi
+done)
+[ -z "$summary" ] || printf '%s\n' "$summary"
+say
+
+# --- The verdict (long sleeps on battery weigh most).
+say "So:"
+verdict=$(printf '%s\n' "$records" | grep . | awk '{
+  s = h = ""; for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "asleep") s = kv[2]; if (kv[1] == "hw") h = kv[2]; if (kv[1] == "battery") b = kv[2]; if (kv[1] == "power") p = kv[2] }
+  if (s < 300) next
+  n++; if (h != "") { counted++; hs += h; ss += s; if (h == 0) none++; r = h * 100 / s; if (counted == 1 || r < worst) worst = r }
+  split(b, pb, "-"); if (p == "battery-battery" && pb[1] != "-") { bs += s; bd += pb[1] - pb[2] }
+} END {
+  if (!n) { print "none"; exit }
+  printf "%s %s %s %s\n", counted ? hs * 100 / ss : -1, none + 0, bs ? bd * 3600 / bs : -1, counted ? worst : -1
+}')
+case $verdict in
+  ""|none) ok "Not enough to go by yet: a sleep of 5 minutes or more is needed (an hour, on battery, says most)." ;;
+  *)
+    set -- $verdict
+    share=$1 nonehw=$2 rate=$3 worst=$4
+    if [ "$share" = -1 ] && [ "$mode" = deep ]; then
+      ok "It sleeps in S3, the firmware's own sleep: the processor's off, so there's no share of it to count."
+    elif [ "$share" = -1 ]; then
+      bad "Its hardware-sleep counter isn't there (Linux 6.4 and later have it, for AMD and Intel): whether it slept deeply can't be told. Run this with sudo."
+    elif awk -v s="$share" 'BEGIN { exit !(s < 1) }'; then
+      bad "It never reached hardware sleep: something kept the processor out of its deepest state the whole time. The likeliest causes are below; AMD's own test (amd-s2idle, below) names the device."
+    elif awk -v s="$share" 'BEGIN { exit !(s < 90) }'; then
+      bad "It was in hardware sleep only $(printf '%.0f' "$share")% of the time asleep: it was woken now and then (each wake, it goes back to sleep without saying), or a device held it awake for a while. See what can wake it, below."
+    else
+      ok "It slept deeply: $(printf '%.0f' "$share")% of the time asleep in hardware sleep."
+    fi
+    if [ "$worst" != -1 ] && awk -v s="$share" -v w="$worst" 'BEGIN { exit !(w < 50 && s >= 1) }'; then
+      bad "One sleep barely reached it ($(printf '%.0f' "$worst")%: its line above, and what woke it, say most)."
+    fi
+    if [ "$rate" != -1 ]; then
+      if awk -v r="$rate" 'BEGIN { exit !(r > 1) }'; then
+        bad "The battery went $(printf '%.1f' "$rate")% an hour asleep: about $(awk -v r="$rate" 'BEGIN { printf "%.0f", r * 8 }')% a night (a Mac loses about 1%)."
+        awk -v s="$share" 'BEGIN { exit !(s >= 90) }' && ok "With the processor deeply asleep, what draws it is outside it: a USB device left plugged in, the keyboard's light, a dock, or the battery's own reading (they're coarse over short sleeps)."
+      else
+        ok "The battery went $(printf '%.1f' "$rate")% an hour asleep: about $(awk -v r="$rate" 'BEGIN { printf "%.0f", r * 8 }')% a night."
+      fi
+    fi ;;
+esac
+say
+
+# --- What could keep it awake here.
+say "How it's set to sleep:"
+case $mode in
+  s2idle) ok "Modern Standby (s2idle), as the firmware has it$(echo "$modes" | grep -qw deep && echo "; it has S3 (deep) as well")." ;;
+  deep) ok "S3 (deep): the firmware's own sleep. (Laptops made for Modern Standby are often worse in S3, when they have it at all.)" ;;
+  *) bad "It can't sleep to memory at all here (mem_sleep: ${modes:-none})." ;;
+esac
+if [ "$mode" = s2idle ] && [ -n "$kernel_log" ] && ! printf '%s\n' "$kernel_log" | grep -q 'Low-power S0 idle used by default'; then
+  bad "The firmware doesn't say it's made for Modern Standby (no low-power S0 idle in its ACPI tables): its setup may have a sleep setting (\"Windows\" / \"Modern Standby\" vs \"Linux\" / \"S3\")."
+fi
+cmdline=$(cat "$proc/cmdline" 2>/dev/null)
+for o in $cmdline; do
+  case $o in
+    mem_sleep_default=deep) bad "Kernel option $o: on a Modern Standby laptop S3 is often broken or worse; leave it out." ;;
+    pcie_aspm=*|pcie_aspm.policy=*) bad "Kernel option $o: PCIe's power saving is the firmware's to set, and s2idle needs it as it is." ;;
+    nvme.noacpi=*) bad "Kernel option $o: the disk then can't sleep as the firmware says (StorageD3Enable)." ;;
+    amd_iommu=off|iommu=off) bad "Kernel option $o: AMD's newer processors (their NPU) need the IOMMU to reach hardware sleep." ;;
+    acpi.sleep_no_lps0*|acpi.ec_no_wakeup=*|amdgpu.ppfeaturemask=*|maxcpus=*|nosmt*|nvme_core.default_ps_max_latency_us=*) bad "Kernel option $o: changes how it sleeps; take it out unless it's there for this computer's own fault." ;;
+  esac
+done
+say
+
+say "Sleeps that failed:"
+failed_dev=$(cat "$sys/power/suspend_stats/last_failed_dev" 2>/dev/null | head -1)
+fails=$(cat "$sys/power/suspend_stats/fail" 2>/dev/null || echo 0)
+if [ "$fails" -gt 0 ] 2>/dev/null; then
+  dev=$failed_dev
+  bad "$fails since it started; the last at \"$(cat "$sys/power/suspend_stats/last_failed_step" 2>/dev/null | head -1)\"${dev:+, because of $(what "$dev") ($dev)}."
+else
+  ok "None since it started ($(cat "$sys/power/suspend_stats/success" 2>/dev/null || echo 0) sleeps)."
+fi
+say
+
+say "The kernel's words, about sleeping (since it started):"
+words=$(printf '%s\n' "$kernel_log" | grep -iE "didn't reach deepest|not reach|failed to suspend|suspend.*(timed out|timeout|-110)|error -110|PM: .*fail|Spurious|Triggering wakeup from IRQ|idlemask|ACPI Error|nvme.*simple suspend|amd_pmc|s2idle" | grep -vE 'PM: suspend (entry|exit)' | sed 's/^[^ ]* [^ ]* kernel: //' | sort | uniq -c | sort -rn | head -12)
+if [ -n "$words" ]; then printf '%s\n' "$words" | sed 's/^ */    /'
+else ok "Nothing that stands out."; fi
+printf '%s\n' "$kernel_log" | grep -qE "didn't reach deepest" && bad "The processor's driver says a sleep didn't reach its deepest state (above)."
+printf '%s\n' "$kernel_log" | grep -qE "failed to suspend|error -110" && bad "A device failed to go to sleep (above)."
+say
+
+say "What can wake it (with the lid open; with it closed, namios-sleep lets only the lid, the power button and the keyboard):"
+for w in "$sys"/class/wakeup/wakeup*; do
+  [ -e "$w/device/power/wakeup" ] || continue
+  [ "$(cat "$w/device/power/wakeup")" = enabled ] || continue
+  nm=$(cat "$w/name" 2>/dev/null)
+  # Not lid, power button, alarm or battery; nor PCIe bridges, which only relay what's behind them.
+  case $nm in alarmtimer*|PNP0B00*|rtc*|PNP0C0D*|PNP0C0C*|LNXPWRBN*|PNP0C0A*|ACPI0003*|*battery*|domain*) continue ;; esac
+  [ "$(cat "$w/device/class" 2>/dev/null)" = 0x060400 ] && continue
+  echo "$(what "$nm")"
+done | sort | uniq -c | awk '{ c = $1; $1 = ""; sub(/^ /, ""); print "    " $0 (c > 1 ? " (" c ")" : "") }'
+say
+
+say "Devices that often keep a laptop awake:"
+for d in "$sys"/class/nvme/nvme*; do
+  [ -e "$d/model" ] || continue
+  ok "Disk: $(cat "$d/model" | sed 's/ *$//'); its own power saving (APST) $( [ "$(cat "$sys/module/nvme_core/parameters/default_ps_max_latency_us" 2>/dev/null)" = 0 ] && echo "turned off (kernel option): it can't sleep" || echo on)."
+done
+printf '%s\n' "$kernel_log" | grep -q 'StorageD3Enable\|simple suspend' && ok "  (The firmware has the disk power off in sleep: StorageD3Enable.)"
+for n in "$sys"/class/net/*; do
+  [ -e "$n/wireless" ] || [ -e "$n/phy80211" ] || continue
+  drv=$(basename "$(readlink "$n/device/driver" 2>/dev/null)")
+  [ -n "$drv" ] || continue
+  pci=$(basename "$(readlink -f "$n/device")")
+  if [ -n "$failed_dev" ] && [ "$failed_dev" = "$pci" ]; then
+    bad "Wi-Fi ($drv) is what the last failed sleep failed on: a newer kernel or linux-firmware is the usual fix (MediaTek's and Qualcomm's have had such faults)."
+  else
+    ok "Wi-Fi: $drv."
+  fi
+done
+for g in "$sys"/bus/pci/devices/*; do
+  case $(cat "$g/class" 2>/dev/null) in 0x03*) ;; *) continue ;; esac
+  case $(cat "$g/vendor" 2>/dev/null) in
+    0x10de)
+      drv=$(basename "$(readlink "$g/driver" 2>/dev/null)")
+      if [ "$drv" = nvidia ] && [ "$mode" = s2idle ] && grep -qs 'EnableS0ixPowerManagement: 0' "$proc/driver/nvidia/params"; then
+        bad "Graphics: NVIDIA's driver, not set for Modern Standby (NVreg_EnableS0ixPowerManagement=0): it keeps the processor out of hardware sleep."
+      else
+        ok "Graphics: NVIDIA (${drv:-no driver}$( [ "$(cat "$g/power/runtime_status" 2>/dev/null)" = suspended ] && echo ", off while unused"))."
+      fi ;;
+    0x1002) [ -e "$g/driver" ] && ok "Graphics: AMD ($(basename "$(readlink "$g/driver")"))." ;;
+    0x8086) [ -e "$g/driver" ] && ok "Graphics: Intel ($(basename "$(readlink "$g/driver")"))." ;;
+  esac
+done
+usb=$(for u in "$sys"/bus/usb/devices/*; do case ${u##*/} in *:*|usb*) continue ;; esac; [ "$(cat "$u/removable" 2>/dev/null)" = removable ] && cat "$u/product" 2>/dev/null; done | paste -sd, - | sed 's/,/, /g')
+[ -z "$usb" ] || ok "Plugged into USB now: $usb. (Each can draw power asleep; unplug them for a fair night.)"
+[ "$mode" = s2idle ] && case $vendor in
+  amd) [ -e "$sys/module/amd_pmc" ] || bad "AMD's power management driver (amd_pmc) isn't loaded: without it the processor isn't told to sleep deeply." ;;
+  intel) [ -e "$sys/module/intel_pmc_core" ] || bad "Intel's power management driver (intel_pmc_core) isn't loaded." ;;
+esac
+say
+
+say "The processor's own counters:"
+if [ -n "$root" ]; then
+  if [ -r /sys/kernel/debug/amd_pmc/s0ix_stats ]; then sed 's/^/    /' /sys/kernel/debug/amd_pmc/s0ix_stats
+  elif [ -r /sys/kernel/debug/pmc_core/slp_s0_residency_usec ]; then ok "SLP_S0 residency: $(cat /sys/kernel/debug/pmc_core/slp_s0_residency_usec) µs"; cat /sys/kernel/debug/pmc_core/substate_residencies 2>/dev/null | sed 's/^/    /'
+  else ok "None here (debugfs: /sys/kernel/debug)."; fi
+  i=$(cat "$sys/power/pm_wakeup_irq" 2>/dev/null) && ok "Last wake's interrupt: $i ($(awk -v i="$i:" '$1 == i { print $NF }' "$proc/interrupts"))"
+else
+  ok "Root's: sudo $0 (reads /sys/kernel/debug/amd_pmc/s0ix_stats, or Intel's pmc_core; changes nothing)."
+fi
+say
+
+}
+
+out=$(main)
+printf '%s\n' "$out"
+short=$(printf '%s\n' "$out" | grep '^  ! ' | sed 's/^  ! *//')
+if [ -n "$short" ]; then
+  say
+  say "In short, what to look at:"
+  printf '%s\n' "$short" | sed 's/^/  - /'
+  say
+  say "To find the device for certain (as root; it sleeps and wakes the computer by itself, a few times):"
+  case $vendor in
+    amd) ok "AMD's own test: amd-s2idle test (amd-debug-tools; its report names what wasn't asleep)." ;;
+    intel) ok "Intel's: S0ixSelftestTool (github.com/intel/S0ixSelftestTool)." ;;
+  esac
+  ok "Or the kernel's words for every wake: echo 1 > /sys/power/pm_debug_messages, sleep, then journalctl -k -b."
+fi

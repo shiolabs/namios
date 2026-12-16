@@ -1,0 +1,221 @@
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-config/src/mac_keys.rs b/niri-config/src/mac_keys.rs
+--- a/niri-config/src/mac_keys.rs
++++ b/niri-config/src/mac_keys.rs
+@@ -1,7 +1,9 @@
+ //! Mac keys: Super as Command. With `mac-keys {}` in the config, Super with a key that no
+ //! bind takes goes to the app as Ctrl with it (Super+C copies, as Ctrl+C does), in a terminal as
+ //! Ctrl+Shift with a letter (Super+C copies there too, and Ctrl+C still interrupts); `key` says
+-//! what goes instead for one key (Super+Left as Home, the start of the line).
++//! what goes instead for one key (Super+Left as Home, the start of the line), in one app only if
++//! it says so (`app=`, by its app id). A `key` without Super is Alt as Option: only the
++//! keys named so change (Alt+Left as Ctrl+Left, a word back); Alt with any other is the app's.
+ //!
+ //! ```kdl
+ //! mac-keys {
+@@ -9,6 +11,8 @@
+ //!     key "Super+Left" "Home"
+ //!     key "Super+BackSpace" "Shift+Home" "BackSpace"
+ //!     key "Super+BackSpace" "Ctrl+u" terminal=true
++//!     key "Super+BackSpace" "Delete" app="^org\\.gnome\\.Nautilus$"
++//!     key "Alt+Left" "Ctrl+Left" terminal=false
+ //! }
+ //! ```
+ //!
+@@ -39,6 +43,9 @@
+     /// Only in terminals (true), only elsewhere (false), or in both (unset).
+     #[knuffel(property)]
+     pub terminal: Option<bool>,
++    /// Only in the apps whose app id this matches (Files' own: Super+BackSpace to the Trash).
++    #[knuffel(property, str)]
++    pub app: Option<RegexEq>,
+ }
+ 
+ /// What a key with Super goes to an app as: keys, with the modifiers that go with each.
+@@ -50,24 +57,33 @@
+ 
+ impl MacKeys {
+     /// What Super with `keysym`, and `held` (the modifiers down, Super among them), goes to the
+-    /// app as; `letter` if the key's a letter, `terminal` if the app is one. None when Super
+-    /// isn't down.
+-    pub fn sent(&self, keysym: u32, held: Modifiers, letter: bool, terminal: bool) -> Option<Sent> {
+-        if !held.contains(Modifiers::SUPER) {
+-            return None;
+-        }
++    /// app as; `letter` if the key's a letter, `terminal` if the app is one, `app` its app id.
++    /// None when Super isn't down, unless a rule names the key without it (Alt+Left, as a
++    /// Mac's Option+Left: a word back); then only what the rules say.
++    pub fn sent(&self, keysym: u32, held: Modifiers, letter: bool, terminal: bool, app: Option<&str>) -> Option<Sent> {
++        let with_super = held.contains(Modifiers::SUPER);
+         let others = held - Modifiers::SUPER - Modifiers::COMPOSITOR;
+-        // The rule that names the most of what's held, the terminal's own before the rest.
++        // The rule that names the most of what's held; the app's own before the terminals', and
++        // those before the rest.
+         let rule = self
+             .keys
+             .iter()
+             .filter(|rule| rule.terminal.is_none_or(|t| t == terminal))
++            .filter(|rule| match (&rule.app, app) {
++                (None, _) => true,
++                (Some(re), Some(app)) => re.0.is_match(app),
++                (Some(_), None) => false,
++            })
+             .filter(|rule| rule.from.trigger == Trigger::Keysym(keysym.into()))
+             .filter(|rule| {
+                 let wants = super_of(rule.from.modifiers);
+-                wants.contains(Modifiers::SUPER) && held.contains(wants)
++                // (A rule with Super only with it; one without, only without it.)
++                wants.contains(Modifiers::SUPER) == with_super && !wants.is_empty() && held.contains(wants)
+             })
+-            .max_by_key(|rule| (super_of(rule.from.modifiers).bits().count_ones(), rule.terminal.is_some()));
++            .max_by_key(|rule| (super_of(rule.from.modifiers).bits().count_ones(), rule.app.is_some(), rule.terminal.is_some()));
++        if !with_super && rule.is_none() {
++            return None;
++        }
+         if let Some(rule) = rule {
+             // What's held beyond what the rule names goes along with the last key (Shift, to
+             // select as it goes).
+@@ -126,6 +142,9 @@
+                 key "Super+Up" "Ctrl+Home"
+                 key "Super+BackSpace" "Shift+Home" "BackSpace"
+                 key "Super+BackSpace" "Ctrl+u" terminal=true
++                key "Super+BackSpace" "Delete" app="^org\\.gnome\\.Nautilus$"
++                key "Alt+Left" "Ctrl+Left" terminal=false
++                key "Alt+BackSpace" "Ctrl+BackSpace" terminal=false
+             }
+         "#;
+         let config = crate::Config::parse_mem(text).unwrap();
+@@ -136,13 +155,13 @@
+     fn super_goes_as_ctrl() {
+         let k = keys();
+         let c = Keysym::c.raw();
+-        let sent = k.sent(c, Modifiers::SUPER, true, false).unwrap();
++        let sent = k.sent(c, Modifiers::SUPER, true, false, None).unwrap();
+         assert_eq!(sent.keys, vec![(None, Modifiers::CTRL)]);
+         // Shift goes along: Super+Shift+Z is Ctrl+Shift+Z, redo.
+-        let sent = k.sent(Keysym::z.raw(), Modifiers::SUPER | Modifiers::SHIFT, true, false).unwrap();
++        let sent = k.sent(Keysym::z.raw(), Modifiers::SUPER | Modifiers::SHIFT, true, false, None).unwrap();
+         assert_eq!(sent.keys, vec![(None, Modifiers::CTRL | Modifiers::SHIFT)]);
+         // Not without Super.
+-        assert!(k.sent(c, Modifiers::CTRL, true, false).is_none());
++        assert!(k.sent(c, Modifiers::CTRL, true, false, None).is_none());
+     }
+ 
+     #[test]
+@@ -150,31 +169,66 @@
+         let k = keys();
+         assert!(k.is_terminal(Some("com.mitchellh.ghostty")));
+         assert!(!k.is_terminal(Some("firefox")) && !k.is_terminal(None));
+-        let sent = k.sent(Keysym::v.raw(), Modifiers::SUPER, true, true).unwrap();
++        let sent = k.sent(Keysym::v.raw(), Modifiers::SUPER, true, true, None).unwrap();
+         assert_eq!(sent.keys, vec![(None, Modifiers::CTRL | Modifiers::SHIFT)]);
+         // Not a letter: as anywhere (Super+Minus, smaller text).
+-        let sent = k.sent(Keysym::minus.raw(), Modifiers::SUPER, false, true).unwrap();
++        let sent = k.sent(Keysym::minus.raw(), Modifiers::SUPER, false, true, None).unwrap();
+         assert_eq!(sent.keys, vec![(None, Modifiers::CTRL)]);
+     }
+ 
+     #[test]
+     fn a_key_of_its_own() {
+         let k = keys();
+-        let sent = k.sent(Keysym::Left.raw(), Modifiers::SUPER, false, false).unwrap();
++        let sent = k.sent(Keysym::Left.raw(), Modifiers::SUPER, false, false, None).unwrap();
+         assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::empty())]);
+         // With Shift: selecting to the start of the line.
+-        let sent = k.sent(Keysym::Left.raw(), Modifiers::SUPER | Modifiers::SHIFT, false, false).unwrap();
++        let sent = k.sent(Keysym::Left.raw(), Modifiers::SUPER | Modifiers::SHIFT, false, false, None).unwrap();
+         assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::SHIFT)]);
+-        let sent = k.sent(Keysym::Up.raw(), Modifiers::SUPER | Modifiers::SHIFT, false, false).unwrap();
++        let sent = k.sent(Keysym::Up.raw(), Modifiers::SUPER | Modifiers::SHIFT, false, false, None).unwrap();
+         assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::CTRL | Modifiers::SHIFT)]);
+         // Several, one after another; and the terminal's own there.
+-        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, false).unwrap();
++        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, false, None).unwrap();
+         assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::SHIFT), (Some(Keysym::BackSpace.raw()), Modifiers::empty())]);
+-        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, true).unwrap();
++        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, true, None).unwrap();
+         assert_eq!(sent.keys, vec![(Some(Keysym::u.raw()), Modifiers::CTRL)]);
+     }
+ 
+     #[test]
++    fn an_apps_own() {
++        let k = keys();
++        let files = Some("org.gnome.Nautilus");
++        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, false, files).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::Delete.raw()), Modifiers::empty())]);
++        // Elsewhere, what's before the cursor, as before.
++        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, false, Some("firefox")).unwrap();
++        assert_eq!(sent.keys.len(), 2);
++        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::SUPER, false, false, None).unwrap();
++        assert_eq!(sent.keys.len(), 2);
++        // The rest of Super in Files as anywhere.
++        let sent = k.sent(Keysym::c.raw(), Modifiers::SUPER, true, false, files).unwrap();
++        assert_eq!(sent.keys, vec![(None, Modifiers::CTRL)]);
++    }
++
++    #[test]
++    fn option_for_the_keys_named() {
++        let k = keys();
++        let sent = k.sent(Keysym::Left.raw(), Modifiers::ALT, false, false, None).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::Left.raw()), Modifiers::CTRL)]);
++        // With Shift: a word selected.
++        let sent = k.sent(Keysym::Left.raw(), Modifiers::ALT | Modifiers::SHIFT, false, false, None).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::Left.raw()), Modifiers::CTRL | Modifiers::SHIFT)]);
++        let sent = k.sent(Keysym::BackSpace.raw(), Modifiers::ALT, false, false, None).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::BackSpace.raw()), Modifiers::CTRL)]);
++        // Alt with any other key is the app's, as it was; and not in a terminal.
++        assert!(k.sent(Keysym::Right.raw(), Modifiers::ALT, false, false, None).is_none());
++        assert!(k.sent(Keysym::f.raw(), Modifiers::ALT, true, false, None).is_none());
++        assert!(k.sent(Keysym::Left.raw(), Modifiers::ALT, false, true, None).is_none());
++        // An Alt rule isn't Super+Alt's: that's Ctrl+Alt, as before.
++        let sent = k.sent(Keysym::Left.raw(), Modifiers::SUPER | Modifiers::ALT, false, false, None).unwrap();
++        assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::ALT)]);
++    }
++
++    #[test]
+     fn off_is_none() {
+         let config = crate::Config::parse_mem("mac-keys { off; }").unwrap();
+         assert!(config.mac_keys.is_none());
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -573,8 +573,8 @@
+                     }
+ 
+                     // Super as Command: a key with it that no bind takes goes to the app
+-                    // as Ctrl with it (`mac-keys`).
+-                    if pressed && !is_inhibiting_shortcuts && mods.logo {
++                    // as Ctrl with it (`mac-keys`); Alt as its Option, for the keys it names.
++                    if pressed && !is_inhibiting_shortcuts && (mods.logo || mods.alt) {
+                         if let Some(raw) = raw {
+                             if this.mac_key(key_code, raw, *mods, &keysym, time) {
+                                 return FilterResult::Intercept(None);
+@@ -614,7 +614,7 @@
+     ) -> bool {
+         // Only an app's, or the desktop's own panels': not the lock screen, the overview, a
+         // screenshot being taken.
+-        let terminal = match &self.niri.keyboard_focus {
++        let (terminal, app) = match &self.niri.keyboard_focus {
+             KeyboardFocus::Layout { surface: Some(_) } => {
+                 let config = self.niri.config.borrow();
+                 let Some(mac) = &config.mac_keys else {
+@@ -623,9 +623,9 @@
+                 let app = self.niri.layout.focus().and_then(|m| {
+                     crate::utils::with_toplevel_role(m.toplevel(), |role| role.app_id.clone())
+                 });
+-                mac.is_terminal(app.as_deref())
++                (mac.is_terminal(app.as_deref()), app)
+             }
+-            KeyboardFocus::LayerShell { .. } => false,
++            KeyboardFocus::LayerShell { .. } => (false, None),
+             _ => return false,
+         };
+         if is_modifier(raw) {
+@@ -637,7 +637,7 @@
+             let Some(mac) = &config.mac_keys else {
+                 return false;
+             };
+-            match mac.sent(raw.raw(), modifiers_from_state(mods), letter, terminal) {
++            match mac.sent(raw.raw(), modifiers_from_state(mods), letter, terminal, app.as_deref()) {
+                 Some(sent) => sent,
+                 None => return false,
+             }

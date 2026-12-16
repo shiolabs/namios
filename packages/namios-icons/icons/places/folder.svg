@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs><linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6585bb"/><stop offset="1" stop-color="#45577a"/></linearGradient><linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#aac2ea"/><stop offset="1" stop-color="#7694ca"/></linearGradient><linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef0f3"/></linearGradient><filter id="fs" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.4"/></filter></defs>
+  <ellipse cx="64" cy="109" rx="52" ry="3" fill="#000" fill-opacity=".28" filter="url(#fs)"/>
+  <path d="M10 26a6 6 0 0 1 6-6h28.5a6 6 0 0 1 4.2 1.7l5.6 5.6a6 6 0 0 0 4.2 1.7H112a6 6 0 0 1 6 6V102a6 6 0 0 1-6 6H16a6 6 0 0 1-6-6Z" fill="url(#back)"/>
+  <path d="M16 29.4h96" stroke="#fff" stroke-opacity=".22"/>
+  <rect x="18" y="32" width="92" height="30" rx="2" fill="url(#paper)"/>
+  <rect x="18" y="32" width="92" height="30" rx="2" fill="none" stroke="#000" stroke-opacity=".08"/>
+  <g><rect x="10" y="35" width="108" height="6" fill="#000" opacity=".22" filter="url(#fs)"/>
+  <path d="M10 44a6 6 0 0 1 6-6h96a6 6 0 0 1 6 6v58a6 6 0 0 1-6 6H16a6 6 0 0 1-6-6Z" fill="url(#front)"/>
+  <path d="M16 38.7h96" stroke="#fff" stroke-opacity=".75" stroke-width="1.4"/>
+  <path d="M16 107.3h96" stroke="#3a4a6a" stroke-opacity=".35" stroke-width="1.4"/>
+  </g>
+</svg>

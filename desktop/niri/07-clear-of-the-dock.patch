@@ -1,0 +1,113 @@
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -246,6 +246,12 @@
+         scale: f64,
+         options: Rc<Options>,
+     ) {
++        // (Those clear of the dock and the bar as they were: kept so when the room changes, the
++        // dock coming on with Floating, say.)
++        let before = self.working_area;
++        let clear: Vec<(bool, bool)> = self.data.iter().map(|d| {
++            (d.logical_pos.x + d.size.w <= before.loc.x + before.size.w + 0.5, d.logical_pos.y + d.size.h <= before.loc.y + before.size.h + 0.5)
++        }).collect();
+         for (tile, data) in zip(&mut self.tiles, &mut self.data) {
+             tile.update_config(view_size, scale, options.clone());
+             data.update(tile);
+@@ -257,6 +263,14 @@
+         self.scale = scale;
+         self.options = options;
+ 
++        if before != working_area {
++            for (idx, (x, y)) in clear.into_iter().enumerate() {
++                if !self.is_tiled_id(&self.tiles[idx].window().id().clone()) {
++                    self.keep_clear(idx, x, y);
++                }
++            }
++        }
++
+         self.dwindle_relayout(true, true, None);
+     }
+ 
+@@ -530,6 +544,13 @@
+             }
+             pos
+         });
++        // As on a Mac, clear of the dock and the bar: a new one stepped only as far as there's
++        // room, one floated from where it tiled moved in.
++        let pos = self.clamp_within_working_area(pos, tile.tile_size());
++        // Bigger than the room there is: asked to fit it.
++        if let Some(size) = fitting(&tile, self.working_area.size) {
++            tile.window_mut().request_size_once(size, true);
++        }
+ 
+         let data = Data::new(self.working_area, &tile, pos);
+         self.data.insert(idx, data);
+@@ -1257,9 +1278,44 @@
+             data.set_logical_pos(data.logical_pos + offset);
+         }
+ 
++        // As on a Mac, a window that floats keeps clear of the dock and the bar: grown by itself
++        // past them, it moves back, its top in view; bigger than the room there is, it's asked to
++        // fit. (Not one resized by hand, nor one put partly under them.)
++        if resize.is_none() && !tiled && data.size != prev_size {
++            let area = self.working_area;
++            let (x, y) = (
++                data.logical_pos.x + prev_size.w <= area.loc.x + area.size.w + 0.5,
++                data.logical_pos.y + prev_size.h <= area.loc.y + area.size.h + 0.5,
++            );
++            self.keep_clear(tile_idx, x, y);
++        }
++
+         true
+     }
+ 
++    /// Back inside the working area, along the edges it was clear of (`x`: the right, `y`: the
++    /// bottom), its top-left in view; and asked to fit, if it's bigger than the area.
++    fn keep_clear(&mut self, idx: usize, x: bool, y: bool) {
++        let area = self.working_area;
++        let data = &mut self.data[idx];
++        let (pos, size) = (data.logical_pos, data.size);
++        let (right, bottom) = (area.loc.x + area.size.w, area.loc.y + area.size.h);
++        let mut to = pos;
++        if x && pos.x + size.w > right + 0.5 {
++            to.x = f64::max(right - size.w, area.loc.x);
++        }
++        if y && pos.y + size.h > bottom + 0.5 {
++            to.y = f64::max(bottom - size.h, area.loc.y);
++        }
++        if to != pos {
++            data.set_logical_pos(to);
++        }
++        let tile = &mut self.tiles[idx];
++        if let Some(size) = fitting(tile, area.size) {
++            tile.window_mut().request_size_once(size, true);
++        }
++    }
++
+     pub fn render<R: NiriRenderer>(
+         &self,
+         mut ctx: RenderCtx<R>,
+@@ -2121,6 +2177,23 @@
+     }
+ }
+ 
++/// What a window bigger than `area` is asked to be, to fit in it (as far as it can go), if it is.
++fn fitting<W: LayoutElement>(tile: &Tile<W>, area: Size<f64, Logical>) -> Option<Size<i32, Logical>> {
++    let size = tile.tile_size();
++    if size.w <= area.w + 0.5 && size.h <= area.h + 0.5 {
++        return None;
++    }
++    let now = tile.window_size();
++    let (min, max) = (tile.window().min_size(), tile.window().max_size());
++    let w = if size.w > area.w + 0.5 { tile.window_width_for_tile_width(area.w) } else { now.w };
++    let h = if size.h > area.h + 0.5 { tile.window_height_for_tile_height(area.h) } else { now.h };
++    let fit = Size::from((
++        ensure_min_max_size(w.floor() as i32, min.w, max.w),
++        ensure_min_max_size(h.floor() as i32, min.h, max.h),
++    ));
++    (fit != now.to_i32_round()).then_some(fit)
++}
++
+ fn compute_toplevel_bounds(
+     border_config: niri_config::Border,
+     working_area_size: Size<f64, Logical>,

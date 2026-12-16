@@ -1,0 +1,185 @@
+A window back from the dock comes out of where it went (namiOS's).
+
+Restoring a minimized window, or an app back from Hide, played the open animation: a window
+fading up in place, whatever it went with. Now it plays what it went with, backwards.
+Minimized with the genie (`minimize-effect "genie"`): the genie's program, its progress
+running from 1 to 0 on `window-minimize`'s timing, drawn over the screen as the genie was, so
+the window pours back up out of the bottom middle. Hidden with its app, or minimized with
+"scale" (the close, in place): the close's program (`window-close`'s custom shader, or its
+fallback of 0.8x and faded) backwards, on `window-close`'s timing. Played backwards on the
+same curve, the progress is 1 - curve(t): the genie eases in and out as it did; the close's
+ease-out brings the window back quickly and lets it settle. Animations off and Reduce motion
+write `window-minimize { off; }` and no `minimize-effect`, so what comes back fades in as the
+close faded it out.
+
+--- a/src/layout/opening_window.rs
++++ b/src/layout/opening_window.rs
+@@ -22,6 +22,9 @@
+     anim: Animation,
+     random_seed: f32,
+     buffer: OffscreenBuffer,
++    /// Coming back from being minimized or hidden: the close's or the genie's program, played
++    /// backwards (`anim` runs from 1 to 0), instead of the open's.
++    reverse_of: Option<ProgramType>,
+ }
+ 
+ niri_render_elements! {
+@@ -37,6 +40,16 @@
+             anim,
+             random_seed: fastrand::f32(),
+             buffer: OffscreenBuffer::default(),
++            reverse_of: None,
++        }
++    }
++
++    /// Back from being minimized or hidden: `program` (`Close` or `Minimize`) played backwards,
++    /// on `anim` running from 1 to 0, so the window comes back out of where it went.
++    pub fn reversing(anim: Animation, program: ProgramType) -> Self {
++        Self {
++            reverse_of: Some(program),
++            ..Self::new(anim)
+         }
+     }
+ 
+@@ -54,6 +67,7 @@
+         location: Point<f64, Logical>,
+         scale: Scale<f64>,
+         alpha: f32,
++        view: Option<Rectangle<f64, Logical>>,
+     ) -> anyhow::Result<(OpeningWindowRenderElement, OffscreenData)> {
+         let progress = self.anim.value();
+         let clamped_progress = self.anim.clamped_value().clamp(0., 1.);
+@@ -63,7 +77,8 @@
+             .render(renderer, scale, elements)
+             .context("error rendering to offscreen buffer")?;
+ 
+-        if Shaders::get(renderer).program(ProgramType::Open).is_some() {
++        let program = self.reverse_of.unwrap_or(ProgramType::Open);
++        if Shaders::get(renderer).program(program).is_some() {
+             // OffscreenBuffer renders with Transform::Normal and the scale that we passed, so we
+             // can assume that below.
+             let offset = elem.offset();
+@@ -81,6 +96,12 @@
+             area.loc -= diff;
+             area.size += diff.upscale(2.).to_size();
+ 
++            // Played backwards, over the screen (`view`, relative to the tile) as when it went:
++            // the genie's target is the bottom middle of that.
++            if let (Some(_), Some(view)) = (self.reverse_of, view) {
++                area = Rectangle::new(location + view.loc, view.size);
++            }
++
+             let area_loc = Vec2::new(area.loc.x as f32, area.loc.y as f32);
+             let area_size = Vec2::new(area.size.w as f32, area.size.h as f32);
+ 
+@@ -98,7 +119,7 @@
+                 Mat3::from_translation(-tex_loc / tex_size) * Mat3::from_scale(geo_size / tex_size);
+ 
+             let elem = ShaderRenderElement::new(
+-                ProgramType::Open,
++                program,
+                 area.size,
+                 None,
+                 scale.x as f32,
+@@ -122,13 +143,19 @@
+             return Ok((elem.into(), data));
+         }
+ 
+-        let elem = elem.with_alpha(clamped_progress as f32 * alpha);
++        // Without a shader: as the close's own fallback, backwards (from 0.8×, faded).
++        let (opacity, size) = if self.reverse_of.is_some() {
++            (1. - clamped_progress, ((1. - clamped_progress) / 5. + 0.8).max(0.))
++        } else {
++            (clamped_progress, (progress / 2. + 0.5).max(0.))
++        };
++        let elem = elem.with_alpha(opacity as f32 * alpha);
+ 
+         let center = geo_size.to_point().downscale(2.);
+         let elem = RescaleRenderElement::from_element(
+             elem,
+             center.to_physical_precise_round(scale),
+-            (progress / 2. + 0.5).max(0.),
++            size,
+         );
+ 
+         let elem = RelocateRenderElement::from_element(
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -25,6 +25,7 @@
+ use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
+ use crate::render_helpers::renderer::NiriRenderer;
+ use crate::render_helpers::resize::ResizeRenderElement;
++use crate::render_helpers::shaders::ProgramType;
+ use crate::render_helpers::shadow::ShadowRenderElement;
+ use crate::render_helpers::snapshot::RenderSnapshot;
+ use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
+@@ -106,6 +107,10 @@
+     /// The animation upon opening a window.
+     open_animation: Option<OpenAnimation>,
+ 
++    /// The view (the screen), relative to the tile, as last laid out: where a window coming
++    /// back from being minimized comes out of.
++    view_rect: Option<Rectangle<f64, Logical>>,
++
+     /// The animation of the window resizing.
+     resize_animation: Option<ResizeAnimation>,
+ 
+@@ -240,6 +245,7 @@
+             floating_preset_width_idx: None,
+             floating_preset_height_idx: None,
+             open_animation: None,
++            view_rect: None,
+             resize_animation: None,
+             move_x_animation: None,
+             move_y_animation: None,
+@@ -549,6 +555,7 @@
+ 
+     pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
+         self.is_active = is_active;
++        self.view_rect = Some(view_rect);
+         let rules = self.window.rules();
+         let animated_tile_size = self.animated_tile_size();
+         let expanded_progress = self.expanded_progress();
+@@ -660,6 +667,18 @@
+         )));
+     }
+ 
++    /// Back from being minimized (`genie`: in the genie, on `window-minimize`) or hidden or
++    /// minimized in place (the close, on `window-close`): what it went with, played backwards.
++    pub fn start_restore_animation(&mut self, genie: bool) {
++        let (config, program) = if genie {
++            (self.options.animations.window_minimize.0, ProgramType::Minimize)
++        } else {
++            (self.options.animations.window_close.anim, ProgramType::Close)
++        };
++        let anim = Animation::new(self.clock.clone(), 1., 0., 0., config);
++        self.open_animation = Some(OpenAnimation::reversing(anim, program));
++    }
++
+     pub fn resize_animation(&self) -> Option<&Animation> {
+         self.resize_animation.as_ref().map(|resize| &resize.anim)
+     }
+@@ -1494,6 +1513,7 @@
+                 location,
+                 scale,
+                 tile_alpha,
++                self.view_rect,
+             ) {
+                 Ok((elem, data)) => {
+                     self.window().set_offscreen_data(Some(data));
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -592,9 +592,12 @@
+         if self.tiles[idx].minimized {
+             self.tiles[idx].minimized = false;
+             self.tiles[idx].window_mut().set_minimized(false);
++            // Out of where it went: the genie backwards, or the close (Hide, or minimizing in
++            // place) backwards.
++            let genie = !self.tiles[idx].hidden && self.options.animations.minimize_genie;
+             self.tiles[idx].hidden = false;
+             self.tiles[idx].window_mut().set_hidden(false);
+-            self.tiles[idx].start_open_animation();
++            self.tiles[idx].start_restore_animation(genie);
+             let id = self.tiles[idx].window().id().clone();
+             self.dwindle_relayout(true, true, Some(&id));
+         }

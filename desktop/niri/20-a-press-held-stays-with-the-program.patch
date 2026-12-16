@@ -1,0 +1,219 @@
+A press held stays with the program (namiOS's).
+
+A menu opened by a press takes a pop-up grab while the button's still down, and smithay's
+pop-up grab sends the pointer to nothing while it's over another program's window: a press
+dragged out of the menu and let go there was let go to nobody, and the menu stayed open. Under
+the pop-up grab now, while a button's held, the pointer stays with the last of the program's
+surfaces it was over (it's still told where it is, outside itself), as Wayland's implicit grab
+has it, so the program hears the release and closes its menu. With no button held it's
+smithay's grab exactly.
+
+--- a/src/input/held_popup_grab.rs
++++ b/src/input/held_popup_grab.rs
+@@ -0,0 +1,175 @@
++//! A pop-up's pointer grab that keeps a held press with the program (namiOS's).
++//!
++//! A menu opened by a press (a menu bar's title, a right press) gets a pop-up grab while the
++//! button's still down. Smithay's grab sends the pointer to whichever of the program's surfaces
++//! it's over, and to nothing over another program's window. So a press dragged out of the menu,
++//! over another window, and let go there, was let go to nobody: the menu stayed open until the
++//! next click. Wayland's implicit grab says the surface that has the pointer when a button goes
++//! down keeps it until every button's up; here, while a button's held, the pointer stays with the
++//! last of the program's surfaces it was over (where it is, outside it, is still said to it), so
++//! the program hears the release and can close its menu. With no button held it's
++//! smithay's grab as it was.
++
++use smithay::desktop::PopupPointerGrab;
++use smithay::input::pointer::{
++    AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
++    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
++    GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData, MotionEvent, PointerGrab,
++    PointerInnerHandle, RelativeMotionEvent,
++};
++use smithay::input::SeatHandler;
++use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
++use smithay::reexports::wayland_server::Resource;
++use smithay::utils::{Logical, Point};
++
++use crate::niri::State;
++
++pub struct HeldPopupPointerGrab {
++    inner: PopupPointerGrab<State>,
++    /// The surface the grab's for (its pop-ups' root): the program it keeps the pointer with.
++    root: WlSurface,
++}
++
++impl HeldPopupPointerGrab {
++    pub fn new(inner: PopupPointerGrab<State>, root: WlSurface) -> Self {
++        Self { inner, root }
++    }
++
++    fn is_the_programs(&self, surface: &WlSurface) -> bool {
++        surface.id().same_client_as(&self.root.id())
++    }
++}
++
++impl PointerGrab<State> for HeldPopupPointerGrab {
++    fn motion(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        focus: Option<(<State as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
++        event: &MotionEvent,
++    ) {
++        let leaving = !focus.as_ref().is_some_and(|(s, _)| self.is_the_programs(s));
++        let focus = if leaving && !handle.current_pressed().is_empty() {
++            // Held: where it was, if that's the program's.
++            match handle.current_focus() {
++                Some(held) if self.is_the_programs(&held.0) => Some(held),
++                _ => focus,
++            }
++        } else {
++            focus
++        };
++        self.inner.motion(data, handle, focus, event);
++    }
++
++    fn relative_motion(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        focus: Option<(<State as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
++        event: &RelativeMotionEvent,
++    ) {
++        self.inner.relative_motion(data, handle, focus, event);
++    }
++
++    fn button(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &ButtonEvent,
++    ) {
++        self.inner.button(data, handle, event);
++    }
++
++    fn axis(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        details: AxisFrame,
++    ) {
++        self.inner.axis(data, handle, details);
++    }
++
++    fn frame(&mut self, data: &mut State, handle: &mut PointerInnerHandle<'_, State>) {
++        self.inner.frame(data, handle);
++    }
++
++    fn gesture_swipe_begin(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &GestureSwipeBeginEvent,
++    ) {
++        self.inner.gesture_swipe_begin(data, handle, event);
++    }
++
++    fn gesture_swipe_update(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &GestureSwipeUpdateEvent,
++    ) {
++        self.inner.gesture_swipe_update(data, handle, event);
++    }
++
++    fn gesture_swipe_end(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &GestureSwipeEndEvent,
++    ) {
++        self.inner.gesture_swipe_end(data, handle, event);
++    }
++
++    fn gesture_pinch_begin(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &GesturePinchBeginEvent,
++    ) {
++        self.inner.gesture_pinch_begin(data, handle, event);
++    }
++
++    fn gesture_pinch_update(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &GesturePinchUpdateEvent,
++    ) {
++        self.inner.gesture_pinch_update(data, handle, event);
++    }
++
++    fn gesture_pinch_end(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &GesturePinchEndEvent,
++    ) {
++        self.inner.gesture_pinch_end(data, handle, event);
++    }
++
++    fn gesture_hold_begin(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &GestureHoldBeginEvent,
++    ) {
++        self.inner.gesture_hold_begin(data, handle, event);
++    }
++
++    fn gesture_hold_end(
++        &mut self,
++        data: &mut State,
++        handle: &mut PointerInnerHandle<'_, State>,
++        event: &GestureHoldEndEvent,
++    ) {
++        self.inner.gesture_hold_end(data, handle, event);
++    }
++
++    fn start_data(&self) -> &PointerGrabStartData<State> {
++        self.inner.start_data()
++    }
++
++    fn unset(&mut self, data: &mut State) {
++        self.inner.unset(data);
++    }
++}
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -59,6 +59,7 @@
+ 
+ mod accents;
+ pub mod backend_ext;
++pub mod held_popup_grab;
+ pub mod move_grab;
+ pub mod pick_color_grab;
+ pub mod pick_window_grab;
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -37,6 +37,7 @@
+ };
+ use tracing::field::Empty;
+ 
++use crate::input::held_popup_grab::HeldPopupPointerGrab;
+ use crate::input::move_grab::MoveGrab;
+ use crate::input::resize_grab::ResizeGrab;
+ use crate::input::touch_resize_grab::TouchResizeGrab;
+@@ -400,7 +401,9 @@
+         if can_receive_keyboard_focus {
+             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+         }
+-        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
++        // (A press held as it opened stays with the program, wherever it's let go.)
++        let pointer_grab = HeldPopupPointerGrab::new(PopupPointerGrab::new(&grab), root.clone());
++        pointer.set_grab(self, pointer_grab, serial, Focus::Keep);
+         self.niri.popup_grab = Some(PopupGrabState {
+             root,
+             grab,

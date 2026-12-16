@@ -1,0 +1,30 @@
+# Compiling niri (dev/desktop-release), with what nixpkgs builds it with.
+packages:
+  - rustc
+  - cargo
+  - gcc
+  - pkg-config
+  - clang
+  - libclang
+  - libinput
+  - libxkbcommon
+  - wayland
+  - seatd
+  - systemd
+  - mesa
+  - libgbm
+  - libdisplay-info_0_3
+  - pipewire
+  - pango
+  - cairo
+  - glib
+  - dbus
+env:
+  NIX_ENFORCE_PURITY: "0"
+tasks:
+  # bindgen needs libclang, and the C headers, spelled out.
+  build: |
+    c=$(find /nix/store -maxdepth 3 -name libclang.so | head -1)
+    g=$(dirname "$(find /nix/store -maxdepth 3 -path '*-glibc-*-dev/include/stdio.h' | head -1)")
+    export LIBCLANG_PATH=$(dirname "$c") BINDGEN_EXTRA_CLANG_ARGS="-isystem $(dirname "$c")/clang/21/include -isystem $g"
+    cargo build --release

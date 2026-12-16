@@ -1,0 +1,268 @@
+# A second screen: mirror, extend or use one screen only (Super+P), remembered per screen.
+# Also monitor brightness over DDC/CI.
+#
+# niri can't mirror, so wl-mirror does. The i2c uaccess rule covers only the graphics card's
+# buses (class 0x03), never the mainboard's SMBus (memory, battery, charger).
+packages:
+  - wl-mirror
+  - jq
+  - libnotify
+  - procps
+  - zenity
+  - ddcutil
+services:
+  - nami-screens.service:
+      per-person: true
+files:
+  /etc/modules-load.d/i2c-dev.conf: |
+    i2c-dev
+  /etc/udev/rules.d/60-nami-i2c.rules: |
+    SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x03*", TAG+="uaccess"
+  /etc/namios/screens:
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      # nami-screens: what a second screen (a projector, a TV, a monitor) shows,
+      # on niri, which can't mirror by itself: wl-mirror shows this screen on
+      # the other, scaled to fit.
+      #
+      #   nami-screens mirror     both show one picture: this screen's, or the other's
+      #                           if that was picked for it
+      #   nami-screens mirror-internal  both show this screen, at its size
+      #   nami-screens mirror-external  both show the other, at its size
+      #   nami-screens extend     the other screen is more room (niri's own)
+      #   nami-screens external   only the other screen
+      #   nami-screens internal   only this screen
+      #   nami-screens pick       ask which of those, in a window (Super+P)
+      #   nami-screens next       the next of those, said in a notification
+      #   nami-screens lid        the lid's been closed or opened (niri says)
+      #   nami-screens watch      as screens come and go: what was picked for that
+      #                           screen last time, or ask (each person's, at login)
+      #
+      # Lines 2-18 are the usage text (see the end). "This screen" is eDP/LVDS/DSI, or else the
+      # one focused when this session first looked. Picks are kept by make|model|serial.
+      set -u
+      PATH=/run/current-system/sw/bin
+      state=${XDG_STATE_HOME:-$HOME/.local/state}/nami/screens
+      sizes=$state-mirror
+      run=${XDG_RUNTIME_DIR:-/tmp}/nami-screens
+      mkdir -p "${state%/*}" "$run"
+      touch "$state" "$sizes"
+
+      lid_closed() { grep -qs closed /proc/acpi/button/lid/*/state; }
+
+      outputs() { niri msg -j outputs; }
+      internal() {
+        all=$(outputs)
+        b=$(printf '%s' "$all" | jq -r '[keys[] | select(test("^(eDP|LVDS|DSI)"))][0] // empty')
+        [ -z "$b" ] || { echo "$b"; return; }
+        m=$(cat "$run/main" 2>/dev/null)
+        printf '%s' "$all" | jq -e --arg m "$m" 'has($m)' >/dev/null || {
+          m=$(niri msg -j focused-output | jq -r '.name // empty')
+          [ -n "$m" ] || m=$(printf '%s' "$all" | jq -r 'keys[0] // empty')
+          [ -z "$m" ] || echo "$m" > "$run/main"
+        }
+        echo "$m"
+      }
+      others() { i=$(internal); outputs | jq -r --arg i "$i" 'keys[] | select(. != $i)'; }
+      key() { outputs | jq -r --arg o "$1" '.[$o] | [.make, .model, .serial // "-"] | map(gsub("\\s+"; "_")) | join("|")'; }
+
+      # Settings' saved output config, as niri reads it.
+      kept() { sed -n "/^output \"$1\" {/,/^}/s/^ *$2\\b *//p" "${XDG_STATE_HOME:-$HOME/.local/state}/nami/desktop.kdl" 2>/dev/null; }
+      kept_off() { sed -n "/^output \"$1\" {/,/^}/p" "${XDG_STATE_HOME:-$HOME/.local/state}/nami/desktop.kdl" 2>/dev/null | grep -qx ' *off'; }
+      place() {
+        p=$(kept "$1" position)
+        case $p in
+          x=*) y=${p#* y=}; x=${p%% *}; niri msg output "$1" position set "${x#x=}" "$y" ;;
+          *) niri msg output "$1" position auto ;;
+        esac
+      }
+      # Kept positions go stale when another screen takes the socket, and niri's pointer only
+      # crosses between screens that touch.
+      close_up() {
+        outputs | jq -r '[.[] | select(.logical)] as $on
+          | if ([$on[].logical.y] | unique | length) != 1 then empty else
+              reduce ($on | sort_by(.logical.x))[] as $o ({x: 0, out: []};
+                .out += ["\($o.name) \(.x)"]
+                | .x += (($o.modes[$o.current_mode] | if ($o.logical.transform | test("90|270")) then .height else .width end) / $o.logical.scale | round))
+              | .out[] end' |
+        while read -r n x; do niri msg output "$n" position set "$x" 0; done
+      }
+      # Never leave every screen off.
+      light() {
+        all=$(outputs) || return 0
+        [ "$(printf '%s' "$all" | jq '[.[] | select(.logical)] | length')" = 0 ] || return 0
+        x=$(printf '%s' "$all" | jq -r 'keys[0] // empty')
+        [ -z "$x" ] || niri msg output "$x" on
+      }
+
+      unmirror() { pkill -u "$(id -u)" -x wl-mirror 2>/dev/null; rm -f "$run/mirror"; }
+      # wl-mirror needs the output mapped; wait up to 3 s.
+      lit() { n=0; until outputs | jq -e --arg o "$1" '.[$o].logical' >/dev/null || [ $n -ge 15 ]; do sleep 0.2; n=$((n + 1)); done; }
+      # Windows on $1 move to $2, or the mirror would hide them.
+      gather() {
+        niri msg -j workspaces | jq -r --arg o "$1" '.[] | select(.output == $o) | .id' > "$run/spaces"
+        for w in $(cat "$run/spaces"); do
+          for id in $(niri msg -j windows | jq -r --argjson w "$w" '.[] | select(.workspace_id == $w) | .id'); do
+            niri msg action move-window-to-monitor --id "$id" "$2"
+          done
+        done
+        rm -f "$run/spaces"
+      }
+
+      apply() {
+        mode=$1 i=$(internal) o=$(others) of=internal
+        [ -n "$o" ] || { unmirror; rm -f "$run/lid"; [ -n "$i" ] && niri msg output "$i" on; echo extend > "$run/mode"; return; }
+        first=$(printf '%s\n' $o | head -1)
+        case $mode in
+          mirror) of=$(picked "$sizes" "$(key "$first")"); [ "$of" = external ] || of=internal ;;
+          mirror-internal|mirror-external) of=${mode#mirror-} mode=mirror
+            for x in $o; do remember "$sizes" "$(key "$x")" "$of"; done ;;
+        esac
+        unmirror
+        # Lid closed: niri turns the built-in screen off, so mirror and internal show nothing.
+        shown=$mode
+        if lid_closed; then
+          : > "$run/lid"
+          case $mode in mirror|internal) shown=lid ;; esac
+        else
+          rm -f "$run/lid"
+        fi
+        case $shown in
+          mirror)
+            from=$i to=$o
+            if [ "$of" = external ]; then from=$first; to=$(printf '%s\n' $i $o | grep -vxF "$first"); fi
+            niri msg output "$from" on
+            niri msg output "$from" position set 0 0
+            for x in $to; do
+              niri msg output "$x" on
+              gather "$x" "$from"
+              # Far away so the pointer can't cross onto it.
+              niri msg output "$x" position set 100000 100000
+            done
+            lit "$from"
+            for x in $to; do
+              lit "$x"
+              setsid wl-mirror --title "nami-screens mirror" --fullscreen-output "$x" "$from" >/dev/null 2>&1 &
+              echo "$!" >> "$run/mirror"
+            done
+            sleep 1; niri msg action focus-monitor "$from" ;;
+          lid) for x in $o; do niri msg output "$x" on; place "$x"; done; close_up ;;
+          extend) niri msg output "$i" on; place "$i"; for x in $o; do niri msg output "$x" on; place "$x"; done; close_up ;;
+          external) for x in $o; do niri msg output "$x" on; place "$x"; done; niri msg output "$i" off ;;
+          internal) niri msg output "$i" on; for x in $o; do niri msg output "$x" off; done ;;
+          *) echo "nami-screens: mirror, mirror-internal, mirror-external, extend, external or internal, not $mode" >&2; return 1 ;;
+        esac
+        echo "$mode" > "$run/mode"
+        for x in $o; do remember "$state" "$(key "$x")" "$mode"; done
+      }
+
+      # Called from niri's switch-events and on each look, for a niri without them.
+      lid() {
+        m=$(cat "$run/mode" 2>/dev/null)
+        if lid_closed && [ -n "$(others)" ]; then
+          [ -e "$run/lid" ] && return 0
+          case $m in mirror|internal) apply "$m" ;; *) : > "$run/lid" ;; esac
+        elif [ -e "$run/lid" ]; then
+          rm -f "$run/lid"
+          case $m in mirror|internal) apply "$m" ;; esac
+        fi
+      }
+
+      remember() { grep -vF "$2 " "$1" > "$1.new"; echo "$2 $3" >> "$1.new"; mv "$1.new" "$1"; }
+      picked() { grep -F "$2 " "$1" | tail -1 | cut -d' ' -f2; }
+
+      say() {
+        case $1 in
+          mirror) t="Mirror"; if [ "${of:-}" = external ]; then b="Both screens show the other one."; else b="Both screens show this one."; fi ;;
+          extend) t="Extend" b="The other screen is more room." ;;
+          external) t="Only the other screen" b="This screen is off." ;;
+          internal) t="Only this screen" b="The other screen is off." ;;
+        esac
+        notify-send -a Screens -i video-display -h string:x-canonical-private-synchronous:nami-screens "$t" "$b  Super+P for the next."
+      }
+
+      # nami-desktop applies the answer itself; elsewhere zenity, one at a time, answer on stdout.
+      # zenity lists extra buttons last to first.
+      ask() {
+        nami-desktop screens "$1" 2>/dev/null && return 0
+        p=$(cat "$run/asking" 2>/dev/null) && kill -0 "$p" 2>/dev/null && return 0
+        echo $$ > "$run/asking"
+        a=$(zenity --question --switch --no-wrap --title="Second screen" --text="$1" --extra-button="Only this screen" \
+              --extra-button="Only the other screen" --extra-button="Extend" --extra-button="Mirror" 2>/dev/null)
+        rm -f "$run/asking"
+        case $a in
+          Mirror) echo mirror ;; Extend) echo extend ;;
+          "Only the other screen") echo external ;; "Only this screen") echo internal ;;
+        esac
+      }
+
+      case ${1:-} in
+        mirror|mirror-internal|mirror-external|extend|external|internal) apply "$1" ;;
+        lid) lid ;;
+        pick)
+          [ -n "$(others)" ] || { notify-send -a Screens -i video-display "One screen" "Plug in a projector or a screen first."; exit 0; }
+          a=$(ask "What should the second screen show?")
+          [ -z "$a" ] || apply "$a" ;;
+        next)
+          [ -n "$(others)" ] || { notify-send -a Screens -i video-display "One screen" "Plug in a projector or a screen first."; exit 0; }
+          case $(cat "$run/mode" 2>/dev/null) in
+            mirror) m=extend ;; extend) m=external ;; external) m=internal ;; *) m=mirror ;;
+          esac
+          apply "$m" && say "$m" ;;
+        watch)
+          unmirror; rm -f "$run/main" "$run/lid"; seen=$(others)
+          light; close_up; lid
+          look() {
+            light
+            lid
+            now=$(others) || return 0
+            [ "$now" = "$seen" ] && return 0
+            new=$(printf '%s\n' $now | grep -vxF -e "$(printf '%s\n' $seen)" || true)
+            seen=$now
+            if [ -z "$now" ]; then apply internal; echo extend > "$run/mode"; return 0; fi
+            for x in $new; do
+              kept_off "$x" && continue
+              p=$(picked "$state" "$(key "$x")")
+              if [ -n "$p" ]; then apply "$p"; say "$p"; continue; fi
+              ( a=$(ask "A screen was connected. What should it show?"); [ -z "$a" ] || apply "$a" ) &
+            done
+          }
+          # niri has no output event, but workspaces move with outputs; look then and every 5 min
+          # rather than polling.
+          niri msg -j event-stream 2>/dev/null | {
+            while :; do
+              if read -r -t 300 line; then
+                case $line in '{"WorkspacesChanged"'*|'{"Output'*) ;; *) continue ;; esac
+              elif [ $? -le 128 ]; then
+                break
+              fi
+              look
+            done
+            # No event stream: poll.
+            while sleep 2; do look; done
+          } ;;
+        *) sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 1 ;;
+      esac
+  /etc/systemd/user/nami-screens.service: |
+    [Unit]
+    Description=Mirror or extend onto a second screen as it's plugged in
+    PartOf=graphical-session.target
+    After=graphical-session.target
+    ConditionUser=!@system
+    [Service]
+    ExecStart=/etc/namios/screens watch
+    Restart=on-failure
+    RestartSec=5
+    [Install]
+    WantedBy=graphical-session.target
+  /etc/nami-os/share/applications/nami-screens.desktop: |
+    [Desktop Entry]
+    Type=Application
+    Name=Second Screen
+    Comment=Mirror or extend onto a projector or another screen (Super+P)
+    Icon=nami-second-screen
+    Exec=/etc/namios/screens pick
+    Terminal=false
+    Categories=GTK;System;Settings;
+    Keywords=projector;mirror;duplicate;extend;display;monitor;screen;beamer;tv;

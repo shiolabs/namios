@@ -1,0 +1,114 @@
+diff --git a/niri-config/src/appearance.rs b/niri-config/src/appearance.rs
+index a1c8327..3713b08 100644
+--- a/niri-config/src/appearance.rs
++++ b/niri-config/src/appearance.rs
+@@ -1061,6 +1061,9 @@ pub struct BackgroundEffectRule {
+     pub xray: Option<bool>,
+     #[knuffel(child, unwrap(argument))]
+     pub blur: Option<bool>,
++    /// Blur only where the surface takes the pointer (for a client with no other way to say).
++    #[knuffel(child, unwrap(argument))]
++    pub blur_input_region: Option<bool>,
+     #[knuffel(child, unwrap(argument))]
+     pub noise: Option<FloatOrInt<0, 1000>>,
+     #[knuffel(child, unwrap(argument))]
+@@ -1085,13 +1088,16 @@ pub struct BackgroundEffect {
+     /// - `Some(true)`: always blur
+     pub blur: Option<bool>,
+ 
++    /// Blur only where the surface takes the pointer.
++    pub blur_input_region: Option<bool>,
++
+     pub noise: Option<f64>,
+     pub saturation: Option<f64>,
+ }
+ 
+ impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
+     fn merge_with(&mut self, part: &BackgroundEffectRule) {
+-        merge_clone_opt!((self, part), xray, blur);
++        merge_clone_opt!((self, part), xray, blur, blur_input_region);
+ 
+         if let Some(x) = part.noise {
+             self.noise = Some(x.0);
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index 5d651c8..d40018b 100644
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1877,6 +1877,7 @@ mod tests {
+                     background_effect: BackgroundEffectRule {
+                         xray: None,
+                         blur: None,
++                        blur_input_region: None,
+                         noise: None,
+                         saturation: None,
+                     },
+@@ -1886,6 +1887,7 @@ mod tests {
+                         background_effect: BackgroundEffectRule {
+                             xray: None,
+                             blur: None,
++                            blur_input_region: None,
+                             noise: None,
+                             saturation: None,
+                         },
+@@ -1928,6 +1930,7 @@ mod tests {
+                     background_effect: BackgroundEffectRule {
+                         xray: None,
+                         blur: None,
++                        blur_input_region: None,
+                         noise: None,
+                         saturation: None,
+                     },
+@@ -1937,6 +1940,7 @@ mod tests {
+                         background_effect: BackgroundEffectRule {
+                             xray: None,
+                             blur: None,
++                            blur_input_region: None,
+                             noise: None,
+                             saturation: None,
+                         },
+diff --git a/src/render_helpers/background_effect.rs b/src/render_helpers/background_effect.rs
+index d148b6c..4934ec2 100644
+--- a/src/render_helpers/background_effect.rs
++++ b/src/render_helpers/background_effect.rs
+@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
+ use niri_config::CornerRadius;
+ use smithay::backend::renderer::gles::GlesRenderer;
+ use smithay::utils::{Logical, Point, Rectangle, Scale};
+-use smithay::wayland::compositor::{with_states, SurfaceData};
++use smithay::wayland::compositor::{with_states, RectangleKind, SurfaceAttributes, SurfaceData};
+ use wayland_server::protocol::wl_surface::WlSurface;
+ 
+ use crate::handlers::background_effect::get_cached_blur_region;
+@@ -205,6 +205,19 @@ impl BackgroundEffect {
+     }
+ }
+ 
++/// Where the surface takes the pointer, as a blur region.
++fn input_region_rects(states: &SurfaceData) -> Option<Arc<Vec<Rectangle<i32, Logical>>>> {
++    let mut attributes = states.cached_state.get::<SurfaceAttributes>();
++    let region = attributes.current().input_region.as_ref()?;
++    let rects = region
++        .rects
++        .iter()
++        .filter(|(kind, _)| matches!(kind, RectangleKind::Add))
++        .map(|(_, rect)| *rect)
++        .collect();
++    Some(Arc::new(rects))
++}
++
+ fn render_params_for_tile(
+     geometry: Rectangle<f64, Logical>,
+     scale: f64,
+@@ -301,7 +314,11 @@ pub fn render_for_tile(
+         let background_effect = SurfaceBackgroundEffect::get(states);
+         let mut background_effect = background_effect.0.lock().unwrap();
+ 
+-        let blur_region = get_cached_blur_region(states);
++        let blur_region = if effect.blur_input_region == Some(true) {
++            input_region_rects(states)
++        } else {
++            get_cached_blur_region(states)
++        };
+         let has_blur_region = blur_region.as_ref().is_some_and(|r| !r.is_empty());
+ 
+         background_effect.update_config(blur_config);

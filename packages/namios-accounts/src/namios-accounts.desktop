@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Internet Accounts
+Comment=Sign in to an account for its calendars and contacts
+Exec=namios-accounts
+Icon=goa-account
+NoDisplay=true
+Terminal=false

@@ -1,0 +1,30 @@
+diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
+index 52c792b..80dcb4e 100644
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -2446,14 +2446,24 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+     }
+ 
+     pub fn tiles_with_ipc_layouts(&self) -> impl Iterator<Item = (&Tile<W>, WindowLayout)> {
++        // Where each tile is in the workspace's view, as floating ones say it: where the view's
++        // going (not each frame of getting there, nor animations' offsets, to avoid IPC spam),
++        // so a bar can tell which windows are on screen (namiOS's clear menu bar).
++        let scale = self.scale;
++        let view_off = Point::from((-self.target_view_pos(), 0.));
++        let xs: Vec<f64> = self.column_xs(self.data.iter().copied()).collect();
+         self.columns
+             .iter()
+             .enumerate()
+             .flat_map(move |(col_idx, col)| {
+-                col.tiles().enumerate().map(move |(tile_idx, (tile, _))| {
++                let col_off = Point::from((xs[col_idx], 0.));
++                col.tiles().enumerate().map(move |(tile_idx, (tile, tile_off))| {
++                    let pos = view_off + col_off + tile_off;
++                    let pos = pos.to_physical_precise_round(scale).to_logical(scale);
+                     let layout = WindowLayout {
+                         // Our indices are 1-based, consistent with the actions.
+                         pos_in_scrolling_layout: Some((col_idx + 1, tile_idx + 1)),
++                        tile_pos_in_workspace_view: Some(pos.into()),
+                         ..tile.ipc_layout_template()
+                     };
+                     (tile, layout)

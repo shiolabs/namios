@@ -1,0 +1,33 @@
+#!/bin/sh
+# Thumbnails an AppImage from its .DirIcon without running it.
+# usage: appimage-thumbnailer <AppImage> <out.png> <size>
+PATH=@path@
+in=$1 out=$2 size=${3:-256}
+u() { od -An -t "u$1" -j "$2" -N "$1" "$in" | tr -d ' \n'; }
+# Type 2 (ELF) AppImages only.
+[ "$(od -An -c -j 1 -N 3 "$in" | tr -d ' \n')" = ELF ] || exit 1
+# The squashfs starts where the ELF section headers end.
+off=$(( $(u 8 40) + $(u 2 58) * $(u 2 60) ))
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+name=.DirIcon
+# .DirIcon is often a symlink chain; only relative links that stay inside the image are followed.
+for _ in 1 2 3 4; do
+  unsquashfs -q -n -f -o "$off" -d "$tmp/r" "$in" "$name" >/dev/null 2>&1 || exit 1
+  [ -L "$tmp/r/$name" ] || break
+  to=$(readlink "$tmp/r/$name")
+  case $to in ""|/*|..|../*|*/..|*/../*) exit 1 ;; esac
+  name=$(dirname "$name")/$to
+  name=${name#./}
+done
+pic=$tmp/r/$name
+[ -L "$pic" ] && exit 1
+real=$(realpath -e "$pic") || exit 1
+case $real in "$tmp/r/"*) ;; *) exit 1 ;; esac
+[ -f "$real" ] && [ -s "$real" ] || exit 1
+pic=$real
+case $(od -An -c -N 4 "$pic" | tr -d ' \n') in
+  # Files scales PNGs itself.
+  *PNG*) cp "$pic" "$out" ;;
+  *) rsvg-convert -w "$size" -h "$size" -a -o "$out" "$pic" ;;
+esac

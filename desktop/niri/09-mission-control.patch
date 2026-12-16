@@ -1,0 +1,322 @@
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/floating.rs b/src/layout/floating.rs
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -5,6 +5,7 @@
+ use niri_config::utils::MergeWith as _;
+ use niri_config::{PresetSize, RelativeTo};
+ use niri_ipc::{PositionChange, SizeChange, WindowLayout};
++use smithay::backend::renderer::element::utils::RescaleRenderElement;
+ use smithay::backend::renderer::gles::GlesRenderer;
+ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
+ 
+@@ -93,9 +94,14 @@
+     FloatingSpaceRenderElement<R> => {
+         Tile = TileRenderElement<R>,
+         ClosingWindow = ClosingWindowRenderElement,
++        // (Spread out in the overview, smaller.)
++        Spread = RescaleRenderElement<TileRenderElement<R>>,
+     }
+ }
+ 
++/// Spread out in the overview: the gap around and between the windows.
++const SPREAD_GAP: f64 = 32.;
++
+ /// Extra per-tile data.
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ struct Data {
+@@ -1537,15 +1543,123 @@
+         }
+     }
+ 
++    /// Where each window goes spread out: each whole, none
++    /// over another, in rows in the room there is, as big as they are or smaller to fit, in about
++    /// the order they're in on the screen. None when there's nothing to spread out (fewer than
++    /// two, or none over another); not those that tile, nor minimized ones.
++    pub(super) fn spread_slots(&self) -> Option<Vec<(W::Id, Point<f64, Logical>, f64)>> {
++        let mut shown: Vec<(W::Id, Rectangle<f64, Logical>)> = self
++            .tiles_with_offsets()
++            .filter(|(tile, _)| !self.is_tiled_id(tile.window().id()))
++            .map(|(tile, pos)| (tile.window().id().clone(), Rectangle::new(pos, tile.tile_size())))
++            .collect();
++        let n = shown.len();
++        let overlap = shown.iter().enumerate().any(|(i, (_, a))| {
++            shown[i + 1..].iter().any(|(_, b)| a.overlaps(*b))
++        });
++        if n < 2 || !overlap {
++            return None;
++        }
++
++        let gap = SPREAD_GAP;
++        let area = self.working_area;
++        let area = Rectangle::new(
++            area.loc + Point::from((gap, gap)),
++            Size::from(((area.size.w - gap * 2.).max(1.), (area.size.h - gap * 2.).max(1.))),
++        );
++        let cell = |cols: usize| {
++            let rows = n.div_ceil(cols);
++            Size::<f64, Logical>::from((
++                ((area.size.w - gap * (cols - 1) as f64) / cols as f64).max(1.),
++                ((area.size.h - gap * (rows - 1) as f64) / rows as f64).max(1.),
++            ))
++        };
++        let fit = |size: Size<f64, Logical>, cell: Size<f64, Logical>| {
++            f64::min(1., f64::min(cell.w / size.w.max(1.), cell.h / size.h.max(1.)))
++        };
++        // As many to a row as shows the most of them.
++        let cols = (1..=n)
++            .max_by(|&a, &b| {
++                let shows = |cols: usize| {
++                    let cell = cell(cols);
++                    shown
++                        .iter()
++                        .map(|(_, r)| fit(r.size, cell).powi(2) * r.size.w * r.size.h)
++                        .sum::<f64>()
++                };
++                // (Fewer to a row when it's as good.)
++                shows(a).total_cmp(&shows(b)).then(b.cmp(&a))
++            })
++            .unwrap_or(1);
++        let cell = cell(cols);
++        let rows = n.div_ceil(cols);
++
++        // Top to bottom, then each row left to right, by where they are.
++        let centre = |r: &Rectangle<f64, Logical>| r.loc + r.size.downscale(2.).to_point();
++        shown.sort_by(|(_, a), (_, b)| centre(a).y.total_cmp(&centre(b).y));
++        let mut slots = Vec::with_capacity(n);
++        let height = rows as f64 * cell.h + (rows - 1) as f64 * gap;
++        let top = area.loc.y + (area.size.h - height) / 2.;
++        for (row, chunk) in shown.chunks_mut(cols).enumerate() {
++            chunk.sort_by(|(_, a), (_, b)| centre(a).x.total_cmp(&centre(b).x));
++            let k = chunk.len() as f64;
++            let width = k * cell.w + (k - 1.) * gap;
++            let left = area.loc.x + (area.size.w - width) / 2.;
++            let y = top + row as f64 * (cell.h + gap);
++            for (j, (id, r)) in chunk.iter().enumerate() {
++                let s = fit(r.size, cell);
++                let size = r.size.upscale(s);
++                let x = left + j as f64 * (cell.w + gap) + (cell.w - size.w) / 2.;
++                let pos = Point::from((x, y + (cell.h - size.h) / 2.));
++                let pos = pos.to_physical_precise_round(self.scale).to_logical(self.scale);
++                slots.push((id.clone(), pos, s));
++            }
++        }
++        Some(slots)
++    }
++
++    /// Where a window is drawn, spread out `spread` of the way (the overview opening), and how
++    /// small.
++    fn spread_place(
++        slots: &Option<Vec<(W::Id, Point<f64, Logical>, f64)>>,
++        id: &W::Id,
++        pos: Point<f64, Logical>,
++        spread: f64,
++    ) -> Option<(Point<f64, Logical>, f64)> {
++        let (_, to, s) = slots.as_ref()?.iter().find(|(other, _, _)| other == id)?;
++        let spread = spread.clamp(0., 1.);
++        Some((pos + (*to - pos).upscale(spread), 1. + (s - 1.) * spread))
++    }
++
++    /// The window under `pos` with the windows spread out `spread` of the way (the overview).
++    pub fn window_under_spread(
++        &self,
++        pos: Point<f64, Logical>,
++        spread: f64,
++    ) -> Option<(&W, super::HitType)> {
++        let slots = self.spread_slots();
++        self.tiles_with_render_positions().find_map(|(tile, tile_pos)| {
++            match Self::spread_place(&slots, tile.window().id(), tile_pos, spread) {
++                Some((at, s)) => {
++                    let within = (pos - at).downscale(s);
++                    tile.hit(within).map(|hit| (tile.window(), hit.to_activate()))
++                }
++                None => super::HitType::hit_tile(tile, tile_pos, pos),
++            }
++        })
++    }
++
+     pub fn render<R: NiriRenderer>(
+         &self,
+         mut ctx: RenderCtx<R>,
+         xray_pos: XrayPos,
+         view_rect: Rectangle<f64, Logical>,
+         focus_ring: bool,
++        spread: f64,
+         push: &mut dyn FnMut(FloatingSpaceRenderElement<R>),
+     ) {
+         let scale = Scale::from(self.scale);
++        let slots = if spread > 0. { self.spread_slots() } else { None };
+ 
+         // Draw the closing windows on top of the other windows.
+         //
+@@ -1560,6 +1674,16 @@
+             // For the active tile, draw the focus ring.
+             let focus_ring = focus_ring && Some(tile.window().id()) == active.as_ref();
+ 
++            // Spread out (the overview): there, smaller.
++            if let Some((at, s)) = Self::spread_place(&slots, tile.window().id(), tile_pos, spread) {
++                let origin = at.to_physical_precise_round(scale);
++                let xray_pos = xray_pos.offset(at);
++                tile.render(ctx.r(), at, xray_pos, focus_ring, &mut |elem| {
++                    push(RescaleRenderElement::from_element(elem, origin, s).into())
++                });
++                continue;
++            }
++
+             let xray_pos = xray_pos.offset(tile_pos);
+             tile.render(ctx.r(), tile_pos, xray_pos, focus_ring, &mut |elem| {
+                 push(elem.into())
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/monitor.rs b/src/layout/monitor.rs
+--- a/src/layout/monitor.rs
++++ b/src/layout/monitor.rs
+@@ -1374,6 +1374,13 @@
+         self.workspace_size(zoom) + Size::from((0., gap))
+     }
+ 
++    /// How far the floating windows are spread out (namiOS's): as far as the overview is open.
++    pub fn overview_spread(&self) -> f64 {
++        self.overview_progress
++            .as_ref()
++            .map_or(0., |p| p.clamped_value().clamp(0., 1.))
++    }
++
+     pub fn overview_zoom(&self) -> f64 {
+         let progress = self.overview_progress.as_ref().map(|p| p.value());
+         compute_overview_zoom(&self.options, progress)
+@@ -1569,7 +1576,9 @@
+         if self.overview_progress.is_some() {
+             let zoom = self.overview_zoom();
+             let pos_within_workspace = (pos_within_output - geo.loc).downscale(zoom);
+-            let (win, hit) = ws.window_under(pos_within_workspace)?;
++            // (namiOS's: the floating windows spread out, as they're drawn.)
++            let spread = self.overview_spread();
++            let (win, hit) = ws.window_under_spread(pos_within_workspace, spread)?;
+             // During the overview animation, we cannot do input hits because we cannot really
+             // represent scaled windows properly.
+             Some((win, hit.to_activate()))
+@@ -1754,7 +1763,7 @@
+                 }
+             }
+ 
+-            ws.render_floating(ctx.r(), xray_pos, focus_ring, push!());
++            ws.render_floating(ctx.r(), xray_pos, focus_ring, self.overview_spread(), push!());
+ 
+             if !snapping {
+                 if let Some(loc) = insert_hint_render_loc {
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/tests/floating_mac.rs b/src/layout/tests/floating_mac.rs
+--- a/src/layout/tests/floating_mac.rs
++++ b/src/layout/tests/floating_mac.rs
+@@ -197,3 +197,66 @@
+     );
+     assert_eq!(place(&layout, 1), (192, 90, 896, 540));
+ }
++
++#[test]
++fn the_overview_spreads_out_windows_over_each_other() {
++    // Three on top of each other in the middle, and one that's minimized.
++    let ops = [
++        Op::AddOutput(1),
++        floating(1, 800, 500),
++        Op::Communicate(1),
++        floating(3, 700, 600),
++        Op::Communicate(3),
++        floating(5, 400, 300),
++        Op::Communicate(5),
++        floating(2, 300, 200),
++        Op::Communicate(2),
++    ];
++    let mut layout = check_ops(ops);
++    layout.minimize_window(&2);
++    let ws = layout.active_workspace().unwrap();
++    let space = ws.floating();
++    let slots = space.spread_slots().unwrap();
++    assert_eq!(slots.len(), 3);
++
++    // Each whole, in the room there is, none over another, none bigger than it is.
++    let area = space.working_area();
++    let rects: Vec<_> = slots
++        .iter()
++        .map(|(id, pos, s)| {
++            let tile = space.tiles().find(|t| t.window().id() == id).unwrap();
++            assert!(*s <= 1. && *s > 0.2, "{s}");
++            Rectangle::new(*pos, tile.tile_size().upscale(*s))
++        })
++        .collect();
++    for (i, a) in rects.iter().enumerate() {
++        assert!(area.contains_rect(*a), "{a:?} in {area:?}");
++        for b in &rects[i + 1..] {
++            assert!(!a.overlaps(*b), "{a:?} over {b:?}");
++        }
++    }
++
++    // Fully spread out, what's under the pointer is the one drawn there.
++    for ((id, _, _), rect) in slots.iter().zip(&rects) {
++        let centre = rect.loc + rect.size.downscale(2.).to_point();
++        let (win, _) = space.window_under_spread(centre, 1.).unwrap();
++        assert_eq!(win.id(), id);
++    }
++
++    // None over another: they stay where they are.
++    let ops = [
++        Op::AddOutput(1),
++        floating(1, 300, 200),
++        Op::Communicate(1),
++        Op::MoveFloatingWindow {
++            id: Some(1),
++            x: PositionChange::SetFixed(0.),
++            y: PositionChange::SetFixed(0.),
++            animate: false,
++        },
++        floating(3, 300, 200),
++        Op::Communicate(3),
++    ];
++    let layout = check_ops(ops);
++    assert!(layout.active_workspace().unwrap().floating().spread_slots().is_none());
++}
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/workspace.rs b/src/layout/workspace.rs
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -1745,11 +1745,14 @@
+             });
+     }
+ 
++    /// The floating windows; `spread`: how far they're spread out, as in a Mac's Mission Control
++    /// (the overview opening, 0 to 1).
+     pub fn render_floating<R: NiriRenderer>(
+         &self,
+         ctx: RenderCtx<R>,
+         xray_pos: XrayPos,
+         focus_ring: bool,
++        spread: f64,
+         push: &mut dyn FnMut(WorkspaceRenderElement<R>),
+     ) {
+         if !self.is_floating_visible() {
+@@ -1759,7 +1762,7 @@
+         let view_rect = Rectangle::from_size(self.view_size);
+         let floating_focus_ring = focus_ring && self.floating_is_active();
+         self.floating
+-            .render(ctx, xray_pos, view_rect, floating_focus_ring, &mut |elem| {
++            .render(ctx, xray_pos, view_rect, floating_focus_ring, spread, &mut |elem| {
+                 push(elem.into())
+             });
+     }
+@@ -1872,6 +1875,20 @@
+         self.scrolling.start_open_animation(id) || self.floating.start_open_animation(id)
+     }
+ 
++    /// The window under `pos` in the overview, the floating ones spread out `spread` of the way.
++    pub fn window_under_spread(
++        &self,
++        pos: Point<f64, Logical>,
++        spread: f64,
++    ) -> Option<(&W, HitType)> {
++        if self.is_floating_visible() {
++            if let Some(rv) = self.floating.window_under_spread(pos, spread) {
++                return Some(rv);
++            }
++        }
++        self.scrolling.window_under(pos)
++    }
++
+     pub fn window_under(&self, pos: Point<f64, Logical>) -> Option<(&W, HitType)> {
+         // This logic is consistent with tiles_with_render_positions().
+         if self.is_floating_visible() {

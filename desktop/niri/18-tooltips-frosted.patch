@@ -1,0 +1,167 @@
+Tooltips frosted, menus left alone (namiOS's).
+
+A pop-up that asks for a grab (xdg_popup.grab) is a menu or a popover; one that never does is
+a tooltip, which only shows and goes. niri now remembers which pop-ups asked, and a `popups`
+rule can say it's for tooltips alone:
+
+    window-rule {
+        exclude app-id="^nami-"
+        popups {
+            tooltips-only true
+            geometry-corner-radius 9
+            background-effect { blur true; }
+        }
+    }
+
+The blur is niri's own for pop-ups: within the pop-up's window geometry (xdg_surface's, which
+GTK sets to the tooltip's card, without the shadow it draws around it in the same surface),
+rounded by `geometry-corner-radius`. Menus get no pop-up rules from such a rule: GTK draws
+their arrows and shadows inside their surface too, and they're solid anyway.
+
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1930,6 +1930,7 @@
+                             noise: None,
+                             saturation: None,
+                         },
++                        tooltips_only: None,
+                     },
+                 },
+             ],
+@@ -1983,6 +1984,7 @@
+                             noise: None,
+                             saturation: None,
+                         },
++                        tooltips_only: None,
+                     },
+                 },
+             ],
+--- a/niri-config/src/window_rule.rs
++++ b/niri-config/src/window_rule.rs
+@@ -96,6 +96,9 @@
+     pub geometry_corner_radius: Option<CornerRadius>,
+     #[knuffel(child, default)]
+     pub background_effect: BackgroundEffectRule,
++    /// These rules only for pop-ups that never asked for a grab (tooltips), not for menus.
++    #[knuffel(child, unwrap(argument))]
++    pub tooltips_only: Option<bool>,
+ }
+ 
+ /// Resolved popup-specific rules.
+@@ -109,6 +112,9 @@
+ 
+     /// Background effect configuration for popups.
+     pub background_effect: BackgroundEffect,
++
++    /// Whether these rules are only for pop-ups that never asked for a grab (tooltips).
++    pub tooltips_only: bool,
+ }
+ 
+ impl MergeWith<PopupsRule> for ResolvedPopupsRules {
+@@ -120,6 +126,9 @@
+             self.geometry_corner_radius = Some(x);
+         }
+         self.background_effect.merge_with(&part.background_effect);
++        if let Some(x) = part.tooltips_only {
++            self.tooltips_only = x;
++        }
+     }
+ }
+ 
+--- a/src/handlers/mod.rs
++++ b/src/handlers/mod.rs
+@@ -72,7 +72,7 @@
+     delegate_viewporter, delegate_virtual_keyboard_manager, delegate_xdg_activation,
+ };
+ 
+-pub use crate::handlers::xdg_shell::KdeDecorationsModeState;
++pub use crate::handlers::xdg_shell::{popup_asked_for_grab, KdeDecorationsModeState};
+ use crate::layout::workspace::WorkspaceId;
+ use crate::layout::ActivateWindow;
+ use crate::niri::{DndIcon, NewClient, State};
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -267,6 +267,8 @@
+     }
+ 
+     fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
++        // (Whether or not it gets it: a pop-up that asks for a grab is a menu, not a tooltip.)
++        mark_popup_asked_for_grab(surface.wl_surface());
+         let popup = PopupKind::Xdg(surface);
+         let Ok(root) = find_popup_root_surface(&popup) else {
+             trace!("ignoring popup grab because no root surface");
+@@ -1414,6 +1416,25 @@
+     }
+ }
+ 
++/// A pop-up that's asked for a grab: a menu or a popover, which takes the keyboard and the
++/// pointer. One that never has is a tooltip (GTK's, Firefox's): it only shows, and goes.
++struct PopupAskedForGrab;
++
++fn mark_popup_asked_for_grab(surface: &WlSurface) {
++    with_states(surface, |states| {
++        states
++            .data_map
++            .insert_if_missing_threadsafe(|| PopupAskedForGrab);
++    });
++}
++
++/// Whether this pop-up's surface has ever asked for a grab (so it's not a tooltip).
++pub fn popup_asked_for_grab(surface: &WlSurface) -> bool {
++    with_states(surface, |states| {
++        states.data_map.get::<PopupAskedForGrab>().is_some()
++    })
++}
++
+ fn unconstrain_with_padding(
+     positioner: PositionerState,
+     target: Rectangle<f64, Logical>,
+--- a/src/layer/mapped.rs
++++ b/src/layer/mapped.rs
+@@ -9,6 +9,7 @@
+ 
+ use super::ResolvedLayerRules;
+ use crate::animation::Clock;
++use crate::handlers::popup_asked_for_grab;
+ use crate::layout::shadow::Shadow;
+ use crate::niri_render_elements;
+ use crate::render_helpers::background_effect::BackgroundEffectElement;
+@@ -277,6 +278,13 @@
+         let surface = self.surface.wl_surface();
+         for (popup, offset) in PopupManager::popups_for_surface(surface) {
+             let popup_rules = match popup {
++                // Rules for tooltips alone leave menus as they are.
++                PopupKind::Xdg(ref xdg)
++                    if self.rules.popups.tooltips_only
++                        && popup_asked_for_grab(xdg.wl_surface()) =>
++                {
++                    niri_config::ResolvedPopupsRules::default()
++                }
+                 PopupKind::Xdg(_) => self.rules.popups,
+                 // IME popups aren't affected by rules for regular popups.
+                 PopupKind::InputMethod(_) => niri_config::ResolvedPopupsRules::default(),
+--- a/src/window/mapped.rs
++++ b/src/window/mapped.rs
+@@ -22,7 +22,7 @@
+ use wayland_backend::server::Credentials;
+ 
+ use super::{ResolvedWindowRules, WindowRef};
+-use crate::handlers::KdeDecorationsModeState;
++use crate::handlers::{popup_asked_for_grab, KdeDecorationsModeState};
+ use crate::layout::{
+     ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
+     LayoutElementRenderSnapshot, SizingMode,
+@@ -723,6 +723,13 @@
+         let surface = self.toplevel().wl_surface();
+         for (popup, offset) in PopupManager::popups_for_surface(surface) {
+             let popup_rules = match popup {
++                // Rules for tooltips alone leave menus as they are.
++                PopupKind::Xdg(ref xdg)
++                    if self.rules.popups.tooltips_only
++                        && popup_asked_for_grab(xdg.wl_surface()) =>
++                {
++                    niri_config::ResolvedPopupsRules::default()
++                }
+                 PopupKind::Xdg(_) => self.rules.popups,
+                 // IME popups aren't affected by rules for regular popups.
+                 PopupKind::InputMethod(_) => niri_config::ResolvedPopupsRules::default(),

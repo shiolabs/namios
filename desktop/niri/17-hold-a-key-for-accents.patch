@@ -1,0 +1,525 @@
+--- a/niri-config/src/accents.rs
++++ b/niri-config/src/accents.rs
+@@ -0,0 +1,94 @@
++//! Holding a letter for its accents (namiOS's). With `hold-for-accents {}` in the
++//! config, a letter it names, held, doesn't repeat: the app hears it let go, and what `spawn`
++//! says runs with `show <letter>` (the letter as it was typed, a capital with Shift). While
++//! that's up, a number up to how many accents the letter has runs it with `pick <n>`; Left,
++//! Right, Return and Escape with `left`, `right`, `enter` and `close`, and none of them reach
++//! the app; any other key, or a click, with `close` (the key's the app's as before). In the apps
++//! `except` names (terminals, code editors) letters repeat as they always have.
++//!
++//! What it runs has where the text cursor is, if the app said (text-input: smithay hears it only
++//! while an input method runs, fcitx5 or IBus), in `NAMI_TEXT_CURSOR`
++//! (`<output> <x> <y> <width> <height>`, within that output), and the pointer in `NAMI_POINTER`
++//! (`<output> <x> <y>`); so does whatever a bind spawns.
++//!
++//! ```kdl
++//! hold-for-accents {
++//!     spawn "nami-desktop" "accents"
++//!     except "^(com\\.mitchellh\\.ghostty|code)$"
++//!     letter "e" "è" "é" "ê" "ë" "ē" "ė" "ę"
++//! }
++//! ```
++
++use crate::utils::RegexEq;
++
++#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
++pub struct HoldForAccents {
++    #[knuffel(child)]
++    pub off: bool,
++    #[knuffel(child)]
++    pub spawn: Option<AccentsSpawn>,
++    /// The apps where letters repeat as before, by their app id.
++    #[knuffel(child, unwrap(argument, str))]
++    pub except: Option<RegexEq>,
++    #[knuffel(children(name = "letter"))]
++    pub letters: Vec<AccentLetter>,
++}
++
++#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
++pub struct AccentsSpawn {
++    #[knuffel(arguments)]
++    pub command: Vec<String>,
++}
++
++/// A letter (small, as it's typed without Shift), and its accents.
++#[derive(knuffel::Decode, Debug, Clone, PartialEq)]
++pub struct AccentLetter {
++    #[knuffel(argument)]
++    pub letter: String,
++    #[knuffel(arguments)]
++    pub accents: Vec<String>,
++}
++
++impl HoldForAccents {
++    /// How many accents the letter typed has (a capital as its small one); 0 for none.
++    pub fn accents_of(&self, typed: char) -> usize {
++        let small: String = typed.to_lowercase().collect();
++        self.letters.iter().find(|l| l.letter == small).map_or(0, |l| l.accents.len())
++    }
++
++    /// Whether letters repeat in this app as before.
++    pub fn is_except(&self, app_id: Option<&str>) -> bool {
++        match (&self.except, app_id) {
++            (Some(re), Some(app_id)) => re.0.is_match(app_id),
++            _ => false,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn as_written() {
++        let config = crate::Config::parse_mem(
++            r#"
++            hold-for-accents {
++                spawn "nami-desktop" "accents"
++                except "^(com\\.mitchellh\\.ghostty|code)$"
++                letter "e" "è" "é" "ê"
++                letter "l" "ł"
++            }
++            "#,
++        )
++        .unwrap();
++        let hold = config.hold_for_accents.unwrap();
++        assert_eq!(hold.spawn.as_ref().unwrap().command, ["nami-desktop", "accents"]);
++        assert_eq!(hold.accents_of('e'), 3);
++        assert_eq!(hold.accents_of('E'), 3);
++        assert_eq!(hold.accents_of('L'), 1);
++        assert_eq!(hold.accents_of('x'), 0);
++        assert!(hold.is_except(Some("code")) && !hold.is_except(Some("org.gnome.TextEditor")) && !hold.is_except(None));
++        let off = crate::Config::parse_mem("hold-for-accents { off; }").unwrap();
++        assert!(off.hold_for_accents.is_none());
++        assert!(crate::Config::parse_mem("").unwrap().hold_for_accents.is_none());
++    }
++}
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -28,6 +28,7 @@
+ #[macro_use]
+ pub mod macros;
+ 
++pub mod accents;
+ pub mod animations;
+ pub mod appearance;
+ pub mod binds;
+@@ -45,6 +46,7 @@
+ pub mod window_rule;
+ pub mod workspace;
+ 
++pub use crate::accents::{AccentLetter, AccentsSpawn, HoldForAccents};
+ pub use crate::animations::{Animation, Animations};
+ pub use crate::appearance::*;
+ pub use crate::binds::*;
+@@ -96,6 +98,8 @@
+     pub recent_windows: RecentWindows,
+     /// Super as Command, in apps (`mac-keys {}`); None for niri's own.
+     pub mac_keys: Option<MacKeys>,
++    /// A letter held for its accents (`hold-for-accents {}`); None: it repeats.
++    pub hold_for_accents: Option<HoldForAccents>,
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -240,6 +244,10 @@
+                     let part = MacKeys::decode_node(node, ctx)?;
+                     config.borrow_mut().mac_keys = (!part.off).then_some(part);
+                 }
++                "hold-for-accents" => {
++                    let part = HoldForAccents::decode_node(node, ctx)?;
++                    config.borrow_mut().hold_for_accents = (!part.off).then_some(part);
++                }
+                 "environment" => {
+                     let part = Environment::decode_node(node, ctx)?;
+                     config.borrow_mut().environment.0.extend(part.0);
+@@ -2421,6 +2429,7 @@
+                 ],
+             },
+             mac_keys: None,
++            hold_for_accents: None,
+         }
+         "#);
+     }
+--- a/src/input/accents.rs
++++ b/src/input/accents.rs
+@@ -0,0 +1,216 @@
++//! namiOS's: a letter held for its accents (`hold-for-accents`, niri-config's
++//! accents.rs), and where the text cursor is, for what's shown there.
++
++use std::time::Duration;
++
++use calloop::timer::{TimeoutAction, Timer};
++use smithay::backend::input::KeyState;
++use smithay::input::keyboard::{FilterResult, Keycode, Keysym, ModifiersState};
++use smithay::utils::SERIAL_COUNTER;
++use smithay::wayland::input_method::InputMethodSeat;
++use smithay::wayland::text_input::TextInputSeat;
++
++use crate::niri::{KeyboardFocus, State};
++use crate::utils::get_monotonic_time;
++use crate::utils::spawning::spawn_with_env;
++
++impl State {
++    /// Another key pressed, or the letter let go: it isn't held alone any more. (The key
++    /// before it let go after it's pressed, as in quick typing, leaves it held.)
++    pub(super) fn accent_hold_stop(&mut self, key_code: Keycode, pressed: bool) {
++        if self.niri.accent_hold_timer.as_ref().is_some_and(|(_, held)| pressed || *held == key_code) {
++            if let Some((token, _)) = self.niri.accent_hold_timer.take() {
++                self.niri.event_loop.remove(token);
++            }
++        }
++    }
++
++    /// A key as it comes, while the accents are up or after a letter was held for them: what
++    /// niri keeps from the app. None: as usual.
++    pub(super) fn accent_key(
++        &mut self,
++        key_code: Keycode,
++        raw: Option<Keysym>,
++        modified: Keysym,
++        pressed: bool,
++        mods: ModifiersState,
++    ) -> Option<FilterResult<Option<niri_config::Bind>>> {
++        // The letter held, let go: the app heard that already.
++        if !pressed && self.niri.accent_held_key == Some(key_code) {
++            self.niri.accent_held_key = None;
++            return Some(FilterResult::Intercept(None));
++        }
++        let n = self.niri.accents_up?;
++        if !pressed || super::is_modifier(modified) {
++            return None;
++        }
++        let plain = !mods.ctrl && !mods.alt && !mods.logo;
++        let number = |sym: u32, one: Keysym| {
++            let n = sym.wrapping_sub(one.raw()) as usize;
++            (n < 9).then_some(n + 1)
++        };
++        let said = match raw.map(|r| r.raw()) {
++            Some(sym) if plain => match number(sym, Keysym::_1).or_else(|| number(modified.raw(), Keysym::_1)).or_else(|| number(sym, Keysym::KP_1)) {
++                Some(i) if i <= n => Some(format!("pick {i}")),
++                _ => match Keysym::from(sym) {
++                    Keysym::Left => Some("left".to_string()),
++                    Keysym::Right => Some("right".to_string()),
++                    Keysym::Return | Keysym::KP_Enter => Some("enter".to_string()),
++                    Keysym::Escape => Some("close".to_string()),
++                    _ => None,
++                },
++            },
++            _ => None,
++        };
++        match said {
++            Some(said) => {
++                if !matches!(said.as_str(), "left" | "right") {
++                    self.niri.accents_up = None;
++                }
++                self.accents_tell(&said);
++                self.niri.suppressed_keys.insert(key_code);
++                Some(FilterResult::Intercept(None))
++            }
++            None => {
++                // Typing on: they go, and the key's the app's.
++                self.niri.accents_up = None;
++                self.accents_tell("close");
++                None
++            }
++        }
++    }
++
++    /// A click: the accents go (the click picks one, if it's on them).
++    pub(super) fn accents_clicked(&mut self) {
++        self.niri.accents_up = None;
++    }
++
++    /// A key pressed that went to the app: if it's a letter with accents, held long enough
++    /// they're shown, and it isn't repeated.
++    pub(super) fn accent_hold_start(&mut self, key_code: Keycode, modified: Keysym, mods: ModifiersState) {
++        if mods.ctrl || mods.alt || mods.logo {
++            return;
++        }
++        let Some(typed) = modified.key_char() else { return };
++        let delay = {
++            let config = self.niri.config.borrow();
++            let Some(hold) = &config.hold_for_accents else { return };
++            let n = hold.accents_of(typed);
++            if n == 0 || hold.spawn.as_ref().is_none_or(|s| s.command.is_empty()) {
++                return;
++            }
++            match &self.niri.keyboard_focus {
++                KeyboardFocus::Layout { surface: Some(_) } => {
++                    let app = self.niri.layout.focus().and_then(|m| {
++                        crate::utils::with_toplevel_role(m.toplevel(), |role| role.app_id.clone())
++                    });
++                    if hold.is_except(app.as_deref()) {
++                        return;
++                    }
++                }
++                KeyboardFocus::LayerShell { .. } => {}
++                _ => return,
++            }
++            // (Before the app would repeat it.)
++            let delay = config.input.keyboard.repeat_delay.saturating_sub(150).max(150);
++            (n, delay)
++        };
++        let (n, delay) = delay;
++        if let Some((token, _)) = self.niri.accent_hold_timer.take() {
++            self.niri.event_loop.remove(token);
++        }
++        let timer = Timer::from_duration(Duration::from_millis(u64::from(delay)));
++        let token = self
++            .niri
++            .event_loop
++            .insert_source(timer, move |_, _, state| {
++                state.niri.accent_hold_timer = None;
++                state.accent_held(key_code, typed, n);
++                TimeoutAction::Drop
++            })
++            .unwrap();
++        self.niri.accent_hold_timer = Some((token, key_code));
++    }
++
++    /// Held long enough: the app hears it let go (so it doesn't repeat), and the accents show.
++    fn accent_held(&mut self, key_code: Keycode, typed: char, n: usize) {
++        let keyboard = self.niri.seat.get_keyboard().unwrap();
++        let serial = SERIAL_COUNTER.next_serial();
++        let time = get_monotonic_time().as_millis() as u32;
++        keyboard.input_forward(self, key_code, KeyState::Released, serial, time, false);
++        self.niri.accent_held_key = Some(key_code);
++        self.niri.accents_up = Some(n);
++        self.accents_tell(&format!("show {typed}"));
++    }
++
++    fn accents_tell(&mut self, what: &str) {
++        let command = {
++            let config = self.niri.config.borrow();
++            let Some(spawn) = config.hold_for_accents.as_ref().and_then(|h| h.spawn.as_ref()) else { return };
++            spawn.command.clone()
++        };
++        let mut command = command;
++        command.extend(what.split(' ').map(str::to_string));
++        spawn_with_env(command, None, self.text_spot_env());
++    }
++
++    /// Where the text cursor is, if the app with the keyboard said (text-input: smithay hears
++    /// it only while an input method runs, fcitx5 or IBus), and the pointer, for what's shown
++    /// there: `NAMI_TEXT_CURSOR` (`<output> <x> <y> <w> <h>`) and
++    /// `NAMI_POINTER` (`<output> <x> <y>`), within that output, in logical pixels.
++    pub fn text_spot_env(&self) -> Vec<(String, String)> {
++        let mut env = Vec::new();
++        let pointer = self.niri.seat.get_pointer().unwrap().current_location();
++        if let Some((output, at)) = self.niri.output_under(pointer) {
++            env.push(("NAMI_POINTER".to_string(), format!("{} {} {}", output.name(), at.x.round(), at.y.round())));
++        }
++        if let Some(cursor) = self.text_cursor() {
++            env.push(("NAMI_TEXT_CURSOR".to_string(), cursor));
++        }
++        env
++    }
++
++    fn text_cursor(&self) -> Option<String> {
++        let mut surface = None;
++        self.niri.seat.text_input().with_active_text_input(|_, s| surface = Some(s.clone()));
++        let surface = surface?;
++        // (smithay keeps where the app said its cursor is for an input method's popup, and
++        // doesn't say it otherwise: it's read from how the input method's state is written.)
++        let said = format!("{:?}", self.niri.seat.input_method());
++        let (x, y, w, h) = said_rect(&said)?;
++        let (mapped, output) = self.niri.layout.find_window_and_output(&surface)?;
++        let output = output?;
++        let at = self.niri.layout.monitor_for_output(output)?.window_loc_on_output(&mapped.window)?;
++        // (Where the app said is within its surface; the window's corner, within its geometry.)
++        let geo = mapped.window.geometry();
++        let x = at.x + f64::from(x - geo.loc.x);
++        let y = at.y + f64::from(y - geo.loc.y);
++        Some(format!("{} {} {} {w} {h}", output.name(), x.round(), y.round()))
++    }
++}
++
++/// The text cursor's rectangle in an input method's state as it's written (`{:?}`): its popup's
++/// `rectangle`. None if no app has said one.
++fn said_rect(said: &str) -> Option<(i32, i32, i32, i32)> {
++    let part = &said[said.find("popup_handle")?..];
++    let part = &part[..part.find("keyboard_grab").unwrap_or(part.len())];
++    let rest = &part[part.rfind("rectangle: Rectangle")?..];
++    let num = |name: &str| -> Option<i32> {
++        let at = rest.find(&format!(" {name}: "))? + name.len() + 3;
++        rest[at..].split(|c: char| c != '-' && !c.is_ascii_digit()).next()?.parse().ok()
++    };
++    let rect = (num("x")?, num("y")?, num("width")?, num("height")?);
++    (rect != (0, 0, 0, 0)).then_some(rect)
++}
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn rect_as_written() {
++        let said = "InputMethodHandle { inner: Mutex { data: InputMethod { instance: None, popup_handle: PopupHandle { surface: None, rectangle: Rectangle<smithay::utils::geometry::Logical> { x: 120, y: -4, width: 2, height: 18 } }, keyboard_grab: InputMethodKeyboardGrab { .. } }, poisoned: false, .. } }";
++        assert_eq!(super::said_rect(said), Some((120, -4, 2, 18)));
++        let unset = said.replace("x: 120, y: -4, width: 2, height: 18", "x: 0, y: 0, width: 0, height: 0");
++        assert_eq!(super::said_rect(&unset), None);
++        assert_eq!(super::said_rect("nothing"), None);
++    }
++}
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -54,9 +54,10 @@
+ use crate::ui::mru::{WindowMru, WindowMruUi};
+ use crate::ui::screenshot_ui::ScreenshotUi;
+ use crate::ui::title_bar::TitleBarPart;
+-use crate::utils::spawning::{spawn, spawn_sh};
++use crate::utils::spawning::{spawn_sh, spawn_with_env};
+ use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+ 
++mod accents;
+ pub mod backend_ext;
+ pub mod move_grab;
+ pub mod pick_color_grab;
+@@ -388,6 +389,8 @@
+                 self.niri.event_loop.remove(token);
+             }
+         }
++        // (A letter held for its accents isn't, once another key goes down or it's let go.)
++        self.accent_hold_stop(event.key_code(), pressed);
+ 
+         if pressed {
+             self.hide_cursor_if_needed();
+@@ -534,6 +537,11 @@
+                     this.niri.screenshot_ui.set_space_down(pressed);
+                 }
+ 
++                // The accents up, or the letter held for them let go (namiOS's: `hold-for-accents`).
++                if let Some(res) = this.accent_key(key_code, raw, modified, pressed, *mods) {
++                    return res;
++                }
++
+                 // A key that went to the app as another (Super as Command): let go as that.
+                 if !pressed {
+                     if let Some(sent) = this.niri.mac_keys_held.remove(&key_code) {
+@@ -582,6 +590,11 @@
+                         }
+                     }
+ 
++                    // A letter that has accents, held: they show.
++                    if pressed && !is_inhibiting_shortcuts {
++                        this.accent_hold_start(key_code, modified, *mods);
++                    }
++
+                     // Interaction with the active window, immediately update the active window's
+                     // focus timestamp without waiting for a possible pending MRU lock-in delay.
+                     this.niri.mru_apply_keyboard_commit();
+@@ -849,7 +862,8 @@
+             }
+             Action::Spawn(command) => {
+                 let (token, _) = self.niri.activation_state.create_external_token(None);
+-                spawn(command, Some(token.clone()));
++                // (With where the text cursor and the pointer are: the emoji picker's.)
++                spawn_with_env(command, Some(token.clone()), self.text_spot_env());
+             }
+             Action::SpawnSh(command) => {
+                 let (token, _) = self.niri.activation_state.create_external_token(None);
+@@ -2953,6 +2967,11 @@
+     fn on_pointer_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
+         let pointer = self.niri.seat.get_pointer().unwrap();
+ 
++        // (A click and the accents go: it picks one if it's on them.)
++        if event.state() == ButtonState::Pressed {
++            self.accents_clicked();
++        }
++
+         let serial = SERIAL_COUNTER.next_serial();
+ 
+         let button = event.button();
+--- a/src/layout/monitor.rs
++++ b/src/layout/monitor.rs
+@@ -1349,6 +1349,19 @@
+     /// Returns the geometry of the active tile relative to and clamped to the output.
+     ///
+     /// During animations, assumes the final view position.
++    /// Where a window's own top-left is drawn within the output (not its tile's: below a title
++    /// bar), namiOS's: for what's shown at its text cursor. None in the overview.
++    pub fn window_loc_on_output(&self, window: &W::Id) -> Option<Point<f64, Logical>> {
++        if self.overview_progress.is_some() {
++            return None;
++        }
++        self.workspaces_with_render_geo().find_map(|(ws, geo)| {
++            ws.tiles_with_render_positions()
++                .find(|(tile, _, _)| tile.window().id() == window)
++                .map(|(tile, pos, _)| geo.loc + pos + tile.window_loc())
++        })
++    }
++
+     pub fn active_tile_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+         if self.overview_open {
+             return None;
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -330,6 +330,12 @@
+     /// Keys pressed with Super that went to the app as others (`mac-keys`): what each went as,
+     /// held until it's let go (None: several, already pressed and let go).
+     pub mac_keys_held: HashMap<Keycode, Option<Keycode>>,
++    /// A letter held for its accents (`hold-for-accents`), until it's held long enough: its key.
++    pub accent_hold_timer: Option<(RegistrationToken, Keycode)>,
++    /// That letter, held long enough: the app heard it let go, so its letting go isn't sent.
++    pub accent_held_key: Option<Keycode>,
++    /// The accents are up, this many: the numbers up to it, the arrows, Return and Escape pick.
++    pub accents_up: Option<usize>,
+     /// Button codes of the mouse buttons to suppress.
+     pub suppressed_buttons: HashSet<u32>,
+     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
+@@ -2701,6 +2707,9 @@
+             popup_grab: None,
+             suppressed_keys: HashSet::new(),
+             mac_keys_held: HashMap::new(),
++            accent_hold_timer: None,
++            accent_held_key: None,
++            accents_up: None,
+             suppressed_buttons: HashSet::new(),
+             bind_cooldown_timers: HashMap::new(),
+             bind_repeat_timer: Option::default(),
+--- a/src/utils/spawning.rs
++++ b/src/utils/spawning.rs
+@@ -64,6 +64,16 @@
+ 
+ /// Spawns the command to run independently of the compositor.
+ pub fn spawn<T: AsRef<OsStr> + Send + 'static>(command: Vec<T>, token: Option<XdgActivationToken>) {
++    spawn_with_env(command, token, Vec::new());
++}
++
++/// The same, with these in its environment too (namiOS's: where the text cursor and the pointer
++/// are, for what's shown there).
++pub fn spawn_with_env<T: AsRef<OsStr> + Send + 'static>(
++    command: Vec<T>,
++    token: Option<XdgActivationToken>,
++    extra: Vec<(String, String)>,
++) {
+     let _span = tracy_client::span!();
+ 
+     if command.is_empty() {
+@@ -75,7 +85,7 @@
+         .name("Command Spawner".to_owned())
+         .spawn(move || {
+             let (command, args) = command.split_first().unwrap();
+-            spawn_sync(command, args, token);
++            spawn_sync(command, args, token, &extra);
+         });
+ 
+     if let Err(err) = res {
+@@ -97,6 +107,7 @@
+     command: impl AsRef<OsStr>,
+     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+     token: Option<XdgActivationToken>,
++    extra: &[(String, String)],
+ ) {
+     let _span = tracy_client::span!();
+ 
+@@ -149,6 +160,10 @@
+     }
+     drop(env);
+ 
++    for (name, value) in extra {
++        process.env(name, value);
++    }
++
+     if let Some(token) = token.as_ref() {
+         process.env("XDG_ACTIVATION_TOKEN", token.as_str());
+         process.env("DESKTOP_STARTUP_ID", token.as_str());

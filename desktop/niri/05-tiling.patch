@@ -1,0 +1,2296 @@
+--- a/niri-config/src/layout.rs
++++ b/niri-config/src/layout.rs
+@@ -24,6 +24,8 @@
+     pub gaps: f64,
+     pub struts: Struts,
+     pub background_color: Color,
++    /// namiOS's Tiling: windows laid out as Hyprland's dwindle does, rather than in a row.
++    pub dwindle: bool,
+ }
+ 
+ impl Default for Layout {
+@@ -52,6 +54,7 @@
+                 PresetSize::Proportion(2. / 3.),
+             ],
+             background_color: DEFAULT_BACKGROUND_COLOR,
++            dwindle: false,
+         }
+     }
+ }
+@@ -68,6 +71,7 @@
+             always_center_single_column,
+             empty_workspace_above_first,
+             gaps,
++            dwindle,
+         );
+ 
+         merge_clone!(
+@@ -126,6 +130,8 @@
+     pub struts: Option<Struts>,
+     #[knuffel(child)]
+     pub background_color: Option<Color>,
++    #[knuffel(child)]
++    pub dwindle: Option<Flag>,
+ }
+ 
+ #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1472,6 +1472,7 @@
+                     b: 0.25,
+                     a: 1.0,
+                 },
++                dwindle: false,
+             },
+             prefer_no_csd: true,
+             cursor: Cursor {
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -472,6 +472,12 @@
+                         .map(|mon| mon.active_workspace_ref())
+                         .or_else(|| self.niri.layout.active_workspace());
+ 
++                    // (In namiOS's Tiling, a window that doesn't float tiles: see above.)
++                    let ws = ws.filter(|ws| {
++                        !ws.is_dwindle()
++                            || rules.compute_open_floating(&toplevel)
++                            || rules.open_maximized_to_edges.is_some()
++                    });
+                     if let Some(ws) = ws {
+                         // If the window is pending fullscreen, then this will do nothing. But
+                         // that's expected: the window remains fullscreen, and we simply remember
+@@ -1131,7 +1137,12 @@
+         let mut is_pending_maximized = false;
+         if let Some(ws) = ws {
+             // Set a fullscreen and maximized state based on window request and window rule.
+-            is_pending_maximized = (*wants_maximized && rules.open_maximized_to_edges.is_none())
++            // (In namiOS's Tiling, a window that doesn't float tiles, whatever it asks: Firefox
++            // asks to open maximized, and would sit beneath the tiles.)
++            let tiles = !is_floating && ws.is_dwindle();
++            is_pending_maximized = (*wants_maximized
++                && rules.open_maximized_to_edges.is_none()
++                && !tiles)
+                 || rules.open_maximized_to_edges == Some(true);
+ 
+             if (wants_fullscreen.is_some() && rules.open_fullscreen.is_none())
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -3013,6 +3013,40 @@
+ 
+                 // FIXME: granular.
+                 self.niri.queue_redraw_all();
++            } else if let Some((window, edges, location)) =
++                (button == Some(MouseButton::Left) && !is_overview_open && !pointer.is_grabbed())
++                    .then(|| {
++                        let location = pointer.current_location();
++                        let (output, pos_within_output) = self.niri.output_under(location)?;
++                        let (window, edges) = self
++                            .niri
++                            .layout
++                            .tiling_line_under(output, pos_within_output)?;
++                        Some((window, edges, location))
++                    })
++                    .flatten()
++            {
++                // namiOS's Tiling: the line between windows, dragged.
++                self.niri.layout.activate_window(&window);
++                if self
++                    .niri
++                    .layout
++                    .interactive_resize_begin(window.clone(), edges)
++                {
++                    let start_data = PointerGrabStartData {
++                        focus: None,
++                        button: button_code,
++                        location,
++                    };
++                    let grab = ResizeGrab::new(start_data, window);
++                    pointer.set_grab(self, grab, serial, Focus::Clear);
++                    self.niri
++                        .cursor_manager
++                        .set_cursor_image(CursorImageStatus::Named(edges.cursor_icon()));
++                }
++
++                // FIXME: granular.
++                self.niri.queue_redraw_all();
+             } else if let Some((output, ws)) = is_overview_open
+                 .then(|| self.niri.workspace_under_cursor(false))
+                 .flatten()
+--- a/src/layout/dwindle.rs
++++ b/src/layout/dwindle.rs
+@@ -0,0 +1,481 @@
++//! namiOS's Tiling: windows laid out as Hyprland's dwindle does.
++//!
++//! Each new window splits the area of the one it opens from in two, along that area's longer
++//! side, so the windows always fill the screen. Closing one gives its space back to its sibling.
++//! The floating space keeps these windows (`layout { dwindle; }`): this is only the tree, and
++//! where it puts each window.
++
++use smithay::utils::{Logical, Point, Rectangle, Size};
++
++use crate::utils::ResizeEdge;
++
++/// The smallest share of a split either side keeps.
++const MIN_RATIO: f64 = 0.1;
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum Side {
++    Left,
++    Right,
++    Up,
++    Down,
++}
++
++#[derive(Debug)]
++pub struct Dwindle<Id> {
++    root: Option<Node<Id>>,
++}
++
++#[derive(Debug)]
++enum Node<Id> {
++    Leaf {
++        id: Id,
++        /// Keeps its place without showing: a window being dragged, or full screen for now.
++        hole: bool,
++        /// Where it was laid out last.
++        rect: Rectangle<f64, Logical>,
++    },
++    Split(Box<Split<Id>>),
++}
++
++#[derive(Debug)]
++struct Split<Id> {
++    /// Top and bottom, rather than side by side.
++    vertical: bool,
++    /// The first one's share.
++    ratio: f64,
++    first: Node<Id>,
++    second: Node<Id>,
++    /// Where it was laid out last.
++    rect: Rectangle<f64, Logical>,
++}
++
++impl<Id> Default for Dwindle<Id> {
++    fn default() -> Self {
++        Self { root: None }
++    }
++}
++
++impl<Id: Clone + PartialEq> Node<Id> {
++    fn leaf(id: Id, rect: Rectangle<f64, Logical>) -> Self {
++        Node::Leaf {
++            id,
++            hole: false,
++            rect,
++        }
++    }
++
++    fn rect(&self) -> Rectangle<f64, Logical> {
++        match self {
++            Node::Leaf { rect, .. } => *rect,
++            Node::Split(split) => split.rect,
++        }
++    }
++
++    fn contains(&self, want: &Id) -> bool {
++        match self {
++            Node::Leaf { id, .. } => id == want,
++            Node::Split(split) => split.first.contains(want) || split.second.contains(want),
++        }
++    }
++
++    fn leaf_mut(&mut self, want: &Id) -> Option<&mut Node<Id>> {
++        match self {
++            Node::Leaf { id, .. } if id == want => Some(self),
++            Node::Leaf { .. } => None,
++            Node::Split(split) => match split.first.leaf_mut(want) {
++                Some(leaf) => Some(leaf),
++                None => split.second.leaf_mut(want),
++            },
++        }
++    }
++
++    fn shows(&self, visible: &dyn Fn(&Id) -> bool) -> bool {
++        match self {
++            Node::Leaf { id, hole, .. } => *hole || visible(id),
++            Node::Split(split) => split.first.shows(visible) || split.second.shows(visible),
++        }
++    }
++
++    fn collect(&self, out: &mut Vec<Id>) {
++        match self {
++            Node::Leaf { id, .. } => out.push(id.clone()),
++            Node::Split(split) => {
++                split.first.collect(out);
++                split.second.collect(out);
++            }
++        }
++    }
++
++    /// Takes the leaf out; its sibling takes the parent's place.
++    fn remove(self, want: &Id) -> Option<Node<Id>> {
++        match self {
++            Node::Leaf { ref id, .. } if id == want => None,
++            Node::Leaf { .. } => Some(self),
++            Node::Split(mut split) => {
++                if split.first.contains(want) {
++                    match split.first.remove(want) {
++                        Some(first) => {
++                            split.first = first;
++                            Some(Node::Split(split))
++                        }
++                        None => Some(split.second),
++                    }
++                } else if split.second.contains(want) {
++                    match split.second.remove(want) {
++                        Some(second) => {
++                            split.second = second;
++                            Some(Node::Split(split))
++                        }
++                        None => Some(split.first),
++                    }
++                } else {
++                    Some(Node::Split(split))
++                }
++            }
++        }
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn layout(
++        &mut self,
++        area: Rectangle<f64, Logical>,
++        gap: f64,
++        scale: f64,
++        reorient: bool,
++        visible: &dyn Fn(&Id) -> bool,
++        out: &mut Vec<(Id, Rectangle<f64, Logical>)>,
++    ) {
++        match self {
++            Node::Leaf { id, hole, rect } => {
++                *rect = area;
++                if !*hole && visible(id) {
++                    out.push((id.clone(), area));
++                }
++            }
++            Node::Split(split) => {
++                split.rect = area;
++                let first = split.first.shows(visible);
++                let second = split.second.shows(visible);
++                if !second {
++                    split.first.layout(area, gap, scale, reorient, visible, out);
++                    split
++                        .second
++                        .layout(area, gap, scale, reorient, visible, out);
++                    return;
++                }
++                if !first {
++                    split
++                        .second
++                        .layout(area, gap, scale, reorient, visible, out);
++                    split.first.layout(area, gap, scale, reorient, visible, out);
++                    return;
++                }
++
++                if reorient {
++                    split.vertical = area.size.h > area.size.w;
++                }
++
++                let round = |v: f64| (v * scale).round() / scale;
++                let (a, b) = if split.vertical {
++                    let avail = f64::max(area.size.h - gap, 2.);
++                    let h = round(avail * split.ratio).clamp(1., avail - 1.);
++                    (
++                        Rectangle::new(area.loc, Size::from((area.size.w, h))),
++                        Rectangle::new(
++                            Point::from((area.loc.x, area.loc.y + h + gap)),
++                            Size::from((area.size.w, avail - h)),
++                        ),
++                    )
++                } else {
++                    let avail = f64::max(area.size.w - gap, 2.);
++                    let w = round(avail * split.ratio).clamp(1., avail - 1.);
++                    (
++                        Rectangle::new(area.loc, Size::from((w, area.size.h))),
++                        Rectangle::new(
++                            Point::from((area.loc.x + w + gap, area.loc.y)),
++                            Size::from((avail - w, area.size.h)),
++                        ),
++                    )
++                };
++                split.first.layout(a, gap, scale, reorient, visible, out);
++                split.second.layout(b, gap, scale, reorient, visible, out);
++            }
++        }
++    }
++
++    /// The split nearest the leaf whose line is on the leaf's `side`: its ratio and its
++    /// orientation, so the line can move.
++    fn split_on_side(&mut self, want: &Id, side: Side) -> Option<&mut Split<Id>> {
++        let Node::Split(split) = self else {
++            return None;
++        };
++        let in_first = split.first.contains(want);
++        if !in_first && !split.second.contains(want) {
++            return None;
++        }
++
++        // Deeper first: the nearest one.
++        let child = if in_first {
++            &mut split.first
++        } else {
++            &mut split.second
++        };
++        // (The borrow checker can't see that the recursive borrow ends when it's None.)
++        if child.split_on_side_exists(want, side) {
++            let child = if in_first {
++                &mut split.first
++            } else {
++                &mut split.second
++            };
++            return child.split_on_side(want, side);
++        }
++
++        let matches = match side {
++            Side::Right => !split.vertical && in_first,
++            Side::Left => !split.vertical && !in_first,
++            Side::Down => split.vertical && in_first,
++            Side::Up => split.vertical && !in_first,
++        };
++        matches.then_some(&mut **split)
++    }
++
++    fn split_on_side_exists(&self, want: &Id, side: Side) -> bool {
++        let Node::Split(split) = self else {
++            return false;
++        };
++        let in_first = split.first.contains(want);
++        if !in_first && !split.second.contains(want) {
++            return false;
++        }
++        let child = if in_first {
++            &split.first
++        } else {
++            &split.second
++        };
++        if child.split_on_side_exists(want, side) {
++            return true;
++        }
++        match side {
++            Side::Right => !split.vertical && in_first,
++            Side::Left => !split.vertical && !in_first,
++            Side::Down => split.vertical && in_first,
++            Side::Up => split.vertical && !in_first,
++        }
++    }
++}
++
++impl<Id: Clone + PartialEq> Dwindle<Id> {
++    pub fn is_empty(&self) -> bool {
++        self.root.is_none()
++    }
++
++    pub fn contains(&self, id: &Id) -> bool {
++        self.root.as_ref().is_some_and(|root| root.contains(id))
++    }
++
++    /// The windows in it, first to last (holes too).
++    pub fn ids(&self) -> Vec<Id> {
++        let mut out = Vec::new();
++        if let Some(root) = &self.root {
++            root.collect(&mut out);
++        }
++        out
++    }
++
++    /// Where the window was laid out last.
++    pub fn rect(&self, want: &Id) -> Option<Rectangle<f64, Logical>> {
++        fn find<Id: PartialEq>(node: &Node<Id>, want: &Id) -> Option<Rectangle<f64, Logical>> {
++            match node {
++                Node::Leaf { id, rect, .. } => (id == want).then_some(*rect),
++                Node::Split(split) => {
++                    find(&split.first, want).or_else(|| find(&split.second, want))
++                }
++            }
++        }
++        find(self.root.as_ref()?, want)
++    }
++
++    /// Where a window that's away keeps its place, if one does.
++    pub fn hole_rect(&self) -> Option<Rectangle<f64, Logical>> {
++        fn find<Id>(node: &Node<Id>) -> Option<Rectangle<f64, Logical>> {
++            match node {
++                Node::Leaf { hole, rect, .. } => hole.then_some(*rect),
++                Node::Split(split) => find(&split.first).or_else(|| find(&split.second)),
++            }
++        }
++        find(self.root.as_ref()?)
++    }
++
++    /// Adds a window, splitting `target`'s area in two along its longer side (or the whole of
++    /// it, for the first one). It goes second, right or below, unless `first`.
++    pub fn insert(&mut self, new: Id, target: Option<&Id>, first: bool) {
++        let Some(root) = &mut self.root else {
++            self.root = Some(Node::leaf(new, Rectangle::default()));
++            return;
++        };
++
++        let node = match target.and_then(|t| root.leaf_mut(t)) {
++            Some(leaf) => leaf,
++            // Nothing to split from: the last one.
++            None => {
++                let mut ids = Vec::new();
++                root.collect(&mut ids);
++                let last = ids.pop().unwrap();
++                root.leaf_mut(&last).unwrap()
++            }
++        };
++
++        let rect = node.rect();
++        let old = std::mem::replace(node, Node::leaf(new.clone(), rect));
++        let new = Node::leaf(new, rect);
++        let (first_node, second_node) = if first { (new, old) } else { (old, new) };
++        *node = Node::Split(Box::new(Split {
++            vertical: rect.size.h > rect.size.w,
++            ratio: 0.5,
++            first: first_node,
++            second: second_node,
++            rect,
++        }));
++    }
++
++    /// Takes a window out: its sibling gets its space.
++    pub fn remove(&mut self, id: &Id) {
++        if let Some(root) = self.root.take() {
++            self.root = root.remove(id);
++        }
++    }
++
++    /// Whether the window keeps a place here without showing.
++    pub fn has_hole(&self, want: &Id) -> bool {
++        fn find<Id: PartialEq>(node: &Node<Id>, want: &Id) -> bool {
++            match node {
++                Node::Leaf { id, hole, .. } => *hole && id == want,
++                Node::Split(split) => find(&split.first, want) || find(&split.second, want),
++            }
++        }
++        self.root.as_ref().is_some_and(|root| find(root, want))
++    }
++
++    /// The window keeps its place, showing nothing, until it's back (or forgotten).
++    pub fn make_hole(&mut self, want: &Id) {
++        if let Some(Node::Leaf { hole, .. }) = self.root.as_mut().and_then(|r| r.leaf_mut(want)) {
++            *hole = true;
++        }
++    }
++
++    /// Puts `with` where the window kept its place.
++    pub fn fill_hole(&mut self, want: &Id, with: Id) -> bool {
++        if !self.has_hole(want) {
++            return false;
++        }
++        if let Some(Node::Leaf { id, hole, .. }) = self.root.as_mut().and_then(|r| r.leaf_mut(want))
++        {
++            *id = with;
++            *hole = false;
++            return true;
++        }
++        false
++    }
++
++    pub fn forget_hole(&mut self, want: &Id) {
++        if self.has_hole(want) {
++            self.remove(want);
++        }
++    }
++
++    /// The two windows change places.
++    pub fn swap(&mut self, a: &Id, b: &Id) {
++        fn walk<Id: Clone + PartialEq>(node: &mut Node<Id>, a: &Id, b: &Id) {
++            match node {
++                Node::Leaf { id, .. } => {
++                    if id == a {
++                        *id = b.clone();
++                    } else if id == b {
++                        *id = a.clone();
++                    }
++                }
++                Node::Split(split) => {
++                    walk(&mut split.first, a, b);
++                    walk(&mut split.second, a, b);
++                }
++            }
++        }
++        if let Some(root) = &mut self.root {
++            if a != b && root.contains(a) && root.contains(b) {
++                walk(root, a, b);
++            }
++        }
++    }
++
++    /// Lays the windows out in `area`: where each that shows goes. Those `visible` says don't
++    /// show (minimized) give their space to their sibling. `reorient` decides each split's
++    /// direction afresh from its area's shape, as windows come and go.
++    pub fn layout(
++        &mut self,
++        area: Rectangle<f64, Logical>,
++        gap: f64,
++        scale: f64,
++        reorient: bool,
++        visible: &dyn Fn(&Id) -> bool,
++    ) -> Vec<(Id, Rectangle<f64, Logical>)> {
++        let mut out = Vec::new();
++        if let Some(root) = &mut self.root {
++            root.layout(area, gap, scale, reorient, visible, &mut out);
++        }
++        out
++    }
++
++    /// Moves the line on the window's `side` so that the window's edge there is at `pos` (an x
++    /// for left and right, a y for up and down). False if there's no line on that side.
++    pub fn move_edge(&mut self, id: &Id, side: Side, pos: f64, gap: f64) -> bool {
++        let Some(root) = &mut self.root else {
++            return false;
++        };
++        let Some(split) = root.split_on_side(id, side) else {
++            return false;
++        };
++        let rect = split.rect;
++        let (start, len) = if split.vertical {
++            (rect.loc.y, rect.size.h)
++        } else {
++            (rect.loc.x, rect.size.w)
++        };
++        let len = len - gap;
++        if len <= 0. {
++            return false;
++        }
++        // The first one's far edge is the line.
++        let first_len = match side {
++            Side::Right | Side::Down => pos - start,
++            Side::Left | Side::Up => pos - gap - start,
++        };
++        split.ratio = (first_len / len).clamp(MIN_RATIO, 1. - MIN_RATIO);
++        true
++    }
++
++    pub fn has_edge(&self, id: &Id, side: Side) -> bool {
++        self.root
++            .as_ref()
++            .is_some_and(|root| root.split_on_side_exists(id, side))
++    }
++}
++
++impl Side {
++    pub fn from_edges(edges: ResizeEdge) -> (Option<Side>, Option<Side>) {
++        let h = if edges.contains(ResizeEdge::LEFT) {
++            Some(Side::Left)
++        } else if edges.contains(ResizeEdge::RIGHT) {
++            Some(Side::Right)
++        } else {
++            None
++        };
++        let v = if edges.contains(ResizeEdge::TOP) {
++            Some(Side::Up)
++        } else if edges.contains(ResizeEdge::BOTTOM) {
++            Some(Side::Down)
++        } else {
++            None
++        };
++        (h, v)
++    }
++}
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -9,6 +9,7 @@
+ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
+ 
+ use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
++use super::dwindle::{Dwindle, Side};
+ use super::scrolling::ColumnWidth;
+ use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
+ use super::workspace::{InteractiveResize, ResolvedSize};
+@@ -20,7 +21,7 @@
+ use crate::render_helpers::renderer::NiriRenderer;
+ use crate::render_helpers::xray::XrayPos;
+ use crate::render_helpers::RenderCtx;
+-use crate::utils::transaction::TransactionBlocker;
++use crate::utils::transaction::{Transaction, TransactionBlocker};
+ use crate::utils::{
+     center_preferring_top_left_in_area, clamp_preferring_top_left_in_area, ensure_min_max_size,
+     ensure_min_max_size_maybe_zero, ResizeEdge,
+@@ -67,6 +68,19 @@
+ 
+     /// Configurable properties of the layout.
+     options: Rc<Options>,
++
++    /// namiOS's Tiling (`layout { dwindle; }`): the windows that tile, laid out as Hyprland's
++    /// dwindle does, beneath any that float. None when it's off.
++    dwindle: Option<Dwindle<W::Id>>,
++
++    /// The tiling window to keep a place for as it's taken out next (dragged, or full screen).
++    dwindle_keep: Option<W::Id>,
++
++    /// The tiling window focused last: a new one splits it.
++    dwindle_last_active: Option<W::Id>,
++
++    /// Where the tiling window being resized with the pointer was as it started.
++    dwindle_resize_from: Option<Rectangle<f64, Logical>>,
+ }
+ 
+ niri_render_elements! {
+@@ -217,7 +231,11 @@
+             working_area,
+             scale,
+             clock,
++            dwindle: options.layout.dwindle.then(Dwindle::default),
+             options,
++            dwindle_keep: None,
++            dwindle_last_active: None,
++            dwindle_resize_from: None,
+         }
+     }
+ 
+@@ -238,6 +256,8 @@
+         self.working_area = working_area;
+         self.scale = scale;
+         self.options = options;
++
++        self.dwindle_relayout(true, true, None);
+     }
+ 
+     pub fn update_shaders(&mut self) {
+@@ -432,6 +452,8 @@
+                 .map(|tile| tile.window().id().clone());
+         }
+         self.interactive_resize_end(Some(id));
++        // Its sibling takes its space while it's away.
++        self.dwindle_relayout(true, true, None);
+         true
+     }
+ 
+@@ -440,6 +462,8 @@
+             self.tiles[idx].minimized = false;
+             self.tiles[idx].window_mut().set_minimized(false);
+             self.tiles[idx].start_open_animation();
++            let id = self.tiles[idx].window().id().clone();
++            self.dwindle_relayout(true, true, Some(&id));
+         }
+     }
+ 
+@@ -448,6 +472,14 @@
+     }
+ 
+     fn add_tile_at(&mut self, mut idx: usize, mut tile: Tile<W>, activate: bool) {
++        // Tiling: back to its place, or one that tiled before full screen.
++        if let Some(tree) = &self.dwindle {
++            if tree.has_hole(tile.window().id()) || !tile.restore_to_floating {
++                self.add_tile_tiled(tile, activate, None);
++                return;
++            }
++        }
++
+         tile.update_config(self.view_size, self.scale, self.options.clone());
+ 
+         // Restore the previous floating window size, and in case the tile is fullscreen,
+@@ -503,6 +535,7 @@
+         self.tiles.insert(idx, tile);
+ 
+         self.bring_up_descendants_of(idx);
++        self.dwindle_sort_below();
+     }
+ 
+     pub fn add_tile_above(&mut self, above: &W::Id, mut tile: Tile<W>, activate: bool) {
+@@ -560,6 +593,21 @@
+         let mut tile = self.tiles.remove(idx);
+         let data = self.data.remove(idx);
+ 
++        // Tiling: its sibling gets its space, unless it keeps its place to come back to.
++        let id = tile.window().id().clone();
++        let tiled = self.is_tiled_id(&id);
++        let keep = self.dwindle_keep.take().as_ref() == Some(&id);
++        if let Some(tree) = self.dwindle.as_mut().filter(|_| tiled) {
++            if keep {
++                tree.make_hole(&id);
++            } else {
++                tree.remove(&id);
++            }
++        }
++        if self.dwindle_last_active.as_ref() == Some(&id) {
++            self.dwindle_last_active = None;
++        }
++
+         // Leaving (to tile, or to another screen): it shows again.
+         tile.minimized = false;
+         tile.window_mut().set_minimized(false);
+@@ -582,19 +630,23 @@
+             }
+         }
+ 
+-        // Store the floating size if we have one.
+-        if let Some(size) = tile.window().expected_size() {
+-            tile.floating_window_size = Some(size);
++        // Store the floating size and position, if it floats (a tiling one keeps the ones from
++        // when it floated last).
++        if !tiled {
++            if let Some(size) = tile.window().expected_size() {
++                tile.floating_window_size = Some(size);
++            }
++            tile.floating_pos = Some(data.pos);
+         }
+-        // Store the floating position.
+-        tile.floating_pos = Some(data.pos);
++
++        self.dwindle_relayout(true, true, None);
+ 
+         let width = ColumnWidth::Fixed(tile.tile_expected_or_current_size().w);
+         RemovedTile {
+             tile,
+             width,
+             is_full_width: false,
+-            is_floating: true,
++            is_floating: !tiled,
+         }
+     }
+ 
+@@ -625,6 +677,9 @@
+         self.unminimize(idx);
+ 
+         self.active_window_id = Some(id.clone());
++        if self.is_tiled_id(id) {
++            self.dwindle_last_active = Some(id.clone());
++        }
+         true
+     }
+ 
+@@ -637,6 +692,10 @@
+         self.raise_window(idx, 0);
+         self.active_window_id = Some(id.clone());
+         self.bring_up_descendants_of(0);
++        if self.is_tiled_id(id) {
++            self.dwindle_last_active = Some(id.clone());
++        }
++        self.dwindle_sort_below();
+ 
+         true
+     }
+@@ -804,6 +863,11 @@
+         let Some(id) = id.or(self.active_window_id.as_ref()) else {
+             return;
+         };
++        if self.is_tiled_id(id) {
++            let id = id.clone();
++            self.dwindle_resize(&id, false, change);
++            return;
++        }
+         let idx = self.idx_of(id).unwrap();
+ 
+         let tile = &mut self.tiles[idx];
+@@ -851,6 +915,11 @@
+         let Some(id) = id.or(self.active_window_id.as_ref()) else {
+             return;
+         };
++        if self.is_tiled_id(id) {
++            let id = id.clone();
++            self.dwindle_resize(&id, true, change);
++            return;
++        }
+         let idx = self.idx_of(id).unwrap();
+ 
+         let tile = &mut self.tiles[idx];
+@@ -919,19 +988,19 @@
+     }
+ 
+     pub fn focus_left(&mut self) -> bool {
+-        self.focus_directional(|focus, other| focus.x - other.x)
++        self.dwindle_focus(Side::Left) || self.focus_directional(|focus, other| focus.x - other.x)
+     }
+ 
+     pub fn focus_right(&mut self) -> bool {
+-        self.focus_directional(|focus, other| other.x - focus.x)
++        self.dwindle_focus(Side::Right) || self.focus_directional(|focus, other| other.x - focus.x)
+     }
+ 
+     pub fn focus_up(&mut self) -> bool {
+-        self.focus_directional(|focus, other| focus.y - other.y)
++        self.dwindle_focus(Side::Up) || self.focus_directional(|focus, other| focus.y - other.y)
+     }
+ 
+     pub fn focus_down(&mut self) -> bool {
+-        self.focus_directional(|focus, other| other.y - focus.y)
++        self.dwindle_focus(Side::Down) || self.focus_directional(|focus, other| other.y - focus.y)
+     }
+ 
+     pub fn focus_leftmost(&mut self) {
+@@ -995,19 +1064,27 @@
+     }
+ 
+     pub fn move_left(&mut self) {
+-        self.move_by(Point::from((-DIRECTIONAL_MOVE_PX, 0.)));
++        if !self.dwindle_swap(Side::Left) {
++            self.move_by(Point::from((-DIRECTIONAL_MOVE_PX, 0.)));
++        }
+     }
+ 
+     pub fn move_right(&mut self) {
+-        self.move_by(Point::from((DIRECTIONAL_MOVE_PX, 0.)));
++        if !self.dwindle_swap(Side::Right) {
++            self.move_by(Point::from((DIRECTIONAL_MOVE_PX, 0.)));
++        }
+     }
+ 
+     pub fn move_up(&mut self) {
+-        self.move_by(Point::from((0., -DIRECTIONAL_MOVE_PX)));
++        if !self.dwindle_swap(Side::Up) {
++            self.move_by(Point::from((0., -DIRECTIONAL_MOVE_PX)));
++        }
+     }
+ 
+     pub fn move_down(&mut self) {
+-        self.move_by(Point::from((0., DIRECTIONAL_MOVE_PX)));
++        if !self.dwindle_swap(Side::Down) {
++            self.move_by(Point::from((0., DIRECTIONAL_MOVE_PX)));
++        }
+     }
+ 
+     pub fn move_window(
+@@ -1020,6 +1097,9 @@
+         let Some(id) = id.or(self.active_window_id.as_ref()) else {
+             return;
+         };
++        if self.is_tiled_id(id) {
++            return;
++        }
+         let idx = self.idx_of(id).unwrap();
+ 
+         let mut pos = self.data[idx].logical_pos;
+@@ -1121,6 +1201,10 @@
+         let Some(id) = id.or(self.active_window_id.as_ref()).cloned() else {
+             return;
+         };
++        // (A tiling window stays in its place.)
++        if self.is_tiled_id(&id) {
++            return;
++        }
+         let idx = self.idx_of(&id).unwrap();
+ 
+         let new_pos = center_preferring_top_left_in_area(self.working_area, self.data[idx].size);
+@@ -1133,6 +1217,7 @@
+         };
+ 
+         self.bring_up_descendants_of(idx);
++        self.dwindle_sort_below();
+         true
+     }
+ 
+@@ -1156,8 +1241,11 @@
+         tile.update_window();
+         data.update(tile);
+ 
+-        // When resizing by top/left edge, update the position accordingly.
+-        if let Some(resize) = resize {
++        // When resizing by top/left edge, update the position accordingly (a tiling window
++        // stays where its place is).
++        let tiled = self.is_tiled_id(id);
++        let data = &mut self.data[tile_idx];
++        if let Some(resize) = resize.filter(|_| !tiled) {
+             let mut offset = Point::from((0., 0.));
+             if resize.edges.contains(ResizeEdge::LEFT) {
+                 offset.x += prev_size.w - data.size.w;
+@@ -1214,6 +1302,15 @@
+ 
+         let original_window_size = tile.window_size();
+ 
++        self.dwindle_resize_from = None;
++        if self.is_tiled_id(&window) {
++            let idx = self.idx_of(&window).unwrap();
++            self.dwindle_resize_from = Some(Rectangle::new(
++                self.data[idx].logical_pos,
++                self.tiles[idx].tile_size(),
++            ));
++        }
++
+         let resize = InteractiveResize {
+             window,
+             original_window_size,
+@@ -1240,6 +1337,33 @@
+         let original_window_size = resize.original_window_size;
+         let edges = resize.data.edges;
+ 
++        // Tiling: the lines between windows move with the pointer.
++        if let Some(from) = self.dwindle_resize_from {
++            let window = window.clone();
++            let gap = self.options.layout.gaps;
++            let tree = self.dwindle.as_mut().unwrap();
++            let (h, v) = Side::from_edges(edges);
++            let mut moved = false;
++            if let Some(side) = h {
++                let pos = match side {
++                    Side::Left => from.loc.x + delta.x,
++                    _ => from.loc.x + from.size.w + delta.x,
++                };
++                moved |= tree.move_edge(&window, side, pos, gap);
++            }
++            if let Some(side) = v {
++                let pos = match side {
++                    Side::Up => from.loc.y + delta.y,
++                    _ => from.loc.y + from.size.h + delta.y,
++                };
++                moved |= tree.move_edge(&window, side, pos, gap);
++            }
++            if moved {
++                self.dwindle_relayout(false, false, None);
++            }
++            return true;
++        }
++
+         if edges.intersects(ResizeEdge::LEFT_RIGHT) {
+             let mut dx = delta.x;
+             if edges.contains(ResizeEdge::LEFT) {
+@@ -1275,15 +1399,17 @@
+         }
+ 
+         self.interactive_resize = None;
++        self.dwindle_resize_from = None;
+     }
+ 
+     pub fn refresh(&mut self, is_active: bool, is_focused: bool) {
+         let active = self.active_window_id.clone();
++        let tree = &self.dwindle;
+         for tile in &mut self.tiles {
+             let win = tile.window_mut();
+ 
+             win.set_active_in_column(true);
+-            win.set_floating(true);
++            win.set_floating(!tree.as_ref().is_some_and(|t| t.contains(win.id())));
+ 
+             let mut is_active = is_active && Some(win.id()) == active.as_ref();
+             if self.options.deactivate_unfocused_windows {
+@@ -1321,6 +1447,485 @@
+         }
+     }
+ 
++    /// Whether namiOS's Tiling is on here.
++    pub fn is_dwindle(&self) -> bool {
++        self.dwindle.is_some()
++    }
++
++    /// Turns Tiling on (with nothing in it: the workspace brings its windows) or off. Off, it
++    /// gives back the windows that tiled, first to last, for the workspace to put in its row.
++    pub fn set_dwindle(&mut self, on: bool) -> Vec<RemovedTile<W>> {
++        if on {
++            if self.dwindle.is_none() {
++                self.dwindle = Some(Dwindle::default());
++            }
++            return Vec::new();
++        }
++
++        let Some(tree) = &self.dwindle else {
++            return Vec::new();
++        };
++        let mut out = Vec::new();
++        for id in tree.ids() {
++            // (Not the places kept for windows that are away.)
++            if self.has_window(&id) {
++                out.push(self.remove_tile(&id));
++            }
++        }
++        self.dwindle = None;
++        self.dwindle_keep = None;
++        self.dwindle_last_active = None;
++        self.dwindle_resize_from = None;
++        out
++    }
++
++    /// Whether the window tiles (rather than floats) here.
++    pub fn is_tiled(&self, id: &W::Id) -> bool {
++        self.is_tiled_id(id) && self.has_window(id)
++    }
++
++    fn is_tiled_id(&self, id: &W::Id) -> bool {
++        self.dwindle
++            .as_ref()
++            .is_some_and(|tree| tree.contains(id) && !tree.has_hole(id))
++    }
++
++    /// Where the tiling windows go: the working area, less the struts and a gap all around.
++    fn dwindle_area(&self) -> Rectangle<f64, Logical> {
++        let struts = self.options.layout.struts;
++        let gap = self.options.layout.gaps;
++        let round = |v: f64| (v * self.scale).round() / self.scale;
++        let area = self.working_area;
++        let x = round(area.loc.x + struts.left.0 + gap);
++        let y = round(area.loc.y + struts.top.0 + gap);
++        let w = round(area.loc.x + area.size.w - struts.right.0 - gap) - x;
++        let h = round(area.loc.y + area.size.h - struts.bottom.0 - gap) - y;
++        Rectangle::new(Point::from((x, y)), Size::from((w.max(1.), h.max(1.))))
++    }
++
++    /// Puts each tiling window in its place. `fresh` is one just added: it starts there.
++    fn dwindle_relayout(&mut self, reorient: bool, animate: bool, fresh: Option<&W::Id>) {
++        if self.dwindle.is_none() {
++            return;
++        }
++        let area = self.dwindle_area();
++        let gap = self.options.layout.gaps;
++        let scale = self.scale;
++
++        let tiles = &self.tiles;
++        let visible = |id: &W::Id| {
++            tiles
++                .iter()
++                .any(|tile| tile.window().id() == id && !tile.minimized)
++        };
++        let tree = self.dwindle.as_mut().unwrap();
++        let rects = tree.layout(area, gap, scale, reorient, &visible);
++
++        // They resize together.
++        let transaction = Transaction::new();
++        for (id, rect) in rects {
++            let Some(idx) = self.idx_of(&id) else {
++                continue;
++            };
++            self.tiles[idx].request_tile_size(rect.size, animate, Some(transaction.clone()));
++            if animate && fresh != Some(&id) {
++                self.move_and_animate(idx, rect.loc);
++            } else {
++                self.data[idx].set_logical_pos(rect.loc);
++            }
++        }
++    }
++
++    /// Floating ones above, always: they're kept first, the tiling ones after.
++    fn dwindle_sort_below(&mut self) {
++        let Some(tree) = &self.dwindle else {
++            return;
++        };
++        let tiled: Vec<bool> = self
++            .tiles
++            .iter()
++            .map(|tile| tree.contains(tile.window().id()))
++            .collect();
++        if !tiled.windows(2).all(|w| w[0] <= w[1]) {
++            let tiles = std::mem::take(&mut self.tiles);
++            let data = std::mem::take(&mut self.data);
++            let mut all: Vec<_> = zip(tiled, zip(tiles, data)).collect();
++            all.sort_by_key(|(tiled, _)| *tiled);
++            for (_, (tile, data)) in all {
++                self.tiles.push(tile);
++                self.data.push(data);
++            }
++        }
++
++        // Among the tiling ones too, children above their parents (dialogs that tile).
++        let n = self.tiles.len();
++        for _ in 0..n * n {
++            let below_parent = (0..n).find_map(|i| {
++                (i + 1..n)
++                    .find(|&j| self.tiles[j].window().is_child_of(self.tiles[i].window()))
++                    .filter(|&j| {
++                        let tree = self.dwindle.as_ref().unwrap();
++                        tree.contains(self.tiles[j].window().id())
++                            == tree.contains(self.tiles[i].window().id())
++                    })
++                    .map(|j| (j, i))
++            });
++            let Some((from, to)) = below_parent else {
++                break;
++            };
++            self.raise_window(from, to);
++        }
++    }
++
++    /// The tiling window a new one splits: the focused one, or the one focused last.
++    fn dwindle_split_target(&self, except: Option<&W::Id>) -> Option<W::Id> {
++        let tiled = |id: &W::Id| Some(id) != except && self.is_tiled(id);
++        self.active_window_id
++            .clone()
++            .filter(|id| tiled(id))
++            .or_else(|| self.dwindle_last_active.clone().filter(|id| tiled(id)))
++    }
++
++    /// Adds a window that tiles: back to its place if it kept one (onto another window it was
++    /// dragged onto, they change places); beside one it was dragged onto; or in half of the
++    /// focused one's area.
++    pub fn add_tile_tiled(&mut self, mut tile: Tile<W>, activate: bool, next_to: Option<&W::Id>) {
++        tile.update_config(self.view_size, self.scale, self.options.clone());
++        tile.minimized = false;
++        tile.window_mut().set_minimized(false);
++
++        let id = tile.window().id().clone();
++        let drop = tile.tiling_drop.take();
++        let onto = drop
++            .and_then(|pos| self.dwindle_tile_under(pos))
++            .filter(|onto| *onto != id);
++        let split = next_to
++            .filter(|next_to| self.is_tiled(next_to))
++            .cloned()
++            .or_else(|| self.dwindle_split_target(Some(&id)));
++
++        let tree = self.dwindle.get_or_insert_with(Dwindle::default);
++        if tree.fill_hole(&id, id.clone()) {
++            if let Some(onto) = &onto {
++                tree.swap(&id, onto);
++            }
++        } else if let Some(onto) = &onto {
++            // Beside it, on the side it was dropped on.
++            let first = drop.zip(tree.rect(onto)).is_some_and(|(pos, rect)| {
++                if rect.size.h > rect.size.w {
++                    pos.y < rect.loc.y + rect.size.h / 2.
++                } else {
++                    pos.x < rect.loc.x + rect.size.w / 2.
++                }
++            });
++            tree.insert(id.clone(), Some(onto), first);
++        } else {
++            tree.insert(id.clone(), split.as_ref(), false);
++        }
++
++        if activate || !self.has_visible() {
++            self.active_window_id = Some(id.clone());
++            self.dwindle_last_active = Some(id.clone());
++        }
++
++        // Beneath the floating ones.
++        let idx = self
++            .tiles
++            .iter()
++            .position(|tile| self.is_tiled_id(tile.window().id()))
++            .unwrap_or(self.tiles.len());
++        let data = Data::new(self.working_area, &tile, self.working_area.loc);
++        self.data.insert(idx, data);
++        self.tiles.insert(idx, tile);
++        self.bring_up_descendants_of(idx);
++        self.dwindle_sort_below();
++
++        self.dwindle_relayout(true, true, Some(&id));
++    }
++
++    /// Floating or tiling, for one window, as Hyprland's togglefloating.
++    pub fn set_tiled(&mut self, id: &W::Id, tiled: bool) {
++        if self.dwindle.is_none() || !self.has_window(id) || self.is_tiled(id) == tiled {
++            return;
++        }
++        let idx = self.idx_of(id).unwrap();
++
++        if tiled {
++            // Its floating size and place, for when it floats again.
++            let tile = &mut self.tiles[idx];
++            tile.floating_window_size = tile.window().expected_size();
++            tile.floating_pos = Some(self.data[idx].pos);
++
++            let split = self.dwindle_split_target(Some(id));
++            let tree = self.dwindle.as_mut().unwrap();
++            tree.insert(id.clone(), split.as_ref(), false);
++            if self.active_window_id.as_ref() == Some(id) {
++                self.dwindle_last_active = Some(id.clone());
++            }
++            self.dwindle_sort_below();
++        } else {
++            self.dwindle.as_mut().unwrap().remove(id);
++            if self.dwindle_last_active.as_ref() == Some(id) {
++                self.dwindle_last_active = None;
++            }
++
++            // As big as it floated before, or most of the screen, in the middle.
++            let area = self.working_area.size;
++            let tile = &mut self.tiles[idx];
++            let mut size = tile.floating_window_size.unwrap_or_else(|| {
++                Size::from(((area.w * 0.6).round() as i32, (area.h * 0.6).round() as i32))
++            });
++            let win = tile.window_mut();
++            let (min_size, max_size) = (win.min_size(), win.max_size());
++            size.w = ensure_min_max_size(size.w, min_size.w, max_size.w);
++            size.h = ensure_min_max_size(size.h, min_size.h, max_size.h);
++            win.request_size_once(size, true);
++
++            let tile_size = Size::from((
++                tile.tile_width_for_window_width(f64::from(size.w)),
++                tile.tile_height_for_window_height(f64::from(size.h)),
++            ));
++            let pos = tile
++                .floating_pos
++                .map(|pos| self.scale_by_working_area(pos))
++                .unwrap_or_else(|| {
++                    center_preferring_top_left_in_area(self.working_area, tile_size)
++                });
++            let pos = self.clamp_within_working_area(pos, tile_size);
++            self.move_and_animate(idx, pos);
++
++            self.raise_window(idx, 0);
++            self.bring_up_descendants_of(0);
++        }
++
++        self.dwindle_relayout(true, true, None);
++    }
++
++    /// The window keeps its place as it's taken out next, to come back to it.
++    pub fn keep_place(&mut self, id: &W::Id) {
++        self.dwindle_keep = self.is_tiled(id).then(|| id.clone());
++    }
++
++    /// The window won't come back to the place it kept.
++    pub fn forget_place(&mut self, id: &W::Id) {
++        if self.dwindle_keep.as_ref() == Some(id) {
++            self.dwindle_keep = None;
++        }
++        if let Some(tree) = &mut self.dwindle {
++            if tree.has_hole(id) {
++                tree.remove(id);
++                self.dwindle_relayout(true, true, None);
++            }
++        }
++    }
++
++    /// The tiling window that shows here, if any.
++    fn dwindle_tile_under(&self, pos: Point<f64, Logical>) -> Option<W::Id> {
++        // (Where it goes, rather than where it shows as it moves there.)
++        let tree = self.dwindle.as_ref()?;
++        self.tiles_with_offsets()
++            .map(|(tile, _)| tile.window().id())
++            .filter(|id| self.is_tiled_id(id))
++            .find(|id| tree.rect(id).is_some_and(|rect| rect.contains(pos)))
++            .cloned()
++    }
++
++    /// The nearest tiling window on that side of this one.
++    fn dwindle_neighbor(&self, id: &W::Id, side: Side) -> Option<W::Id> {
++        let tree = self.dwindle.as_ref()?;
++        let from = tree.rect(id)?;
++
++        let mut best: Option<(f64, f64, W::Id)> = None;
++        for (tile, _) in self.tiles_with_offsets() {
++            let other = tile.window().id();
++            if other == id || !self.is_tiled_id(other) {
++                continue;
++            }
++            let Some(rect) = tree.rect(other) else {
++                continue;
++            };
++            let overlap_x = f64::min(from.loc.x + from.size.w, rect.loc.x + rect.size.w)
++                - f64::max(from.loc.x, rect.loc.x);
++            let overlap_y = f64::min(from.loc.y + from.size.h, rect.loc.y + rect.size.h)
++                - f64::max(from.loc.y, rect.loc.y);
++            let (dist, overlap) = match side {
++                Side::Left => (from.loc.x - (rect.loc.x + rect.size.w), overlap_y),
++                Side::Right => (rect.loc.x - (from.loc.x + from.size.w), overlap_y),
++                Side::Up => (from.loc.y - (rect.loc.y + rect.size.h), overlap_x),
++                Side::Down => (rect.loc.y - (from.loc.y + from.size.h), overlap_x),
++            };
++            if dist < -1. || overlap <= 1. {
++                continue;
++            }
++            let better = match &best {
++                None => true,
++                Some((d, o, _)) => dist < d - 1. || (dist <= d + 1. && overlap > *o),
++            };
++            if better {
++                best = Some((dist, overlap, other.clone()));
++            }
++        }
++        best.map(|(_, _, id)| id)
++    }
++
++    /// Focuses the tiling window on that side of the focused tiling one.
++    fn dwindle_focus(&mut self, side: Side) -> bool {
++        let Some(active) = self.active_window_id.clone().filter(|id| self.is_tiled(id)) else {
++            return false;
++        };
++        let Some(next) = self.dwindle_neighbor(&active, side) else {
++            return false;
++        };
++        self.activate_window(&next);
++        true
++    }
++
++    /// The focused tiling window changes places with the one on that side. True if it tiles
++    /// (it doesn't move as a floating one does, even with nothing there).
++    fn dwindle_swap(&mut self, side: Side) -> bool {
++        let Some(active) = self.active_window_id.clone().filter(|id| self.is_tiled(id)) else {
++            return false;
++        };
++        if let Some(other) = self.dwindle_neighbor(&active, side) {
++            self.dwindle.as_mut().unwrap().swap(&active, &other);
++            self.dwindle_relayout(false, true, None);
++        }
++        true
++    }
++
++    /// Resizes a tiling window by moving the line on its far side (or near, at the screen's
++    /// edge).
++    fn dwindle_resize(&mut self, id: &W::Id, vertical: bool, change: SizeChange) {
++        let Some(idx) = self.idx_of(id) else {
++            return;
++        };
++        let area = self.dwindle_area();
++        let gap = self.options.layout.gaps;
++        let tile = &self.tiles[idx];
++        let Some(tree) = &mut self.dwindle else {
++            return;
++        };
++        let Some(rect) = tree.rect(id) else {
++            return;
++        };
++
++        let (start, len, avail) = if vertical {
++            (rect.loc.y, rect.size.h, area.size.h)
++        } else {
++            (rect.loc.x, rect.size.w, area.size.w)
++        };
++        let want = match change {
++            SizeChange::SetFixed(px) if vertical => {
++                tile.tile_height_for_window_height(f64::from(px))
++            }
++            SizeChange::SetFixed(px) => tile.tile_width_for_window_width(f64::from(px)),
++            SizeChange::SetProportion(prop) => avail * prop / 100.,
++            SizeChange::AdjustFixed(delta) => len + f64::from(delta),
++            SizeChange::AdjustProportion(delta) => len + avail * delta / 100.,
++        };
++
++        let (far, near) = if vertical {
++            (Side::Down, Side::Up)
++        } else {
++            (Side::Right, Side::Left)
++        };
++        let moved = if tree.has_edge(id, far) {
++            tree.move_edge(id, far, start + want, gap)
++        } else {
++            tree.move_edge(id, near, start + len - want, gap)
++        };
++        if moved {
++            self.dwindle_relayout(false, true, None);
++        }
++    }
++
++    /// The size a new tiling window will have: half of the focused one's area.
++    pub fn dwindle_new_window_size(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
++        let gap = self.options.layout.gaps;
++        let tree = self.dwindle.as_ref();
++        let target = self
++            .dwindle_split_target(None)
++            .or_else(|| tree.and_then(|tree| tree.ids().pop()));
++        let rect = match target.and_then(|id| tree?.rect(&id)) {
++            Some(rect) if rect.size.h > rect.size.w => {
++                Size::from((rect.size.w, (rect.size.h - gap) / 2.))
++            }
++            Some(rect) => Size::from(((rect.size.w - gap) / 2., rect.size.h)),
++            None => self.dwindle_area().size,
++        };
++
++        let border = self.options.layout.border.merged_with(&rules.border);
++        let border = if border.off { 0. } else { border.width * 2. };
++        Size::from((f64::max(rect.w - border, 1.), f64::max(rect.h - border, 1.))).to_i32_floor()
++    }
++
++    /// The tiling window, and its edges, whose line is under the pointer in the gap beside it:
++    /// to drag it.
++    pub fn dwindle_line_under(&self, pos: Point<f64, Logical>) -> Option<(W::Id, ResizeEdge)> {
++        let tree = self.dwindle.as_ref()?;
++        let reach = f64::max(self.options.layout.gaps, 8.) + 2.;
++        for (tile, _) in self.tiles_with_offsets() {
++            let id = tile.window().id();
++            if !self.is_tiled_id(id) {
++                continue;
++            }
++            let Some(rect) = tree.rect(id) else {
++                continue;
++            };
++            let (right, bottom) = (rect.loc.x + rect.size.w, rect.loc.y + rect.size.h);
++            let beside_y = rect.loc.y - reach <= pos.y && pos.y <= bottom + reach;
++            let beside_x = rect.loc.x - reach <= pos.x && pos.x <= right + reach;
++
++            let mut edges = ResizeEdge::empty();
++            if beside_y
++                && right - 2. <= pos.x
++                && pos.x <= right + reach
++                && tree.has_edge(id, Side::Right)
++            {
++                edges |= ResizeEdge::RIGHT;
++            }
++            if beside_x
++                && bottom - 2. <= pos.y
++                && pos.y <= bottom + reach
++                && tree.has_edge(id, Side::Down)
++            {
++                edges |= ResizeEdge::BOTTOM;
++            }
++            if !edges.is_empty() {
++                return Some((id.clone(), edges));
++            }
++        }
++        None
++    }
++
++    /// Where a tiling window dragged here would go: onto a window (they change places, if it
++    /// keeps a place here; beside it otherwise), or back to its place.
++    pub fn dwindle_insert_hint(&self, pos: Point<f64, Logical>) -> Option<Rectangle<f64, Logical>> {
++        let tree = self.dwindle.as_ref()?;
++        let gap = self.options.layout.gaps;
++        if let Some(onto) = self.dwindle_tile_under(pos) {
++            let rect = tree.rect(&onto)?;
++            if tree.hole_rect().is_some() {
++                return Some(rect);
++            }
++            let mut half = rect;
++            if rect.size.h > rect.size.w {
++                half.size.h = (rect.size.h - gap) / 2.;
++                if pos.y >= rect.loc.y + rect.size.h / 2. {
++                    half.loc.y += half.size.h + gap;
++                }
++            } else {
++                half.size.w = (rect.size.w - gap) / 2.;
++                if pos.x >= rect.loc.x + rect.size.w / 2. {
++                    half.loc.x += half.size.w + gap;
++                }
++            }
++            return Some(half);
++        }
++        tree.hole_rect()
++            .or_else(|| tree.is_empty().then(|| self.dwindle_area()))
++    }
++
+     pub fn clamp_within_working_area(
+         &self,
+         pos: Point<f64, Logical>,
+@@ -1481,6 +2086,12 @@
+             assert_eq!(data, &data2, "tile data must be up to date");
+ 
+             for tile_below in &self.tiles[i + 1..] {
++                // (In Tiling, one that tiles is beneath the floating ones, whatever its parent.)
++                if self.is_tiled_id(tile_below.window().id())
++                    && !self.is_tiled_id(tile.window().id())
++                {
++                    continue;
++                }
+                 assert!(
+                     !tile_below.window().is_child_of(tile.window()),
+                     "children must be stacked above parents"
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -76,6 +76,7 @@
+ use crate::window::ResolvedWindowRules;
+ 
+ pub mod closing_window;
++pub mod dwindle;
+ pub mod floating;
+ pub mod focus_ring;
+ pub mod insert_hint_element;
+@@ -1137,6 +1138,8 @@
+                         // Unlock the view on the workspaces.
+                         for ws in self.workspaces_mut() {
+                             ws.dnd_scroll_gesture_end();
++                            // (Tiling: it won't come back to its place.)
++                            ws.forget_tiling_place(window);
+                         }
+ 
+                         return Some(RemovedTile {
+@@ -3849,10 +3852,13 @@
+         let zoom = mon.overview_zoom();
+ 
+         let is_floating = ws.is_floating(&window_id);
+-        let (tile, tile_offset, _visible) = ws
++        // (Not a minimized one: it doesn't show.)
++        let Some((tile, tile_offset, _visible)) = ws
+             .tiles_with_render_positions()
+             .find(|(tile, _, _)| tile.window().id() == &window_id)
+-            .unwrap();
++        else {
++            return false;
++        };
+         let window_offset = tile.window_loc();
+ 
+         let tile_pos = ws_geo.loc + tile_offset.upscale(zoom);
+@@ -3993,6 +3999,8 @@
+                     .unwrap();
+                 ws.set_fullscreen(window, false);
+                 ws.set_maximized(window, false);
++                // Tiling: it keeps its place, to come back to (or for another to take).
++                ws.keep_tiling_place(window);
+ 
+                 let RemovedTile {
+                     mut tile,
+@@ -4192,6 +4200,7 @@
+ 
+         // Dragging in the overview shouldn't switch the workspace and so on.
+         let allow_to_activate_workspace = !self.overview_open;
++        let moved_id = move_.tile.window().id().clone();
+ 
+         match &mut self.monitor_set {
+             MonitorSet::Normal {
+@@ -4304,6 +4313,24 @@
+                             allow_to_activate_workspace,
+                         );
+                     }
++                    InsertPosition::Tiled(pos) => {
++                        // Tiling: where it was dropped.
++                        let mut tile = move_.tile;
++                        tile.tiling_drop = Some(pos);
++                        let ws_id = mon.workspaces[ws_idx].id();
++                        mon.add_tile(
++                            tile,
++                            MonitorAddWindowTarget::Workspace {
++                                id: ws_id,
++                                column_idx: None,
++                            },
++                            ActivateWindow::Yes,
++                            allow_to_activate_workspace,
++                            move_.width,
++                            move_.is_full_width,
++                            false,
++                        );
++                    }
+                     InsertPosition::Floating | InsertPosition::Snapped(_) => {
+                         let tile_render_loc = move_.tile_render_location(zoom);
+ 
+@@ -4396,6 +4423,33 @@
+                 );
+             }
+         }
++
++        // Tiling: a place it kept and didn't come back to goes.
++        for ws in self.workspaces_mut() {
++            ws.forget_tiling_place(&moved_id);
++        }
++    }
++
++    /// Whether the window tiles in namiOS's Tiling.
++    pub fn is_tiling(&self, window: &W::Id) -> bool {
++        self.workspaces().any(|(_, _, ws)| ws.is_tiling(window))
++    }
++
++    /// In Tiling, the window whose line to the next is under the pointer, and which edges: to
++    /// drag it.
++    pub fn tiling_line_under(
++        &self,
++        output: &Output,
++        pos_within_output: Point<f64, Logical>,
++    ) -> Option<(W::Id, ResizeEdge)> {
++        if self.overview_open {
++            return None;
++        }
++        let mon = self.monitor_for_output(output)?;
++        let (ws, geo) = mon
++            .workspaces_with_render_geo()
++            .find(|(_, geo)| geo.contains(pos_within_output))?;
++        ws.tiling_line_under(pos_within_output - geo.loc)
+     }
+ 
+     pub fn interactive_move_is_moving_above_output(&self, output: &Output) -> bool {
+--- a/src/layout/monitor.rs
++++ b/src/layout/monitor.rs
+@@ -133,6 +133,8 @@
+     Floating,
+     /// A floating window dropped at a screen's edge: it takes this area of the workspace.
+     Snapped(Rectangle<f64, Logical>),
++    /// A window dropped here in namiOS's Tiling (onto another, they change places).
++    Tiled(Point<f64, Logical>),
+ }
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -1741,7 +1743,7 @@
+             // Above the floating windows, for where one will snap to.
+             let snapping = matches!(
+                 self.insert_hint.as_ref().map(|hint| hint.position),
+-                Some(InsertPosition::Snapped(_))
++                Some(InsertPosition::Snapped(_) | InsertPosition::Tiled(_))
+             );
+             if snapping {
+                 if let Some(loc) = insert_hint_render_loc {
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -2516,7 +2516,9 @@
+                 let loc = Point::from((self.column_x(column_index) + origin_x, y));
+                 Rectangle::new(loc, size)
+             }
+-            InsertPosition::Floating | InsertPosition::Snapped(_) => return None,
++            InsertPosition::Floating | InsertPosition::Snapped(_) | InsertPosition::Tiled(_) => {
++                return None
++            }
+         };
+ 
+         // First window on an empty workspace will cancel out any view offset. Replicate this
+--- a/src/layout/tests/dwindle.rs
++++ b/src/layout/tests/dwindle.rs
+@@ -0,0 +1,298 @@
++//! namiOS's Tiling: windows laid out as Hyprland's dwindle does.
++
++use super::*;
++
++/// 1280×720, gaps of 16: windows go in (16, 16) 1248×688.
++fn tiling() -> Options {
++    let mut options = Options::default();
++    options.layout.dwindle = true;
++    options.layout.gaps = 16.;
++    options
++}
++
++fn add(id: usize) -> Op {
++    Op::AddWindow {
++        params: TestWindowParams::new(id),
++    }
++}
++
++/// Each window's place: x, y, width, height (as asked of the window).
++fn places(layout: &Layout<TestWindow>) -> Vec<(usize, (i32, i32, i32, i32))> {
++    let ws = layout.active_workspace().unwrap();
++    let mut out: Vec<_> = ws
++        .floating()
++        .tiles_with_offsets()
++        .map(|(tile, pos)| {
++            let size = tile.window().requested_size().unwrap();
++            (
++                tile.window().0.id,
++                (pos.x.round() as i32, pos.y.round() as i32, size.w, size.h),
++            )
++        })
++        .collect();
++    out.sort();
++    out
++}
++
++#[test]
++fn one_fills_the_screen() {
++    let layout = check_ops_with_options(tiling(), [Op::AddOutput(1), add(1)]);
++    assert_eq!(places(&layout), [(1, (16, 16, 1248, 688))]);
++    let ws = layout.active_workspace().unwrap();
++    assert!(!ws.is_floating(&1));
++    assert!(ws.scrolling().is_empty());
++}
++
++#[test]
++fn each_new_one_splits_the_focused_along_its_longer_side() {
++    let layout =
++        check_ops_with_options(tiling(), [Op::AddOutput(1), add(1), add(2), add(3), add(4)]);
++    assert_eq!(
++        places(&layout),
++        [
++            (1, (16, 16, 616, 688)),
++            (2, (648, 16, 616, 336)),
++            (3, (648, 368, 300, 336)),
++            (4, (964, 368, 300, 336)),
++        ]
++    );
++}
++
++#[test]
++fn closing_one_gives_its_sibling_the_space() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [Op::AddOutput(1), add(1), add(2), add(3), Op::CloseWindow(2)],
++    );
++    assert_eq!(
++        places(&layout),
++        [(1, (16, 16, 616, 688)), (3, (648, 16, 616, 688))]
++    );
++}
++
++#[test]
++fn moving_left_swaps() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [Op::AddOutput(1), add(1), add(2), Op::MoveColumnLeft],
++    );
++    assert_eq!(
++        places(&layout),
++        [(1, (648, 16, 616, 688)), (2, (16, 16, 616, 688))]
++    );
++    // Still the focused one.
++    let ws = layout.active_workspace().unwrap();
++    assert_eq!(ws.active_window().unwrap().0.id, 2);
++}
++
++#[test]
++fn focus_goes_by_direction() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            add(3),
++            Op::FocusColumnLeft,
++        ],
++    );
++    let ws = layout.active_workspace().unwrap();
++    assert_eq!(ws.active_window().unwrap().0.id, 1);
++
++    let layout = check_ops_with_options(
++        tiling(),
++        [Op::AddOutput(1), add(1), add(2), add(3), Op::FocusWindowUp],
++    );
++    let ws = layout.active_workspace().unwrap();
++    assert_eq!(ws.active_window().unwrap().0.id, 2);
++}
++
++#[test]
++fn toggling_floating_takes_it_out_and_back() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            Op::ToggleWindowFloating { id: Some(2) },
++        ],
++    );
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.is_floating(&2));
++    assert!(!ws.is_floating(&1));
++    assert_eq!(places(&layout)[0], (1, (16, 16, 1248, 688)));
++
++    let layout = check_ops_with_options(
++        tiling(),
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            Op::ToggleWindowFloating { id: Some(2) },
++            Op::ToggleWindowFloating { id: Some(2) },
++        ],
++    );
++    let ws = layout.active_workspace().unwrap();
++    assert!(!ws.is_floating(&2));
++    assert_eq!(
++        places(&layout),
++        [(1, (16, 16, 616, 688)), (2, (648, 16, 616, 688))]
++    );
++}
++
++#[test]
++fn width_changes_move_the_line() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            Op::FocusColumnLeft,
++            Op::SetColumnWidth(SizeChange::SetFixed(400)),
++        ],
++    );
++    assert_eq!(
++        places(&layout),
++        [(1, (16, 16, 400, 688)), (2, (432, 16, 832, 688))]
++    );
++}
++
++#[test]
++fn dragging_the_edge_moves_the_line() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            Op::InteractiveResizeBegin {
++                window: 2,
++                edges: ResizeEdge::LEFT,
++            },
++            Op::InteractiveResizeUpdate {
++                window: 2,
++                dx: 100.,
++                dy: 0.,
++            },
++            Op::InteractiveResizeEnd { window: 2 },
++        ],
++    );
++    assert_eq!(
++        places(&layout),
++        [(1, (16, 16, 716, 688)), (2, (748, 16, 516, 688))]
++    );
++}
++
++#[test]
++fn minimized_gives_its_space_and_takes_it_back() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [Op::AddOutput(1), add(1), add(2), Op::MinimizeWindow(2)],
++    );
++    let ws = layout.active_workspace().unwrap();
++    let one = ws
++        .floating()
++        .tiles_with_offsets()
++        .find(|(tile, _)| tile.window().0.id == 1)
++        .unwrap();
++    assert_eq!(one.0.window().requested_size().unwrap().w, 1248);
++
++    let layout = check_ops_with_options(
++        tiling(),
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            Op::MinimizeWindow(2),
++            Op::FocusWindow(2),
++        ],
++    );
++    assert_eq!(
++        places(&layout),
++        [(1, (16, 16, 616, 688)), (2, (648, 16, 616, 688))]
++    );
++}
++
++#[test]
++fn full_screen_and_back_to_its_place() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            add(3),
++            Op::FullscreenWindow(2),
++            Op::FullscreenWindow(2),
++        ],
++    );
++    assert_eq!(
++        places(&layout),
++        [
++            (1, (16, 16, 616, 688)),
++            (2, (648, 16, 616, 336)),
++            (3, (648, 368, 616, 336)),
++        ]
++    );
++}
++
++#[test]
++fn dragged_onto_another_they_change_places() {
++    let layout = check_ops_with_options(
++        tiling(),
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            Op::InteractiveMoveBegin {
++                window: 1,
++                output_idx: 1,
++                px: 300.,
++                py: 300.,
++            },
++            Op::InteractiveMoveUpdate {
++                window: 1,
++                dx: 300.,
++                dy: 0.,
++                output_idx: 1,
++                px: 600.,
++                py: 300.,
++            },
++            Op::InteractiveMoveUpdate {
++                window: 1,
++                dx: 400.,
++                dy: 0.,
++                output_idx: 1,
++                px: 1000.,
++                py: 300.,
++            },
++            Op::InteractiveMoveEnd { window: 1 },
++        ],
++    );
++    assert_eq!(
++        places(&layout),
++        [(1, (648, 16, 616, 688)), (2, (16, 16, 616, 688))]
++    );
++}
++
++#[test]
++fn switching_tiling_on_and_off_moves_the_windows() {
++    let mut layout = check_ops([Op::AddOutput(1), add(1), add(2)]);
++    let mut options = tiling();
++    layout.update_options(options.clone());
++    layout.verify_invariants();
++    assert_eq!(
++        places(&layout),
++        [(1, (16, 16, 616, 688)), (2, (648, 16, 616, 688))]
++    );
++
++    options.layout.dwindle = false;
++    layout.update_options(options);
++    layout.verify_invariants();
++    let ws = layout.active_workspace().unwrap();
++    assert_eq!(ws.scrolling().tiles().count(), 2);
++    assert!(ws.floating().is_empty());
++}
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -14,6 +14,7 @@
+ use super::*;
+ 
+ mod animations;
++mod dwindle;
+ mod fullscreen;
+ 
+ impl<W: LayoutElement> Default for Layout<W> {
+@@ -3895,6 +3896,7 @@
+         center_focused_column in prop::option::of(arbitrary_center_focused_column()),
+         always_center_single_column in prop::option::of(any::<bool>().prop_map(Flag)),
+         empty_workspace_above_first in prop::option::of(any::<bool>().prop_map(Flag)),
++        dwindle in prop::option::of(any::<bool>().prop_map(Flag)),
+     ) -> niri_config::LayoutPart {
+         niri_config::LayoutPart {
+             gaps,
+@@ -3906,6 +3908,7 @@
+             border,
+             shadow,
+             tab_indicator,
++            dwindle,
+             ..Default::default()
+         }
+     }
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -71,6 +71,9 @@
+     /// And where it was, when it was snapped with the keys: it goes back there.
+     pub(super) pos_before_snap: Option<Point<f64, Logical>>,
+ 
++    /// Where it was dropped, dragged to tile (namiOS's Tiling): it goes there.
++    pub(super) tiling_drop: Option<Point<f64, Logical>>,
++
+     /// The size that the window should assume when going floating.
+     ///
+     /// This is generally the last size the window had when it was floating. It can be unknown if
+@@ -208,6 +211,7 @@
+             minimized: false,
+             size_before_snap: None,
+             pos_before_snap: None,
++            tiling_drop: None,
+             floating_window_size: None,
+             floating_pos: None,
+             floating_preset_width_idx: None,
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -423,6 +423,8 @@
+ 
+         self.base_options = base_options;
+         self.options = options;
++
++        self.dwindle_sync();
+     }
+ 
+     pub fn update_layout_config(&mut self, layout_config: Option<niri_config::LayoutPart>) {
+@@ -461,7 +463,8 @@
+     }
+ 
+     pub fn is_floating(&self, id: &W::Id) -> bool {
+-        self.floating.has_window(id)
++        // (A window that tiles in namiOS's Tiling is in the floating space, but doesn't float.)
++        self.floating.has_window(id) && !self.floating.is_tiled(id)
+     }
+ 
+     pub fn current_output(&self) -> Option<&Output> {
+@@ -610,6 +613,29 @@
+         self.enter_output_for_window(tile.window());
+         tile.restore_to_floating = is_floating;
+ 
++        // namiOS's Tiling: a window that doesn't float tiles.
++        if self.floating.is_dwindle()
++            && !is_floating
++            && tile.window().pending_sizing_mode().is_normal()
++        {
++            let (activate, next_to) = match target {
++                WorkspaceAddWindowTarget::Auto => (
++                    activate.map_smart(|| !self.is_active_pending_fullscreen()),
++                    None,
++                ),
++                WorkspaceAddWindowTarget::NewColumnAt(_) => (activate.map_smart(|| false), None),
++                WorkspaceAddWindowTarget::NextTo(next_to) => (
++                    activate.map_smart(|| self.active_window().is_some_and(|w| w.id() == next_to)),
++                    Some(next_to),
++                ),
++            };
++            self.floating.add_tile_tiled(tile, activate, next_to);
++            if activate || self.scrolling.is_empty() {
++                self.floating_is_active = FloatingActive::Yes;
++            }
++            return;
++        }
++
+         match target {
+             WorkspaceAddWindowTarget::Auto => {
+                 // Don't steal focus from an active fullscreen window.
+@@ -707,6 +733,7 @@
+         if activate {
+             self.floating_is_active = FloatingActive::No;
+         }
++        self.dwindle_adopt();
+     }
+ 
+     pub fn add_column(&mut self, column: Column<W>, activate: bool) {
+@@ -719,6 +746,7 @@
+         if activate {
+             self.floating_is_active = FloatingActive::No;
+         }
++        self.dwindle_adopt();
+     }
+ 
+     fn update_focus_floating_tiling_after_removing(&mut self, removed_from_floating: bool) {
+@@ -825,6 +853,8 @@
+     ) -> Size<i32, Logical> {
+         let mut size = if is_floating {
+             self.floating.new_window_size(width, height, rules)
++        } else if self.floating.is_dwindle() {
++            self.floating.dwindle_new_window_size(rules)
+         } else {
+             self.scrolling.new_window_size(width, height, rules)
+         };
+@@ -875,7 +905,7 @@
+                 state.size = Some(size);
+             }
+ 
+-            if is_floating {
++            if is_floating || self.floating.is_dwindle() {
+                 state.bounds = Some(self.floating.new_window_toplevel_bounds(rules));
+             } else {
+                 state.bounds = Some(self.scrolling.new_window_toplevel_bounds(rules));
+@@ -1131,6 +1161,13 @@
+ 
+     pub fn swap_window_in_direction(&mut self, direction: ScrollDirection) {
+         if self.floating_is_active.get() {
++            // Tiling: with the one beside it.
++            if self.floating.is_dwindle() {
++                match direction {
++                    ScrollDirection::Left => self.floating.move_left(),
++                    ScrollDirection::Right => self.floating.move_right(),
++                }
++            }
+             return;
+         }
+         self.scrolling.swap_window_in_direction(direction);
+@@ -1261,7 +1298,9 @@
+         if self.floating.has_window(window) {
+             if is_fullscreen {
+                 restore_to_floating = true;
+-                self.toggle_window_floating(Some(window));
++                // Tiling: its place is kept for it.
++                self.floating.keep_place(window);
++                self.move_window_between_spaces(Some(window));
+             } else {
+                 // Floating windows are never fullscreen, so this is an unfullscreen request for an
+                 // already unfullscreen window.
+@@ -1286,7 +1325,7 @@
+                 if tile.restore_to_floating {
+                     // Unfullscreen and float in one call so it has a chance to notice and request a
+                     // (0, 0) size, rather than the scrolling column size.
+-                    self.toggle_window_floating(Some(window));
++                    self.move_window_between_spaces(Some(window));
+                     return;
+                 }
+             }
+@@ -1310,6 +1349,7 @@
+         if was_normal && !tile.window().pending_sizing_mode().is_normal() {
+             tile.restore_to_floating = restore_to_floating;
+         }
++        self.dwindle_adopt();
+     }
+ 
+     pub fn toggle_fullscreen(&mut self, window: &W::Id) {
+@@ -1326,7 +1366,9 @@
+         if self.floating.has_window(window) {
+             if maximize {
+                 restore_to_floating = true;
+-                self.toggle_window_floating(Some(window));
++                // Tiling: its place is kept for it.
++                self.floating.keep_place(window);
++                self.move_window_between_spaces(Some(window));
+             } else {
+                 // Floating windows are never maximized, so this is an unmaximize request for an
+                 // already unmaximized window.
+@@ -1346,7 +1388,7 @@
+             if tile.window().pending_sizing_mode().is_maximized() && tile.restore_to_floating {
+                 // Unmaximize and float in one call so it has a chance to notice and request a
+                 // (0, 0) size, rather than the scrolling column size.
+-                self.toggle_window_floating(Some(window));
++                self.move_window_between_spaces(Some(window));
+                 return;
+             }
+         }
+@@ -1369,6 +1411,7 @@
+         if was_normal && !tile.window().pending_sizing_mode().is_normal() {
+             tile.restore_to_floating = restore_to_floating;
+         }
++        self.dwindle_adopt();
+     }
+ 
+     pub fn toggle_maximized(&mut self, window: &W::Id) {
+@@ -1387,6 +1430,22 @@
+     }
+ 
+     pub fn toggle_window_floating(&mut self, id: Option<&W::Id>) {
++        // Tiling: it floats, or tiles, where it is (as Hyprland's togglefloating).
++        if self.floating.is_dwindle() {
++            let active_id = self.active_window().map(|win| win.id().clone());
++            if let Some(id) = id.cloned().or(active_id) {
++                if self.floating.has_window(&id) {
++                    let tiled = self.floating.is_tiled(&id);
++                    self.floating.set_tiled(&id, !tiled);
++                    return;
++                }
++            }
++        }
++        self.move_window_between_spaces(id);
++    }
++
++    /// Takes the window from the floating space to the scrolling one, or back.
++    fn move_window_between_spaces(&mut self, id: Option<&W::Id>) {
+         let active_id = self.active_window().map(|win| win.id().clone());
+         let target_is_active = id.is_none_or(|id| Some(id) == active_id.as_ref());
+         let Some(id) = id.cloned().or(active_id) else {
+@@ -1450,7 +1509,15 @@
+     }
+ 
+     pub fn set_window_floating(&mut self, id: Option<&W::Id>, floating: bool) {
+-        if id.map_or(self.floating_is_active.get(), |id| {
++        if self.floating.is_dwindle() {
++            let active_id = self.active_window().map(|win| win.id().clone());
++            if id
++                .or(active_id.as_ref())
++                .is_some_and(|id| self.is_floating(id) == floating)
++            {
++                return;
++            }
++        } else if id.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) == floating
+         {
+@@ -1886,6 +1953,9 @@
+     }
+ 
+     pub(super) fn scrolling_insert_position(&self, pos: Point<f64, Logical>) -> InsertPosition {
++        if self.floating.is_dwindle() {
++            return InsertPosition::Tiled(pos);
++        }
+         self.scrolling.insert_position(pos)
+     }
+ 
+@@ -1896,6 +1966,9 @@
+         if let InsertPosition::Snapped(area) = position {
+             return Some(area);
+         }
++        if let InsertPosition::Tiled(pos) = position {
++            return self.floating.dwindle_insert_hint(pos);
++        }
+         self.scrolling.insert_hint_area(position)
+     }
+ 
+@@ -1905,6 +1978,11 @@
+         const EDGE: f64 = 6.;
+         const CORNER: f64 = 0.2;
+ 
++        // (Tiling places windows itself: not at an edge.)
++        if self.floating.is_dwindle() {
++            return None;
++        }
++
+         let view = self.view_size;
+         let (left, right) = (pointer.x <= EDGE, pointer.x >= view.w - EDGE);
+         if !left && !right && pointer.y > self.working_area.loc.y + EDGE {
+@@ -1947,7 +2025,8 @@
+             },
+             None => return,
+         };
+-        if !self.floating.has_window(&id) {
++        // (Not in Tiling, which places windows itself.)
++        if !self.floating.has_window(&id) || self.floating.is_dwindle() {
+             return;
+         }
+ 
+@@ -2071,6 +2150,88 @@
+         self.floating_is_active.get()
+     }
+ 
++    /// namiOS's Tiling, on or off as the config says: the windows go there, or back to the row.
++    fn dwindle_sync(&mut self) {
++        let on = self.options.layout.dwindle;
++        if on == self.floating.is_dwindle() {
++            return;
++        }
++
++        if on {
++            self.floating.set_dwindle(true);
++            self.dwindle_adopt();
++        } else {
++            let active = self.active_window().map(|win| win.id().clone());
++            for removed in self.floating.set_dwindle(false) {
++                let activate = active.as_ref() == Some(removed.tile.window().id());
++                let width = self.resolve_scrolling_width(
++                    removed.tile.window(),
++                    self.options.layout.default_column_width,
++                );
++                self.scrolling
++                    .add_tile(None, removed.tile, activate, width, false, None);
++                if activate {
++                    self.floating_is_active = FloatingActive::No;
++                }
++            }
++            if self.scrolling.is_empty() && self.floating.has_visible() {
++                self.floating_is_active = FloatingActive::Yes;
++            }
++        }
++    }
++
++    /// In Tiling, the windows in the row (back from full screen, or brought here) tile.
++    fn dwindle_adopt(&mut self) {
++        if !self.floating.is_dwindle() {
++            return;
++        }
++        let active = self.active_window().map(|win| win.id().clone());
++        let ids: Vec<_> = self
++            .scrolling
++            .tiles()
++            .filter(|tile| tile.window().pending_sizing_mode().is_normal())
++            .map(|tile| tile.window().id().clone())
++            .collect();
++        for id in ids {
++            let removed = self.scrolling.remove_tile(&id, Transaction::new());
++            let activate = active.as_ref() == Some(&id);
++            let mut tile = removed.tile;
++            tile.stop_move_animations();
++            self.floating.add_tile_tiled(tile, activate, None);
++            if activate {
++                self.floating_is_active = FloatingActive::Yes;
++            }
++        }
++        if self.scrolling.is_empty() && self.floating.has_visible() {
++            self.floating_is_active = FloatingActive::Yes;
++        }
++    }
++
++    /// Whether windows tile here (namiOS's Tiling).
++    pub fn is_dwindle(&self) -> bool {
++        self.floating.is_dwindle()
++    }
++
++    /// Whether the window tiles here, in namiOS's Tiling.
++    pub fn is_tiling(&self, id: &W::Id) -> bool {
++        self.floating.is_tiled(id)
++    }
++
++    /// The window won't come back to a place it kept in Tiling here.
++    pub fn forget_tiling_place(&mut self, id: &W::Id) {
++        self.floating.forget_place(id);
++    }
++
++    /// The window keeps its place in Tiling as it's taken out next (dragged away).
++    pub fn keep_tiling_place(&mut self, id: &W::Id) {
++        self.floating.keep_place(id);
++    }
++
++    /// In Tiling, the window whose line between it and the next is under the pointer.
++    pub fn tiling_line_under(&self, pos: Point<f64, Logical>) -> Option<(W::Id, ResizeEdge)> {
++        self.floating.dwindle_line_under(pos)
++    }
++
+     pub fn floating_logical_to_size_frac(
+         &self,
+         logical_pos: Point<f64, Logical>,
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -977,7 +977,8 @@
+         let Some((mapped, output)) = self.niri.layout.find_window_and_output(window.toplevel().unwrap().wl_surface()) else {
+             return;
+         };
+-        if !mapped.is_floating() {
++        // (Floating ones, and those that tile in namiOS's Tiling.)
++        if !mapped.is_floating() && !self.niri.layout.is_tiling(window) {
+             return;
+         }
+         let output = output.cloned();

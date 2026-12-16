@@ -1,0 +1,17 @@
+# Run by tests/usb.sh and tests/vm-quick.sh.
+"a second screen: Super+P's script, and wl-mirror to mirror onto it":
+  run: test -x /etc/namios/screens && command -v wl-mirror >/dev/null && echo there
+  expect: "^there"
+"in the desktop: watching for a second screen":
+  run: systemctl --user is-active nami-screens.service
+  expect: "^active"
+"in the desktop: mirroring onto a second screen: this screen stays, its windows come along, the pointer can't wander, and back":
+  run: ( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); o() { niri msg -j outputs | jq -r 'keys[]'; }; if [ "$(o | wc -l)" -lt 2 ]; then echo "one screen, nothing to mirror onto"; else main=$(niri msg -j focused-output | jq -r .name); other=$(o | grep -vx "$main" | head -1); niri msg action focus-monitor "$other"; niri msg action spawn -- ghostty --title=screens-check; sleep 4; niri msg action focus-monitor "$main"; sleep 1; niri msg action spawn -- /etc/namios/screens mirror; sleep 5; niri msg -j workspaces > /tmp/s.$$; on=$(niri msg -j windows | jq -r --slurpfile s /tmp/s.$$ '.[] | select(.title == "screens-check") | .workspace_id as $w | ($s[0][] | select(.id == $w) | .output)' | head -1); rm -f /tmp/s.$$; [ "$on" = "$main" ] && a=here; ps -eo comm | grep -q wl-mirror && b=copying; [ "$(niri msg -j focused-output | jq -r .name)" = "$main" ] && c=focused; d=$(niri msg -j outputs | jq -r --arg o "$other" --arg m "$main" 'if (.[$o].logical.x - .[$m].logical.x) > 50000 then "apart" else "beside" end'); niri msg action spawn -- /etc/namios/screens extend; sleep 2; ps -eo comm | grep -q wl-mirror || e=stopped; for id in $(niri msg -j windows | jq -r '.[] | select(.title == "screens-check") | .id'); do niri msg action close-window --id "$id"; done; echo "$a $b $c $d $e"; fi )
+  expect: "^(one screen, nothing to mirror onto|here copying focused apart stopped)$"
+"Super+P can ask without namiOS's shell too: zenity":
+  run: command -v zenity >/dev/null && echo there
+  expect: "^there"
+"The second screen's chooser is in namiOS's desktop":
+  # Passes until the updated system is booted.
+  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); [ "$(readlink -f /run/current-system)" = "$(readlink -f "$n")" ] || { echo there; exit 0; }; grep -q 'nami-desktop screens' /etc/namios/screens && echo there )
+  expect: "^there"

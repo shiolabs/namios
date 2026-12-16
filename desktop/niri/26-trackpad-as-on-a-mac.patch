@@ -1,0 +1,559 @@
+diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/Cargo.toml work/Cargo.toml
+--- base/Cargo.toml	2026-04-25 13:19:21.000000000 +0200
++++ work/Cargo.toml	2026-12-08 17:21:25.114715617 +0100
+@@ -73,7 +73,7 @@
+ futures-util = { version = "0.3.32", default-features = false, features = ["std", "io"] }
+ git-version = "0.3.9"
+ glam = "0.32.1"
+-input = { version = "0.10.0", features = ["libinput_1_21"] }
++input = { version = "0.10.0", features = ["libinput_1_28"] }
+ keyframe = { version = "1.1.1", default-features = false }
+ libc = "0.2.185"
+ libdisplay-info = "0.3.0"
+diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-config/src/gestures.rs work/niri-config/src/gestures.rs
+--- base/niri-config/src/gestures.rs	2026-04-25 13:19:21.000000000 +0200
++++ work/niri-config/src/gestures.rs	2026-12-08 17:19:32.039740110 +0100
+@@ -6,6 +6,9 @@
+     pub dnd_edge_view_scroll: DndEdgeViewScroll,
+     pub dnd_edge_workspace_switch: DndEdgeWorkspaceSwitch,
+     pub hot_corners: HotCorners,
++    /// nami's niri: which touchpad swipes do what. None: niri's own (three fingers through the
++    /// columns and the workspaces, four the overview).
++    pub touchpad_swipes: Option<TouchpadSwipes>,
+ }
+ 
+ #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+@@ -16,6 +19,8 @@
+     pub dnd_edge_workspace_switch: Option<DndEdgeWorkspaceSwitchPart>,
+     #[knuffel(child)]
+     pub hot_corners: Option<HotCorners>,
++    #[knuffel(child)]
++    pub touchpad_swipes: Option<TouchpadSwipes>,
+ }
+ 
+ impl MergeWith<GesturesPart> for Gestures {
+@@ -26,6 +31,118 @@
+             dnd_edge_workspace_switch,
+         );
+         merge_clone!((self, part), hot_corners);
++        merge_clone_opt!((self, part), touchpad_swipes);
++    }
++}
++
++/// nami's niri: the touchpad's swipes, each with the fingers it takes; one not named isn't
++/// done (the swipe goes to the app).
++///
++/// ```kdl
++/// gestures {
++///     touchpad-swipes {
++///         workspaces fingers=4 sideways=true
++///         overview fingers=4
++///         columns fingers=3
++///     }
++/// }
++/// ```
++#[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
++pub struct TouchpadSwipes {
++    /// Left or right: through the columns of the row.
++    #[knuffel(child)]
++    pub columns: Option<Swipe>,
++    /// Up or down (or, `sideways`, left or right): to the workspace above or below.
++    #[knuffel(child)]
++    pub workspaces: Option<Swipe>,
++    /// Up: the overview opens; down: it closes.
++    #[knuffel(child)]
++    pub overview: Option<Swipe>,
++}
++
++#[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
++pub struct Swipe {
++    #[knuffel(property)]
++    pub fingers: u8,
++    #[knuffel(property, default)]
++    pub sideways: bool,
++}
++
++/// What a swipe that's gone far enough to tell its way does.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum SwipeDoes {
++    Columns,
++    /// To the workspace above or below; `true` from a swipe left or right.
++    Workspaces(bool),
++    Overview,
++}
++
++impl Gestures {
++    /// Whether a swipe with these fingers is the desktop's (until it's known which way it goes).
++    pub fn swipe_taken(&self, fingers: u32) -> bool {
++        match &self.touchpad_swipes {
++            None => fingers == 3 || fingers == 4,
++            Some(s) => [s.columns, s.workspaces, s.overview].iter().flatten().any(|w| u32::from(w.fingers) == fingers),
++        }
++    }
++
++    /// What a swipe with these fingers does, sideways or up and down.
++    pub fn swipe_does(&self, fingers: u32, sideways: bool) -> Option<SwipeDoes> {
++        let Some(s) = &self.touchpad_swipes else {
++            return match (fingers, sideways) {
++                (3, true) => Some(SwipeDoes::Columns),
++                (3, false) => Some(SwipeDoes::Workspaces(false)),
++                (4, false) => Some(SwipeDoes::Overview),
++                _ => None,
++            };
++        };
++        let with = |w: Option<Swipe>| w.filter(|w| u32::from(w.fingers) == fingers);
++        if sideways {
++            if with(s.workspaces).is_some_and(|w| w.sideways) {
++                return Some(SwipeDoes::Workspaces(true));
++            }
++            with(s.columns).map(|_| SwipeDoes::Columns)
++        } else {
++            if with(s.overview).is_some() {
++                return Some(SwipeDoes::Overview);
++            }
++            with(s.workspaces).filter(|w| !w.sideways).map(|_| SwipeDoes::Workspaces(false))
++        }
++    }
++}
++
++#[cfg(test)]
++mod swipe_tests {
++    use super::*;
++
++    fn parsed(text: &str) -> Gestures {
++        let part: GesturesPart = knuffel::parse("test.kdl", text).map_err(miette::Report::new).unwrap();
++        let mut g = Gestures::default();
++        g.merge_with(&part);
++        g
++    }
++
++    #[test]
++    fn niris_own_swipes_without_the_block() {
++        let g = parsed("");
++        assert!(g.swipe_taken(3) && g.swipe_taken(4) && !g.swipe_taken(2));
++        assert_eq!(g.swipe_does(3, true), Some(SwipeDoes::Columns));
++        assert_eq!(g.swipe_does(3, false), Some(SwipeDoes::Workspaces(false)));
++        assert_eq!(g.swipe_does(4, false), Some(SwipeDoes::Overview));
++        assert_eq!(g.swipe_does(4, true), None);
++    }
++
++    #[test]
++    fn a_macs_swipes() {
++        let g = parsed("touchpad-swipes { workspaces fingers=4 sideways=true; overview fingers=4; columns fingers=3; }");
++        assert_eq!(g.swipe_does(4, true), Some(SwipeDoes::Workspaces(true)));
++        assert_eq!(g.swipe_does(4, false), Some(SwipeDoes::Overview));
++        assert_eq!(g.swipe_does(3, true), Some(SwipeDoes::Columns));
++        assert_eq!(g.swipe_does(3, false), None);
++        // Only what's named: none, and every swipe is the app's.
++        let none = parsed("touchpad-swipes {}");
++        assert!(!none.swipe_taken(3) && !none.swipe_taken(4));
++        assert_eq!(none.swipe_does(3, true), None);
+     }
+ }
+ 
+diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-config/src/input.rs work/niri-config/src/input.rs
+--- base/niri-config/src/input.rs	2026-12-08 17:17:59.013915316 +0100
++++ work/niri-config/src/input.rs	2026-12-08 17:19:28.204662937 +0100
+@@ -221,6 +221,19 @@
+     pub middle_emulation: bool,
+     #[knuffel(child)]
+     pub scroll_factor: Option<ScrollFactor>,
++    /// nami's niri: how far the pointer goes for how fast the fingers move, as a curve
++    /// (libinput's custom acceleration profile, made for each touchpad from its resolution): the
++    /// first value is the step, in mm/s of finger speed; the rest are how far the pointer goes,
++    /// in logical pixels per mm of finger travel, at 0, one step, two steps and so on.
++    #[knuffel(child, unwrap(arguments))]
++    pub pointer_curve: Option<Vec<FloatOrInt<0, 100000>>>,
++    /// The same for two-finger scrolling: scroll pixels per mm of finger travel. libinput's own
++    /// is about 10.5 at any speed.
++    #[knuffel(child, unwrap(arguments))]
++    pub scroll_curve: Option<Vec<FloatOrInt<0, 100000>>>,
++    /// Three fingers down and moving drag what's under the pointer (libinput 1.28 and newer).
++    #[knuffel(child)]
++    pub three_finger_drag: bool,
+ }
+ 
+ #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+@@ -517,6 +530,25 @@
+ 
+     use super::*;
+ 
++    #[test]
++    fn parse_curves_and_three_finger_drag() {
++        let parsed = do_parse(
++            r#"
++            touchpad {
++                pointer-curve 20 3.7 4 5.5
++                scroll-curve 20.0 7.5 8
++                three-finger-drag
++            }
++            "#,
++        );
++        let values = |c: &Option<Vec<FloatOrInt<0, 100000>>>| c.as_ref().map(|c| c.iter().map(|v| v.0).collect::<Vec<_>>());
++        assert_eq!(values(&parsed.touchpad.pointer_curve), Some(vec![20., 3.7, 4., 5.5]));
++        assert_eq!(values(&parsed.touchpad.scroll_curve), Some(vec![20., 7.5, 8.]));
++        assert!(parsed.touchpad.three_finger_drag);
++        let plain = do_parse("touchpad { tap; }");
++        assert!(plain.touchpad.pointer_curve.is_none() && !plain.touchpad.three_finger_drag);
++    }
++
+     #[track_caller]
+     fn do_parse(text: &str) -> Input {
+         let part = knuffel::parse("test.kdl", text)
+diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-config/src/lib.rs work/niri-config/src/lib.rs
+--- base/niri-config/src/lib.rs	2026-12-08 17:17:59.080754233 +0100
++++ work/niri-config/src/lib.rs	2026-12-08 17:22:20.918931788 +0100
+@@ -1047,6 +1047,9 @@
+                             vertical: None,
+                         },
+                     ),
++                    pointer_curve: None,
++                    scroll_curve: None,
++                    three_finger_drag: false,
+                 },
+                 mouse: Mouse {
+                     off: false,
+@@ -1711,6 +1714,7 @@
+                     bottom_left: false,
+                     bottom_right: false,
+                 },
++                touchpad_swipes: None,
+             },
+             overview: Overview {
+                 zoom: 0.5,
+diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/backend/tty.rs work/src/backend/tty.rs
+--- base/src/backend/tty.rs	2026-04-25 13:19:21.000000000 +0200
++++ work/src/backend/tty.rs	2026-12-08 17:21:25.114546173 +0100
+@@ -62,6 +62,22 @@
+ use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
+ 
+ use super::{IpcOutputMap, RenderResult};
++
++/// nami's niri: libinput's devices opened as the session opens them, each one's x axis noted
++/// (`input::note_x_axis`), for a touchpad's curves.
++struct Measuring(LibinputSessionInterface<LibSeatSession>);
++
++impl smithay::reexports::input::LibinputInterface for Measuring {
++    fn open_restricted(&mut self, path: &Path, flags: i32) -> Result<OwnedFd, i32> {
++        let fd = self.0.open_restricted(path, flags)?;
++        crate::input::note_x_axis(path, fd.as_fd());
++        Ok(fd)
++    }
++
++    fn close_restricted(&mut self, fd: OwnedFd) {
++        self.0.close_restricted(fd)
++    }
++}
+ use crate::backend::OutputId;
+ use crate::frame_clock::FrameClock;
+ use crate::niri::{Niri, RedrawState, State};
+@@ -430,7 +446,8 @@
+             .register_dispatcher(udev_dispatcher.clone())
+             .unwrap();
+ 
+-        let mut libinput = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
++        let mut libinput =
++            Libinput::new_with_udev(Measuring(LibinputSessionInterface::from(session.clone())));
+         unsafe { init_libinput_plugin_system(&libinput) };
+         {
+             let _span = tracy_client::span!("Libinput::udev_assign_seat");
+diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/input/mod.rs work/src/input/mod.rs
+--- base/src/input/mod.rs	2026-12-08 17:17:59.074058091 +0100
++++ work/src/input/mod.rs	2026-12-08 17:23:56.127876578 +0100
+@@ -4127,14 +4127,14 @@
+             return;
+         }
+ 
+-        if event.fingers() == 3 {
+-            self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
+-
+-            // We handled this event.
+-            return;
+-        } else if event.fingers() == 4 {
+-            self.niri.layout.overview_gesture_begin();
+-            self.niri.queue_redraw_all();
++        // nami's niri: which swipes are the desktop's is the config's (`gestures {
++        // touchpad-swipes {} }`); what one does is known once it's gone far enough to tell its
++        // way, sideways or up and down.
++        let fingers = event.fingers();
++        if self.niri.config.borrow().gestures.swipe_taken(fingers) {
++            self.niri.gesture_swipe_cumulative = Some((0., 0., fingers));
++            self.niri.gesture_swipe_taken = true;
++            self.niri.gesture_swipe_workspaces_sideways = false;
+ 
+             // We handled this event.
+             return;
+@@ -4185,17 +4185,26 @@
+ 
+         let is_overview_open = self.niri.layout.is_overview_open();
+ 
+-        if let Some((cx, cy)) = &mut self.niri.gesture_swipe_3f_cumulative {
++        if let Some((cx, cy, fingers)) = &mut self.niri.gesture_swipe_cumulative {
+             *cx += delta_x;
+             *cy += delta_y;
+ 
+             // Check if the gesture moved far enough to decide. Threshold copied from GNOME Shell.
+-            let (cx, cy) = (*cx, *cy);
++            let (cx, cy, fingers) = (*cx, *cy, *fingers);
+             if cx * cx + cy * cy >= 16. * 16. {
+-                self.niri.gesture_swipe_3f_cumulative = None;
++                self.niri.gesture_swipe_cumulative = None;
++                let does = self
++                    .niri
++                    .config
++                    .borrow()
++                    .gestures
++                    .swipe_does(fingers, cx.abs() > cy.abs());
+ 
+-                if let Some(output) = self.niri.output_under_cursor() {
+-                    if cx.abs() > cy.abs() {
++                if does == Some(niri_config::gestures::SwipeDoes::Overview) {
++                    self.niri.layout.overview_gesture_begin();
++                    self.niri.queue_redraw_all();
++                } else if let (Some(does), Some(output)) = (does, self.niri.output_under_cursor()) {
++                    if does == niri_config::gestures::SwipeDoes::Columns {
+                         let output_ws = if is_overview_open {
+                             self.niri.workspace_under_cursor(true)
+                         } else {
+@@ -4214,6 +4223,9 @@
+                                 .view_offset_gesture_begin(&output, Some(ws_idx), true);
+                         }
+                     } else {
++                        // (Sideways: fingers to the left go to the next one.)
++                        self.niri.gesture_swipe_workspaces_sideways =
++                            does == niri_config::gestures::SwipeDoes::Workspaces(true);
+                         self.niri
+                             .layout
+                             .workspace_switch_gesture_begin(&output, true);
+@@ -4225,10 +4237,15 @@
+         let timestamp = Duration::from_micros(event.time());
+ 
+         let mut handled = false;
++        let workspaces_delta = if self.niri.gesture_swipe_workspaces_sideways {
++            delta_x
++        } else {
++            delta_y
++        };
+         let res = self
+             .niri
+             .layout
+-            .workspace_switch_gesture_update(delta_y, timestamp, true);
++            .workspace_switch_gesture_update(workspaces_delta, timestamp, true);
+         if let Some(output) = res {
+             if let Some(output) = output {
+                 self.niri.queue_redraw(&output);
+@@ -4258,7 +4275,9 @@
+             handled = true;
+         }
+ 
+-        if handled {
++        // (A swipe the desktop took that does nothing its way isn't the app's either: it never
++        // had its start.)
++        if handled || self.niri.gesture_swipe_taken {
+             // We handled this event.
+             return;
+         }
+@@ -4279,7 +4298,9 @@
+     }
+ 
+     fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
+-        self.niri.gesture_swipe_3f_cumulative = None;
++        self.niri.gesture_swipe_cumulative = None;
++        self.niri.gesture_swipe_workspaces_sideways = false;
++        let taken = std::mem::take(&mut self.niri.gesture_swipe_taken);
+ 
+         let mut handled = false;
+         let res = self.niri.layout.workspace_switch_gesture_end(Some(true));
+@@ -4300,7 +4321,7 @@
+             handled = true;
+         }
+ 
+-        if handled {
++        if handled || taken {
+             // We handled this event.
+             return;
+         }
+@@ -5167,6 +5188,38 @@
+         } else if let Some(default) = device.config_click_default_method() {
+             let _ = device.config_click_set_method(default);
+         }
++
++        // nami's niri: three fingers drag, where the touchpad has them.
++        let _ = device.config_3fg_drag_set_enabled(
++            if c.three_finger_drag && device.config_3fg_drag_get_finger_count() >= 3 {
++                input::ThreeFingerDragState::EnabledThreeFinger
++            } else {
++                input::ThreeFingerDragState::Disabled
++            },
++        );
++
++        // nami's niri: the pointer's and scrolling's curves, made for this touchpad's units
++        // (after the profile above, which they take the place of).
++        if c.pointer_curve.is_some() || c.scroll_curve.is_some() {
++            let made = touchpad_units_per_mm(device)
++                .and_then(|per_mm| Some((per_mm, touchpad_curves(c, per_mm)?)));
++            match made {
++                Some((per_mm, accel)) => match device.config_accel_apply(accel) {
++                    Ok(()) => info!(
++                        "{}: the touchpad's curves, at {per_mm:.1} units per mm",
++                        device.name()
++                    ),
++                    Err(err) => warn!(
++                        "{}: the touchpad's curves weren't taken: {err:?}",
++                        device.name()
++                    ),
++                },
++                None => warn!(
++                    "{}: the touchpad's units aren't known: its own acceleration",
++                    device.name()
++                ),
++            }
++        }
+     }
+ 
+     // This is how Mutter tells apart mice.
+@@ -5865,3 +5918,115 @@
+         );
+     }
+ }
++
++/// nami's niri: each touchpad's x axis as the kernel has it (the range, and its own resolution),
++/// by its device node, noted as libinput opens it (`tty::Measuring`).
++static TOUCHPAD_AXES: std::sync::Mutex<Vec<(std::path::PathBuf, i32, i32)>> =
++    std::sync::Mutex::new(Vec::new());
++
++/// Notes the x axis of what's at `path` (libinput's: the multitouch one where there is one), if
++/// it has one.
++pub fn note_x_axis(path: &std::path::Path, fd: std::os::fd::BorrowedFd) {
++    use std::os::fd::AsRawFd;
++
++    #[repr(C)]
++    #[derive(Default)]
++    struct AbsInfo {
++        value: i32,
++        minimum: i32,
++        maximum: i32,
++        fuzz: i32,
++        flat: i32,
++        resolution: i32,
++    }
++    // EVIOCGABS(axis): _IOR('E', 0x40 + axis, struct input_absinfo).
++    let get = |axis: u64| {
++        let mut info = AbsInfo::default();
++        let request = (2u64 << 30)
++            | ((std::mem::size_of::<AbsInfo>() as u64) << 16)
++            | (u64::from(b'E') << 8)
++            | (0x40 + axis);
++        let done =
++            unsafe { libc::ioctl(fd.as_raw_fd(), request as _, &mut info as *mut AbsInfo) };
++        (done == 0 && info.maximum > info.minimum).then_some(info)
++    };
++    // ABS_MT_POSITION_X, else ABS_X.
++    if let Some(info) = get(0x35).or_else(|| get(0x00)) {
++        let mut axes = TOUCHPAD_AXES.lock().unwrap();
++        axes.retain(|(p, ..)| p != path);
++        axes.push((path.to_owned(), info.maximum - info.minimum, info.resolution));
++    }
++}
++
++/// A touchpad's units per mm, as libinput has them: its x axis over its width (libinput's width
++/// is from the resolution it uses, its own guess where the kernel says none); else the kernel's.
++fn touchpad_units_per_mm(device: &input::Device) -> Option<f64> {
++    let node = unsafe { device.udev_device() }?.devnode()?.to_owned();
++    let axes = TOUCHPAD_AXES.lock().unwrap();
++    let (_, range, resolution) = axes.iter().find(|(p, ..)| *p == node)?;
++    match device.size() {
++        Some((width, _)) if width > 0. => Some(f64::from(*range) / width),
++        _ => (*resolution > 0).then(|| f64::from(*resolution)),
++    }
++}
++
++/// libinput's custom profile's points for one of the config's curves (a step in mm/s, then
++/// pixels per mm at each step): its step and speeds, in the touchpad's own units per ms.
++fn curve_points(curve: &[niri_config::FloatOrInt<0, 100000>], per_mm: f64) -> Option<(f64, Vec<f64>)> {
++    let (step, gains) = curve.split_first()?;
++    if step.0 <= 0. || gains.len() < 2 {
++        return None;
++    }
++    // (libinput takes 64 at most.)
++    let speeds = gains
++        .iter()
++        .take(64)
++        .enumerate()
++        .map(|(i, gain)| gain.0 * i as f64 * step.0 / 1000.)
++        .collect();
++    Some((step.0 * per_mm / 1000., speeds))
++}
++
++/// The touchpad's curves as libinput's custom profile takes them.
++fn touchpad_curves(c: &niri_config::input::Touchpad, per_mm: f64) -> Option<input::AccelConfig> {
++    let accel = input::AccelConfig::new(input::AccelProfile::Custom)?;
++    // What's unaccelerated (gestures, what games get): libinput's own for touchpads, its
++    // constant 0.9 x 0.2968 of 1000-dpi units.
++    let constant = 0.9 * 0.2968 * (1000. / 25.4) / per_mm;
++    accel
++        .set_points(input::AccelType::Fallback, 1., &[0., constant])
++        .ok()?;
++    if let Some(curve) = &c.pointer_curve {
++        let (step, speeds) = curve_points(curve, per_mm)?;
++        accel.set_points(input::AccelType::Motion, step, &speeds).ok()?;
++    }
++    if let Some(curve) = &c.scroll_curve {
++        let (step, speeds) = curve_points(curve, per_mm)?;
++        accel.set_points(input::AccelType::Scroll, step, &speeds).ok()?;
++    }
++    Some(accel)
++}
++
++#[cfg(test)]
++mod curve_tests {
++    use niri_config::FloatOrInt;
++
++    #[test]
++    fn a_curve_is_the_touchpads_own_units() {
++        let curve: Vec<FloatOrInt<0, 100000>> = [20., 4., 5., 10.].map(FloatOrInt).to_vec();
++        // 40 units per mm: a step of 20 mm/s is 0.8 units per ms; 5 px per mm at 20 mm/s is
++        // 0.1 px per ms, 10 at 40 mm/s 0.4.
++        let (step, speeds) = super::curve_points(&curve, 40.).unwrap();
++        assert!((step - 0.8).abs() < 1e-9);
++        assert_eq!(speeds.len(), 3);
++        assert!(speeds[0] == 0. && (speeds[1] - 0.1).abs() < 1e-9 && (speeds[2] - 0.4).abs() < 1e-9);
++        // What libinput makes of a move: its factor (out over in) times the units moved, so a
++        // mm at 20 mm/s goes 5 px, whatever the touchpad's units.
++        for per_mm in [12., 40., 98.] {
++            let (step, speeds) = super::curve_points(&curve, per_mm).unwrap();
++            let factor = speeds[1] / step;
++            assert!((factor * per_mm - 5.).abs() < 1e-9, "{per_mm}");
++        }
++        assert!(super::curve_points(&curve[..2], 40.).is_none());
++    }
++}
+diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/niri.rs work/src/niri.rs
+--- base/src/niri.rs	2026-12-08 17:17:59.078863039 +0100
++++ work/src/niri.rs	2026-12-08 17:20:09.314238243 +0100
+@@ -385,7 +385,13 @@
+     pub zoom: f64,
+     pub zoom_kept: f64,
+     pub tablet_cursor_location: Option<Point<f64, Logical>>,
+-    pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
++    /// A swipe the desktop took, until it's gone far enough to tell its way: how far, and with
++    /// how many fingers (nami's niri: `gestures { touchpad-swipes {} }`).
++    pub gesture_swipe_cumulative: Option<(f64, f64, u32)>,
++    /// The swipe going on is the desktop's: none of it goes to the app.
++    pub gesture_swipe_taken: bool,
++    /// The workspaces' swipe going on is sideways.
++    pub gesture_swipe_workspaces_sideways: bool,
+     pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
+     pub vertical_wheel_tracker: ScrollTracker,
+     pub horizontal_wheel_tracker: ScrollTracker,
+@@ -2744,7 +2750,9 @@
+             zoom: 1.,
+             zoom_kept: zoom::FIRST,
+             tablet_cursor_location: None,
+-            gesture_swipe_3f_cumulative: None,
++            gesture_swipe_cumulative: None,
++            gesture_swipe_taken: false,
++            gesture_swipe_workspaces_sideways: false,
+             overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
+             vertical_wheel_tracker: ScrollTracker::new(120),
+             horizontal_wheel_tracker: ScrollTracker::new(120),

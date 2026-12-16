@@ -1,0 +1,95 @@
+name: CI
+
+# On GitHub's own runners, for every push to main and every pull request:
+# nami with namiOS built in and their unit tests, the nami app with namiOS's
+# part (Settings, nami-desktop, namios-installer) and its unit tests, niri
+# with the desktop's patches applied, and the scripts parse. namiOS builds as
+# part of nami: shiolabs/nami at the commit nami.ref names is checked out
+# beside this repo (nami/ and namios/), as anyone builds it (README.md).
+# Nothing here has secrets or write access, so a pull request from anyone can
+# run it (after a maintainer approves a first-time contributor's run).
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md']
+  pull_request:
+    paths-ignore: ['README.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  nami:
+    name: nami with namiOS (unit tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: namios
+      - name: The nami it builds with
+        id: nami
+        run: echo "ref=$(tr -d '[:space:]' < namios/nami.ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shiolabs/nami
+          ref: ${{ steps.nami.outputs.ref }}
+          path: nami
+      - name: Unit tests
+        working-directory: nami
+        run: cargo test --release
+      - name: namiOS is built in
+        working-directory: nami
+        run: cargo build --release && target/release/nami iso --help >/dev/null
+
+  gui:
+    name: nami app with namiOS (build, unit tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: namios
+      - name: The nami it builds with
+        id: nami
+        run: echo "ref=$(tr -d '[:space:]' < namios/nami.ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shiolabs/nami
+          ref: ${{ steps.nami.outputs.ref }}
+          path: nami
+      - name: The libraries its windows use
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev >/dev/null
+      - name: Build
+        run: cargo build --locked --features namios --manifest-path nami/gui/Cargo.toml
+      - name: Unit tests
+        run: cargo test --locked --features namios --manifest-path nami/gui/Cargo.toml
+
+  niri:
+    name: the desktop's niri patches apply
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: niri 26.04, patched
+        run: |
+          curl -fsSL -o niri.tar.gz https://github.com/YaLTeR/niri/archive/refs/tags/v26.04.tar.gz
+          echo "134c602d8e0d53413a52d6cd58f9ce7e79a07d03288ee0a51ba1abd5db1b1ad9  niri.tar.gz" | sha256sum -c --quiet
+          mkdir niri && tar xzf niri.tar.gz -C niri --strip-components=1
+          for p in desktop/niri/*.patch; do echo "$p"; patch -s -d niri -p1 < "$p"; done
+
+  scripts:
+    name: scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Shell scripts parse
+        run: for f in dev/battery-drain dev/sleep-check gui/desktop/phones/interop.sh packages/namios-files/files/appimage-thumbnailer; do bash -n "$f" || exit 1; done
+      - name: Python scripts parse
+        run: python3 -m py_compile dev/boot-mark gui/desktop/emoji-data.py gui/icons/pods/draw.py

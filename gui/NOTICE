@@ -1,0 +1,14 @@
+namiOS's part of gui/ (Settings' own pages, nami-desktop and
+namios-installer) is MIT-licensed (LICENSE at the top of the repository),
+as the rest of gui/ is (gui/NOTICE has what's shared with it), except for
+the parts below, which keep their own licences.
+
+desktop/emoji.txt
+  Made by desktop/emoji-data.py from Unicode's emoji-test.txt and CLDR's
+  English annotations. Copyright Unicode, Inc. Unicode License v3:
+  ../LICENSES/Unicode.txt.
+
+icons/pods/draw.py
+  Draws the AirPods glyphs (namiOS's own, none of Apple's). AirPods and
+  AirPods Max are trademarks of Apple Inc.; nami is not affiliated with
+  Apple.

@@ -1,0 +1,277 @@
+The cross-fade takes its time (namiOS's).
+
+`do-screen-transition` (what namiOS asks for as light and dark change) holds what's on the
+screens, then fades it into what's there now: upstream, always over 500 ms, linear. Now it's an
+animation like the others, in the config:
+
+    animations {
+        screen-transition {
+            duration-ms 250
+            curve "cubic-bezier" 0.23 1.0 0.32 1.0
+        }
+    }
+
+(or a spring), upstream's 500 ms linear when it isn't said. `screen-transition { off; }`, or
+`animations { off; }`, makes the action do nothing: nothing's held, nothing fades, what changes
+shows at once. The fade still ignores `slowdown`, as upstream's does.
+
+--- a/niri-config/src/animations.rs
++++ b/niri-config/src/animations.rs
+@@ -22,6 +22,7 @@
+     pub screenshot_ui_open: ScreenshotUiOpenAnim,
+     pub overview_open_close: OverviewOpenCloseAnim,
+     pub recent_windows_close: RecentWindowsCloseAnim,
++    pub screen_transition: ScreenTransitionAnim,
+ }
+ 
+ impl Default for Animations {
+@@ -42,6 +43,7 @@
+             screenshot_ui_open: Default::default(),
+             overview_open_close: Default::default(),
+             recent_windows_close: Default::default(),
++            screen_transition: Default::default(),
+         }
+     }
+ }
+@@ -81,6 +83,8 @@
+     pub overview_open_close: Option<OverviewOpenCloseAnim>,
+     #[knuffel(child)]
+     pub recent_windows_close: Option<RecentWindowsCloseAnim>,
++    #[knuffel(child)]
++    pub screen_transition: Option<ScreenTransitionAnim>,
+ }
+ 
+ impl MergeWith<AnimationsPart> for Animations {
+@@ -111,6 +115,7 @@
+             screenshot_ui_open,
+             overview_open_close,
+             recent_windows_close,
++            screen_transition,
+         );
+     }
+ }
+@@ -358,6 +363,39 @@
+     }
+ }
+ 
++/// The cross-fade of `do-screen-transition` (what was on the screens fading into what's there
++/// now): upstream's half a second, linear. With `off`, the action does nothing: what changes
++/// shows at once.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct ScreenTransitionAnim(pub Animation);
++
++impl Default for ScreenTransitionAnim {
++    fn default() -> Self {
++        Self(Animation {
++            off: false,
++            kind: Kind::Easing(EasingParams {
++                duration_ms: 500,
++                curve: Curve::Linear,
++            }),
++        })
++    }
++}
++
++impl<S> knuffel::Decode<S> for ScreenTransitionAnim
++where
++    S: knuffel::traits::ErrorSpan,
++{
++    fn decode_node(
++        node: &knuffel::ast::SpannedNode<S>,
++        ctx: &mut knuffel::decode::Context<S>,
++    ) -> Result<Self, DecodeError<S>> {
++        let default = Self::default().0;
++        Ok(Self(Animation::decode_node(node, ctx, default, |_, _| {
++            Ok(false)
++        })?))
++    }
++}
++
+ impl<S> knuffel::Decode<S> for WorkspaceSwitchAnim
+ where
+     S: knuffel::traits::ErrorSpan,
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1674,6 +1674,17 @@
+                         ),
+                     },
+                 ),
++                screen_transition: ScreenTransitionAnim(
++                    Animation {
++                        off: false,
++                        kind: Easing(
++                            EasingParams {
++                                duration_ms: 500,
++                                curve: Linear,
++                            },
++                        ),
++                    },
++                ),
+             },
+             blur: Blur {
+                 off: false,
+--- a/src/ui/screen_transition.rs
++++ b/src/ui/screen_transition.rs
+@@ -4,13 +4,57 @@
+ use smithay::backend::renderer::gles::GlesTexture;
+ use smithay::utils::{Scale, Transform};
+ 
+-use crate::animation::Clock;
++use crate::animation::{Clock, Curve, Spring, SpringParams};
+ use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
+ use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
+ use crate::render_helpers::RenderTarget;
+ 
+ pub const DELAY: Duration = Duration::from_millis(250);
+-pub const DURATION: Duration = Duration::from_millis(500);
++
++/// How what was there fades out: as `animations { screen-transition }` says (upstream's 500 ms,
++/// linear, by default).
++#[derive(Debug, Clone, Copy)]
++enum Fade {
++    Easing { duration: Duration, curve: Curve },
++    Spring(Spring),
++}
++
++impl Fade {
++    fn new(config: niri_config::Animation) -> Self {
++        match config.kind {
++            niri_config::animations::Kind::Easing(p) => Fade::Easing {
++                duration: Duration::from_millis(u64::from(p.duration_ms)),
++                curve: Curve::from(p.curve),
++            },
++            niri_config::animations::Kind::Spring(p) => Fade::Spring(Spring {
++                from: 0.,
++                to: 1.,
++                initial_velocity: 0.,
++                params: SpringParams::new(p.damping_ratio, f64::from(p.stiffness), p.epsilon),
++            }),
++        }
++    }
++
++    fn duration(&self) -> Duration {
++        match self {
++            Fade::Easing { duration, .. } => *duration,
++            Fade::Spring(spring) => spring.clamped_duration().unwrap_or_else(|| spring.duration()),
++        }
++    }
++
++    /// How far it's gone, from 0 to 1, `passed` after it started.
++    fn progress(&self, passed: Duration) -> f64 {
++        let total = self.duration();
++        if passed >= total {
++            return 1.;
++        }
++        let value = match self {
++            Fade::Easing { curve, .. } => curve.y(passed.as_secs_f64() / total.as_secs_f64()),
++            Fade::Spring(spring) => spring.value_at(passed),
++        };
++        value.clamp(0., 1.)
++    }
++}
+ 
+ #[derive(Debug)]
+ pub struct ScreenTransition {
+@@ -18,6 +62,8 @@
+     from_texture: [TextureBuffer<GlesTexture>; 3],
+     /// Monotonic time when to start the crossfade.
+     start_at: Duration,
++    /// How it fades.
++    fade: Fade,
+     /// Clock to drive animations.
+     clock: Clock,
+ }
+@@ -26,17 +72,19 @@
+     pub fn new(
+         from_texture: [TextureBuffer<GlesTexture>; 3],
+         delay: Duration,
++        config: niri_config::Animation,
+         clock: Clock,
+     ) -> Self {
+         Self {
+             from_texture,
+             start_at: clock.now_unadjusted() + delay,
++            fade: Fade::new(config),
+             clock,
+         }
+     }
+ 
+     pub fn is_done(&self) -> bool {
+-        self.start_at + DURATION <= self.clock.now_unadjusted()
++        self.start_at + self.fade.duration() <= self.clock.now_unadjusted()
+     }
+ 
+     pub fn update_render_elements(&mut self, scale: Scale<f64>, transform: Transform) {
+@@ -51,10 +99,8 @@
+         // Screen transition ignores animation slowdown.
+         let now = self.clock.now_unadjusted();
+ 
+-        let alpha = if self.start_at + DURATION <= now {
+-            0.
+-        } else if self.start_at <= now {
+-            1. - (now - self.start_at).as_secs_f32() / DURATION.as_secs_f32()
++        let alpha = if self.start_at <= now {
++            1. - self.fade.progress(now - self.start_at) as f32
+         } else {
+             1.
+         };
+@@ -75,3 +121,31 @@
+         ))
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn upstreams_fade_is_half_a_second_and_even() {
++        let fade = Fade::new(niri_config::animations::ScreenTransitionAnim::default().0);
++        assert_eq!(fade.duration(), Duration::from_millis(500));
++        assert!((fade.progress(Duration::from_millis(250)) - 0.5).abs() < 1e-9);
++        assert_eq!(fade.progress(Duration::from_millis(600)), 1.);
++    }
++
++    #[test]
++    fn a_shorter_eased_fade_is_mostly_done_early() {
++        let config = niri_config::Animation {
++            off: false,
++            kind: niri_config::animations::Kind::Easing(niri_config::animations::EasingParams {
++                duration_ms: 250,
++                curve: niri_config::animations::Curve::CubicBezier(0.23, 1., 0.32, 1.),
++            }),
++        };
++        let fade = Fade::new(config);
++        assert_eq!(fade.duration(), Duration::from_millis(250));
++        assert!(fade.progress(Duration::from_millis(100)) > 0.7);
++        assert_eq!(fade.progress(Duration::from_millis(250)), 1.);
++    }
++}
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -6490,6 +6490,17 @@
+     pub fn do_screen_transition(&mut self, renderer: &mut GlesRenderer, delay_ms: Option<u16>) {
+         let _span = tracy_client::span!("Niri::do_screen_transition");
+ 
++        // With the cross-fade off (or all animations), nothing's held or faded: what changes
++        // shows at once.
++        let fade = {
++            let config = self.config.borrow();
++            let anim = config.animations.screen_transition.0;
++            if anim.off || config.animations.off {
++                return;
++            }
++            anim
++        };
++
+         self.update_render_elements(None);
+ 
+         let textures: Vec<_> = self
+@@ -6559,6 +6570,7 @@
+             state.screen_transition = Some(ScreenTransition::new(
+                 from_texture,
+                 delay,
++                fade,
+                 self.clock.clone(),
+             ));
+         }

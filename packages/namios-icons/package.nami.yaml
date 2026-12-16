@@ -1,0 +1,72 @@
+# namiOS's icon theme "nami": its own icons for the built-in apps, folders and file types, and
+# the window button marks; everything else comes from Adwaita.
+#
+# Icons are named after the Icon= of the apps' desktop entries, so every place that shows them
+# picks them up. user-trash-full sits in places/ because lookup ignores folders.
+# network-server, network-workgroup and user-bookmarks are Adwaita's recoloured
+# (GNOME Project, CC BY-SA 3.0 or LGPLv3). Code types without a generic MIME icon link to
+# text-x-script.
+name: namios-icons
+version: "1.0"
+source:
+  path: ./icons
+runtime-deps:
+  - adwaita-icon-theme
+  - hicolor-icon-theme
+install: |
+  d=$out/share/icons/nami
+  for c in apps places mimetypes; do mkdir -p $d/scalable/$c; cp $c/*.svg $d/scalable/$c/; done
+  m=$d/scalable/mimetypes
+  for t in text-x-python text-x-python3 text-x-csrc text-x-chdr text-x-c++src text-x-c++hdr text-rust \
+      text-x-go text-x-java text-x-csharp text-x-ruby text-x-lua text-x-makefile text-x-cmake text-css \
+      application-x-shellscript application-x-yaml application-toml text-x-nami; do
+    ln -s text-x-script.svg $m/$t.svg
+  done
+  mkdir -p $d/symbolic/actions
+  a=$d/symbolic/actions
+  # Drawn at 14 px on whole pixels so they stay crisp.
+  cat > $a/window-close-symbolic.svg <<'SVG'
+  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><g fill="#2e3436"><rect x="2.757" y="6" width="8.485" height="2" transform="rotate(45 7 7)"/><rect x="2.757" y="6" width="8.485" height="2" transform="rotate(-45 7 7)"/></g></svg>
+  SVG
+  cat > $a/window-minimize-symbolic.svg <<'SVG'
+  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><rect x="3" y="6" width="8" height="2" fill="#2e3436"/></svg>
+  SVG
+  cat > $a/window-maximize-symbolic.svg <<'SVG'
+  <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 14 14"><path d="M3 6h3V3h2v3h3v2H8v3H6V8H3z" fill="#2e3436"/></svg>
+  SVG
+  cp $a/window-maximize-symbolic.svg $a/window-restore-symbolic.svg
+  cat > $d/index.theme <<THEME
+  [Icon Theme]
+  Name=nami
+  Comment=namiOS's own icons for its apps, folders and files; GNOME's for the rest
+  Inherits=Adwaita,hicolor
+  Directories=scalable/apps,scalable/places,scalable/mimetypes,symbolic/actions
+
+  [scalable/apps]
+  Context=Applications
+  Size=128
+  MinSize=8
+  MaxSize=512
+  Type=Scalable
+
+  [scalable/places]
+  Context=Places
+  Size=64
+  MinSize=8
+  MaxSize=512
+  Type=Scalable
+
+  [scalable/mimetypes]
+  Context=MimeTypes
+  Size=64
+  MinSize=8
+  MaxSize=512
+  Type=Scalable
+
+  [symbolic/actions]
+  Context=Actions
+  Size=16
+  MinSize=8
+  MaxSize=512
+  Type=Scalable
+  THEME

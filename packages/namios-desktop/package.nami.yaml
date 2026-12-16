@@ -1,0 +1,91 @@
+# namiOS's desktop: niri with nami's bar, launcher, Dock and look, plus the services
+# its pieces read (file previews, calendars, online accounts, Flathub).
+packages:
+  - niri
+  - namios-look
+  - namios-wallpapers
+  - namios-files
+  # Calendars and online accounts for Calendar, the menu bar and widgets; D-Bus activated.
+  - evolution-data-server
+  - gnome-online-accounts
+  # Microsoft 365 and Exchange calendars (namios-accounts points EDS at it).
+  - evolution-ews
+  # Online Accounts sign-in without GNOME Settings, mail off.
+  - namios-accounts
+  # Each person's own Flathub apps.
+  - flatpak
+services:
+  # Per admin session: tells them of an app a namiOS update offers.
+  - namios-new-apps.service:
+      per-person: true
+  - namios-new-apps.path:
+      per-person: true
+files:
+  # Shows each admin once an app an update offers (/var/lib/namios/new-default-apps,
+  # from default_apps.rs). Add It installs it for everyone; Settings › Updates shows it too.
+  /etc/namios/new-apps:
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      offer=/var/lib/namios/new-default-apps
+      [ -s "$offer" ] || exit 0
+      # Admins only: they can read and add to the system file.
+      sys=/etc/nami/system.nami.yaml
+      [ -e "$sys" ] || sys=/etc/nami/system.nami
+      [ -r "$sys" ] || exit 0
+      state=${XDG_STATE_HOME:-$HOME/.local/state}/nami
+      told=$state/default-apps-told
+      later=$state/default-apps-not-now
+      mkdir -p "$state"
+      # Notifications exist only once the desktop is up.
+      shown() {
+        i=0
+        until busctl --user status org.freedesktop.Notifications >/dev/null 2>&1; do
+          i=$((i + 1))
+          [ $i -lt 120 ] || { echo "no notifications on this desktop"; return 1; }
+          sleep 1
+        done
+      }
+      tab=$(printf '\t')
+      while IFS="$tab" read -r app name v; do
+        case $app in ''|*[!A-Za-z0-9._+-]*) continue ;; esac
+        grep -qsx "$app" "$told" "$later" && continue
+      # Listed since.
+        grep -Eq "^[[:space:]]*-[[:space:]]*$app([[:space:]@:#]|\$)" "$sys" && continue
+        shown || exit 0
+        echo "$app" >> "$told"
+        [ -n "$name" ] || name=$app
+        if [ -n "$v" ]; then said="namiOS $v adds $name"; else said="namiOS adds $name"; fi
+        echo "$said: telling $(id -un)"
+        (
+          a=$(notify-send --app-name="Software Updates" --icon=system-software-update --hint=string:desktop-entry:nami-software-updates \
+            --action=add="Add It" --action=later="Not Now" --action=default=Open --wait \
+            "$said" "Add it for everyone on this computer?")
+          case $a in
+            add) exec nami-gui --page "add-default:$app" ;;
+            later) echo "$app" >> "$later" ;;
+            default) exec nami-gui --page updates ;;
+          esac
+        ) &
+      done < "$offer"
+      wait
+  /etc/systemd/user/namios-new-apps.service: |
+    [Unit]
+    Description=Tells an admin about an app a namiOS update adds
+    PartOf=graphical-session.target
+    After=graphical-session.target
+    ConditionUser=!@system
+    [Service]
+    ExecStart=/etc/namios/new-apps
+    [Install]
+    WantedBy=graphical-session.target
+  /etc/systemd/user/namios-new-apps.path: |
+    [Unit]
+    Description=Watches for an app a namiOS update adds
+    PartOf=graphical-session.target
+    ConditionUser=!@system
+    [Path]
+    PathModified=/var/lib/namios/new-default-apps
+    Unit=namios-new-apps.service
+    [Install]
+    WantedBy=graphical-session.target

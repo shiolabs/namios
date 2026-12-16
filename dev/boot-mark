@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""namiOS's mark for the boot screen: ring-<n>.png and inner-<n>.png (white with alpha) for each
+size nami.script picks (40 to 112), written into namios-boot's package.nami.yaml as base64.
+Geometry as nami/gui/src/icons.rs, snapped so straight edges fall on pixel edges. Edge alpha is
+coverage^(1/2.2): plymouth and gpui blend in screen values, so linear alpha looks thin.
+
+usage: namios/dev/boot-mark   (rewrites namios/packages/namios-boot/package.nami.yaml; run after changing the mark)
+"""
+import base64, math, os, re, struct, zlib
+
+SIZES = [40, 48, 56, 72, 84, 112]
+SS = 16  # samples a side per pixel, for the curves
+GAMMA = 2.2
+
+
+def rounded(px, py, x0, y0, w, r):
+    """Inside a rounded square at (x0, y0), w across, radius r."""
+    cx = min(max(px, x0 + r), x0 + w - r)
+    cy = min(max(py, y0 + r), y0 + w - r)
+    if x0 <= px <= x0 + w and y0 <= py <= y0 + w and (px == cx or py == cy):
+        return True
+    return (px - cx) ** 2 + (py - cy) ** 2 <= r * r
+
+
+def draw(n, inside):
+    rows = []
+    for y in range(n):
+        row = bytearray([0])
+        for x in range(n):
+            hit = sum(inside(x + (i + 0.5) / SS, y + (j + 0.5) / SS) for i in range(SS) for j in range(SS))
+            row += bytes([255, 255, 255, round(255 * (hit / (SS * SS)) ** (1 / GAMMA))])
+        rows.append(bytes(row))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
+
+
+def mark(n):
+    s = n / 16
+    ring = max(1, round(0.42 * math.sqrt(n)))
+    r = 4.5 * s
+    hole_r = max(r - ring, 0.3 * ring)
+    ring_png = draw(n, lambda x, y: rounded(x, y, 0, 0, n, r) and not rounded(x, y, ring, ring, n - 2 * ring, hole_r))
+    at, across = round(7.2 * s), round(5 * s)
+    inner_png = draw(n, lambda x, y: rounded(x, y, at, at, across, 1.4 * s))
+    return ring_png, inner_png
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "..", "packages", "namios-boot", "package.nami.yaml")
+    text = open(path).read()
+    for n in SIZES:
+        for name, png in zip((f"ring-{n}", f"inner-{n}"), mark(n)):
+            b64 = base64.b64encode(png).decode()
+            lines = "".join(f"    {b64[i:i + 76]}\n" for i in range(0, len(b64), 76))
+            pat = re.compile(r"(  /etc/namios/boot/%s\.b64: \|\n)(?:    \S+\n)+" % re.escape(name))
+            assert pat.search(text), name
+            text = pat.sub(lambda m: m.group(1) + lines, text)
+    open(path, "w").write(text)
+    print("package.nami.yaml: the mark at", SIZES)
+
+
+if __name__ == "__main__":
+    main()

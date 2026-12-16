@@ -1,0 +1,784 @@
+diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/appearance.rs src2/niri-config/src/appearance.rs
+--- orig2/niri-config/src/appearance.rs	2026-11-13 22:29:03.626141169 +0100
++++ src2/niri-config/src/appearance.rs	2026-11-13 22:29:03.911176243 +0100
+@@ -1068,6 +1068,10 @@
+     pub noise: Option<FloatOrInt<0, 1000>>,
+     #[knuffel(child, unwrap(argument))]
+     pub saturation: Option<FloatOrInt<0, 1000>>,
++    /// Glass (0 to 1): what's behind bent at the surface's rounded edges, as through a lens,
++    /// with a lit rim. With blur or without.
++    #[knuffel(child, unwrap(argument))]
++    pub glass: Option<FloatOrInt<0, 1>>,
+ }
+ 
+ /// Resolved background effect rule.
+@@ -1093,6 +1097,9 @@
+ 
+     pub noise: Option<f64>,
+     pub saturation: Option<f64>,
++
++    /// Glass: how strongly the edges bend what's behind (0 to 1).
++    pub glass: Option<f64>,
+ }
+ 
+ impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
+@@ -1106,6 +1113,10 @@
+         if let Some(x) = part.saturation {
+             self.saturation = Some(x.0);
+         }
++
++        if let Some(x) = part.glass {
++            self.glass = Some(x.0);
++        }
+     }
+ }
+ 
+diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/lib.rs src2/niri-config/src/lib.rs
+--- orig2/niri-config/src/lib.rs	2026-11-13 22:29:03.684671504 +0100
++++ src2/niri-config/src/lib.rs	2026-11-13 22:29:03.911575591 +0100
+@@ -1930,6 +1930,7 @@
+                         blur_input_region: None,
+                         noise: None,
+                         saturation: None,
++                        glass: None,
+                     },
+                     popups: PopupsRule {
+                         opacity: None,
+@@ -1940,6 +1941,7 @@
+                             blur_input_region: None,
+                             noise: None,
+                             saturation: None,
++                            glass: None,
+                         },
+                         tooltips_only: None,
+                     },
+@@ -1984,6 +1986,7 @@
+                         blur_input_region: None,
+                         noise: None,
+                         saturation: None,
++                        glass: None,
+                     },
+                     popups: PopupsRule {
+                         opacity: None,
+@@ -1994,6 +1997,7 @@
+                             blur_input_region: None,
+                             noise: None,
+                             saturation: None,
++                            glass: None,
+                         },
+                         tooltips_only: None,
+                     },
+diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/.lib.rs.pending-snap src2/niri-config/src/.lib.rs.pending-snap
+--- orig2/niri-config/src/.lib.rs.pending-snap	2026-11-13 22:29:03.619934887 +0100
++++ src2/niri-config/src/.lib.rs.pending-snap	2026-11-13 22:35:10.357266310 +0100
+@@ -2,3 +2,9 @@
+ {"run_id":"1793555703-724115318","line":2437,"new":null,"old":null}
+ {"run_id":"1793556416-521151989","line":969,"new":null,"old":null}
+ {"run_id":"1793556416-521151989","line":2438,"new":null,"old":null}
++{"run_id":"1794597837-91061279","line":2500,"new":null,"old":null}
++{"run_id":"1794597837-91061279","line":988,"new":null,"old":null}
++{"run_id":"1794597871-281101560","line":988,"new":null,"old":null}
++{"run_id":"1794597871-281101560","line":2500,"new":null,"old":null}
++{"run_id":"1794605710-357252936","line":2500,"new":null,"old":null}
++{"run_id":"1794605710-357252936","line":988,"new":null,"old":null}
+diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/background_effect.rs src2/src/render_helpers/background_effect.rs
+--- orig2/src/render_helpers/background_effect.rs	2026-11-13 22:29:03.689464414 +0100
++++ src2/src/render_helpers/background_effect.rs	2026-11-13 22:30:08.425435368 +0100
+@@ -37,12 +37,15 @@
+     pub xray: bool,
+     pub noise: Option<f64>,
+     pub saturation: Option<f64>,
++    /// Glass (0 to 1): the edges bend what's behind, with a lit rim.
++    pub glass: f32,
+ }
+ 
+ impl Options {
+     fn is_visible(&self) -> bool {
+         self.xray
+             || self.blur
++            || self.glass > 0.
+             || self.noise.is_some_and(|x| x > 0.)
+             || self.saturation.is_some_and(|x| x != 1.)
+     }
+@@ -127,6 +130,7 @@
+             xray: effect.xray == Some(true),
+             noise: effect.noise,
+             saturation: effect.saturation,
++            glass: effect.glass.unwrap_or(0.).clamp(0., 1.) as f32,
+         };
+ 
+         // If we have some background effect but xray wasn't explicitly set, default it to true
+@@ -135,6 +139,11 @@
+             options.xray = true;
+         }
+ 
++        // Glass bends what's right behind the surface, which xray doesn't have.
++        if options.glass > 0. {
++            options.xray = false;
++        }
++
+         if self.options == options && self.corner_radius == corner_radius {
+             return;
+         }
+@@ -199,15 +208,255 @@
+                 &mut |elem| push(elem.into()),
+             );
+         } else {
+-            // Render non-xray effect.
++            // Render non-xray effect. Through glass with Glass on; and where the surface says
++            // where (its region's strips, stair-stepped round the corners), through the same
++            // shader with no glass, for the panes' edges to be smooth (antialiased on their
++            // rounded rectangles) rather than as stepped as the strips.
++            let glass = (self.options.glass > 0. || params.subregion.is_some())
++                .then(|| Glass::new(self.options.glass, &params, self.corner_radius))
++                .filter(|g| g.strength > 0. || !g.shapes.is_empty());
++            if glass.as_ref().is_some_and(|g| !g.shapes.is_empty()) {
++                widen_corner_rows(&mut params);
++            }
+             let elem = self
+                 .nonxray
+-                .render(ns, params, blur_options, noise, saturation, alpha);
++                .render(ns, params, blur_options, noise, saturation, glass, alpha);
+             push(elem.into());
+         }
+     }
+ }
+ 
++/// Glass over a surface: how strong, and the rounded rectangles it's made of (in the clip
++/// geometry's logical pixels), each with its corner radius.
++#[derive(Debug, Clone, PartialEq)]
++pub struct Glass {
++    pub strength: f32,
++    pub shapes: Vec<GlassShape>,
++}
++
++/// One pane of glass: x, y, width, height and corner radius.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct GlassShape {
++    pub x: f32,
++    pub y: f32,
++    pub w: f32,
++    pub h: f32,
++    pub radius: f32,
++}
++
++/// The most panes one surface's glass bends (the shader's uniforms); past that, flat.
++pub const GLASS_SHAPES: usize = 16;
++
++/// A region's strips one pixel wider either side where they're a row of a rounded corner (a
++/// strip one or two pixels tall), so the shader has the whole of the curve to antialias on
++/// (each row's strip ends where the curve is at its middle, a whole pixel). The panes' own
++/// edges, not the strips, say where the effect ends.
++fn widen_corner_rows(params: &mut RenderParams) {
++    let Some(region) = &mut params.subregion else {
++        return;
++    };
++    if !region.rects.iter().any(|r| r.size.h <= 2) {
++        return;
++    }
++    let rects = region
++        .rects
++        .iter()
++        .map(|r| {
++            if r.size.h <= 2 {
++                Rectangle::new(Point::new(r.loc.x - 1, r.loc.y), Size::new(r.size.w + 2, r.size.h))
++            } else {
++                *r
++            }
++        })
++        .collect();
++    region.rects = Arc::new(rects);
++}
++
++impl Glass {
++    fn new(strength: f32, params: &RenderParams, radius: CornerRadius) -> Self {
++        let clip_geo = params.clip.map_or(params.geometry, |(geo, _)| geo);
++        let shapes = match &params.subregion {
++            // Where the surface takes the pointer: each rounded pane in it, as the client drew
++            // it out in strips (one per row of a rounded corner).
++            Some(region) => {
++                let rects: Vec<_> = region
++                    .iter()
++                    .map(|(a, b)| (a - clip_geo.loc, b - clip_geo.loc))
++                    .map(|(a, b)| [a.x as f32, a.y as f32, b.x as f32, b.y as f32])
++                    .collect();
++                // (A radius the rule gives is the one drawn; otherwise worked out.)
++                let declared = (radius.top_left > 0.).then_some(radius.top_left);
++                glass_shapes(&rects, declared)
++            }
++            // The whole surface, as round as its rule says.
++            None => vec![GlassShape {
++                x: 0.,
++                y: 0.,
++                w: clip_geo.size.w as f32,
++                h: clip_geo.size.h as f32,
++                radius: radius.top_left,
++            }],
++        };
++        Self { strength, shapes }
++    }
++}
++
++/// The rounded rectangles a region is made of: rects that touch are one pane, as large as
++/// all of them, as round as `declared` or as its corners leave out. Only what is a rounded
++/// rectangle (a strip as wide as all of it down its middle): anything else (an L, a shape
++/// of its own) is no pane, so it's neither bent nor cut to one. `rects` as [x0, y0, x1, y1].
++pub fn glass_shapes(rects: &[[f32; 4]], declared: Option<f32>) -> Vec<GlassShape> {
++    // Union-find over rects that overlap or share an edge.
++    let n = rects.len();
++    let mut parent: Vec<usize> = (0..n).collect();
++    fn find(parent: &mut [usize], mut i: usize) -> usize {
++        while parent[i] != i {
++            parent[i] = parent[parent[i]];
++            i = parent[i];
++        }
++        i
++    }
++    let touch = |a: &[f32; 4], b: &[f32; 4]| {
++        a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
++            && (a[0] < b[2] && b[0] < a[2] || a[1] < b[3] && b[1] < a[3])
++    };
++    for i in 0..n {
++        for j in i + 1..n {
++            if touch(&rects[i], &rects[j]) {
++                let (a, b) = (find(&mut parent, i), find(&mut parent, j));
++                parent[a] = b;
++            }
++        }
++    }
++    let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
++    for i in 0..n {
++        let root = find(&mut parent, i);
++        match groups.iter_mut().find(|(r, _)| *r == root) {
++            Some((_, g)) => g.push(i),
++            None => groups.push((root, vec![i])),
++        }
++    }
++    let mut shapes: Vec<GlassShape> = groups
++        .into_iter()
++        .filter_map(|(_, g)| {
++            let x0 = g.iter().map(|&i| rects[i][0]).fold(f32::MAX, f32::min);
++            let y0 = g.iter().map(|&i| rects[i][1]).fold(f32::MAX, f32::min);
++            let x1 = g.iter().map(|&i| rects[i][2]).fold(f32::MIN, f32::max);
++            let y1 = g.iter().map(|&i| rects[i][3]).fold(f32::MIN, f32::max);
++            let (w, h) = (x1 - x0, y1 - y0);
++            // What the four corners leave out is (4 - pi) r^2: whatever each row was
++            // rounded to, that's as round as it's drawn.
++            let area: f32 = g.iter().map(|&i| (rects[i][2] - rects[i][0]) * (rects[i][3] - rects[i][1])).sum();
++            let worked_out = ((w * h - area).max(0.) / (4. - std::f32::consts::PI)).sqrt();
++            let radius = declared.unwrap_or(worked_out).min(w.min(h) / 2.).max(0.);
++            // A rounded rectangle has a strip as wide as it all down its middle, as tall as
++            // all but its corners; and leaves out no more than its corners do.
++            let middle = g.iter().map(|&i| rects[i]).filter(|r| r[0] <= x0 + 1. && r[2] >= x1 - 1.).map(|r| r[3] - r[1]).fold(0., f32::max);
++            let rounded = g.len() == 1 || middle >= h - 2. * radius - 2. && (worked_out - radius).abs() <= 2. + 0.1 * radius;
++            rounded.then_some(GlassShape { x: x0, y: y0, w, h, radius })
++        })
++        .collect();
++    // The largest first, so what's past the shader's sixteen is the least of it.
++    shapes.sort_by(|a, b| (b.w * b.h).total_cmp(&(a.w * a.h)));
++    shapes.truncate(GLASS_SHAPES);
++    shapes
++}
++
++#[cfg(test)]
++mod glass_tests {
++    use super::*;
++
++    /// A rounded rectangle in strips, as nami's desktop gives its input region.
++    fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<[f32; 4]> {
++        let mut strips = vec![[x, y + r, x + w, y + h - r]];
++        for row in 0..r as i32 {
++            let across = r - row as f32 - 0.5;
++            let inset = (r - (r * r - across * across).max(0.).sqrt()).round();
++            strips.push([x + inset, y + row as f32, x + w - inset, y + row as f32 + 1.]);
++            strips.push([x + inset, y + h - row as f32 - 1., x + w - inset, y + h - row as f32]);
++        }
++        strips
++    }
++
++    #[test]
++    fn a_rounded_card_is_one_pane_as_round_as_drawn() {
++        let shapes = glass_shapes(&rounded(10., 20., 300., 120., 16.), None);
++        assert_eq!(shapes.len(), 1);
++        let s = shapes[0];
++        assert_eq!((s.x, s.y, s.w, s.h), (10., 20., 300., 120.));
++        assert!((s.radius - 16.).abs() < 1., "{}", s.radius);
++    }
++
++    #[test]
++    fn cards_apart_are_panes_apart() {
++        let mut rects = rounded(0., 0., 100., 50., 12.);
++        rects.extend(rounded(0., 60., 200., 80., 20.));
++        let shapes = glass_shapes(&rects, None);
++        assert_eq!(shapes.len(), 2);
++        assert_eq!((shapes[0].y, shapes[0].w, shapes[0].h), (60., 200., 80.));
++        assert!((shapes[0].radius - 20.).abs() < 1.);
++        assert_eq!((shapes[1].y, shapes[1].w, shapes[1].h), (0., 100., 50.));
++        assert!((shapes[1].radius - 12.).abs() < 1.);
++    }
++
++    #[test]
++    fn a_plain_rect_takes_the_rules_radius() {
++        let shapes = glass_shapes(&[[0., 0., 400., 30.]], Some(9.));
++        assert_eq!(shapes, vec![GlassShape { x: 0., y: 0., w: 400., h: 30., radius: 9. }]);
++        // Without one, a plain rect is square.
++        assert_eq!(glass_shapes(&[[0., 0., 400., 30.]], None)[0].radius, 0.);
++    }
++
++    #[test]
++    fn no_more_panes_than_the_shader_has() {
++        let rects: Vec<_> = (0..20).map(|i| [i as f32 * 20., 0., i as f32 * 20. + 10., 10.]).collect();
++        assert_eq!(glass_shapes(&rects, None).len(), GLASS_SHAPES);
++    }
++
++    #[test]
++    fn the_radius_given_is_the_one_drawn() {
++        let shapes = glass_shapes(&rounded(0., 0., 164., 164., 22.), Some(22.));
++        assert_eq!(shapes, vec![GlassShape { x: 0., y: 0., w: 164., h: 164., radius: 22. }]);
++    }
++
++    #[test]
++    fn what_isnt_a_rounded_rectangle_is_no_pane() {
++        // An L: a field with a list under its left half.
++        let l = [[0., 0., 400., 40.], [0., 40., 200., 300.]];
++        assert!(glass_shapes(&l, None).is_empty());
++        // One that says it's rounder than its strips are.
++        assert!(glass_shapes(&rounded(0., 0., 200., 100., 4.), Some(30.)).is_empty());
++    }
++
++    #[test]
++    fn as_gpui_rounds_a_widgets_strips_it_is_still_one_pane_as_round() {
++        // Each strip's start and width cut to whole pixels, as nami's desktop sends them.
++        let strips: Vec<[f32; 4]> = rounded_f(28., 24., 164., 164., 22.)
++            .into_iter()
++            .map(|[x0, y0, x1, y1]| {
++                let (x, w) = (x0.trunc(), (x1 - x0).trunc());
++                [x, y0.trunc(), x + w, y0.trunc() + (y1 - y0).trunc()]
++            })
++            .collect();
++        let shapes = glass_shapes(&strips, None);
++        assert_eq!(shapes.len(), 1);
++        assert_eq!((shapes[0].x, shapes[0].y, shapes[0].w, shapes[0].h), (28., 24., 164., 164.));
++        assert!((shapes[0].radius - 22.).abs() < 1., "{}", shapes[0].radius);
++    }
++
++    /// The same as nami's desktop works it out (look::rounded_region): unrounded.
++    fn rounded_f(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<[f32; 4]> {
++        let mut strips = vec![[x, y + r, x + w, y + h - r]];
++        for row in 0..r.ceil() as i32 {
++            let across = r - row as f32 - 0.5;
++            let inset = r - (r * r - across * across).max(0.).sqrt();
++            strips.push([x + inset, y + row as f32, x + w - inset, y + row as f32 + 1.]);
++            strips.push([x + inset, y + h - row as f32 - 1., x + w - inset, y + h - row as f32]);
++        }
++        strips
++    }
++}
++
+ /// Where the surface takes the pointer, as a blur region.
+ fn input_region_rects(states: &SurfaceData) -> Option<Arc<Vec<Rectangle<i32, Logical>>>> {
+     let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+@@ -384,7 +633,9 @@
+         radius: CornerRadius,
+         effect: niri_config::BackgroundEffect,
+     ) {
+-        if effect.blur_input_region != Some(true) || effect.blur == Some(false) || blur_config.off {
++        let blurred = effect.blur != Some(false) && !blur_config.off;
++        let glass = effect.glass.is_some_and(|g| g > 0.);
++        if effect.blur_input_region != Some(true) || !(blurred || glass) {
+             *self = Self::default();
+             return;
+         }
+diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/framebuffer_effect.rs src2/src/render_helpers/framebuffer_effect.rs
+--- orig2/src/render_helpers/framebuffer_effect.rs	2026-11-13 22:29:03.689637343 +0100
++++ src2/src/render_helpers/framebuffer_effect.rs	2026-11-13 22:30:02.770620156 +0100
+@@ -5,7 +5,7 @@
+ use smithay::backend::allocator::Fourcc;
+ use smithay::backend::renderer::element::{Element, Id, RenderElement};
+ use smithay::backend::renderer::gles::{
+-    ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform,
++    ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform, UniformValue,
+ };
+ use smithay::backend::renderer::utils::CommitCounter;
+ use smithay::backend::renderer::{Frame as _, FrameContext, Offscreen, Texture as _};
+@@ -14,7 +14,7 @@
+ use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
+ 
+ use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
+-use crate::render_helpers::background_effect::RenderParams;
++use crate::render_helpers::background_effect::{Glass, RenderParams, GLASS_SHAPES};
+ use crate::render_helpers::blur::{Blur, BlurOptions};
+ use crate::render_helpers::renderer::AsGlesFrame as _;
+ use crate::render_helpers::shaders::{mat3_uniform, Shaders};
+@@ -38,6 +38,7 @@
+     blur_options: Option<BlurOptions>,
+     noise: f32,
+     saturation: f32,
++    glass: Option<Glass>,
+     alpha: f32,
+ }
+ 
+@@ -69,6 +70,7 @@
+         blur_options: Option<BlurOptions>,
+         noise: f32,
+         saturation: f32,
++        glass: Option<Glass>,
+         alpha: f32,
+     ) -> FramebufferEffectElement {
+         let (clip_geo, corner_radius) = params
+@@ -91,31 +93,64 @@
+             blur_options,
+             noise,
+             saturation,
++            glass,
+             alpha,
+         }
+     }
+ }
+ 
+ impl FramebufferEffectElement {
+-    fn compute_uniforms(
+-        &self,
+-        crop: Rectangle<f64, Logical>,
+-        transform: Transform,
+-    ) -> [Uniform<'static>; 7] {
++    fn input_to_geo(&self, crop: Rectangle<f64, Logical>, transform: Transform) -> Mat3 {
+         let offset = crop.loc - (self.clip_geo.loc - self.geometry.loc);
+         let offset = Vec2::new(offset.x as f32, offset.y as f32);
+         let crop_size = Vec2::new(crop.size.w as f32, crop.size.h as f32);
+         let clip_size = Vec2::new(self.clip_geo.size.w as f32, self.clip_geo.size.h as f32);
+-
+-        // Our v_coords are [0, 1] inside crop. We want them to be [0, 1] inside clip_geo.
+         let input_to_clip_geo =
+             Mat3::from_scale(crop_size / clip_size) * Mat3::from_translation(offset / crop_size);
+-
+-        // Revert the effect of the texture transform.
+         let transform_mat = Mat3::from_translation(Vec2::new(0.5, 0.5))
+             * Mat3::from_cols_array(transform.matrix().as_ref())
+             * Mat3::from_translation(Vec2::new(-0.5, -0.5));
+-        let input_to_clip_geo = input_to_clip_geo * transform_mat;
++        input_to_clip_geo * transform_mat
++    }
++
++    /// The glass shader's uniforms: postprocess_and_clip's, the way back from the geometry to
++    /// the texture (to sample where the edge bends to), and the panes.
++    fn compute_glass_uniforms(
++        &self,
++        glass: &Glass,
++        crop: Rectangle<f64, Logical>,
++        transform: Transform,
++    ) -> Vec<Uniform<'static>> {
++        let mut uniforms = self.compute_uniforms(crop, transform).to_vec();
++        let input_to_geo = self.input_to_geo(crop, transform);
++        uniforms.push(mat3_uniform("geo_to_input", input_to_geo.inverse()));
++        let mut rects = [[0f32; 16]; 4];
++        let mut radii = [[0f32; 4]; 4];
++        for (i, shape) in glass.shapes.iter().take(GLASS_SHAPES).enumerate() {
++            rects[i / 4][(i % 4) * 4..(i % 4) * 4 + 4]
++                .copy_from_slice(&[shape.x, shape.y, shape.w, shape.h]);
++            radii[i / 4][i % 4] = shape.radius;
++        }
++        for (i, name) in ["glass_rects0", "glass_rects1", "glass_rects2", "glass_rects3"].into_iter().enumerate() {
++            uniforms.push(Uniform::new(
++                name,
++                UniformValue::Matrix4x4 { matrices: vec![rects[i]], transpose: false },
++            ));
++        }
++        for (i, name) in ["glass_radii0", "glass_radii1", "glass_radii2", "glass_radii3"].into_iter().enumerate() {
++            uniforms.push(Uniform::new(name, radii[i]));
++        }
++        uniforms.push(Uniform::new("glass_count", glass.shapes.len().min(GLASS_SHAPES) as f32));
++        uniforms.push(Uniform::new("glass", glass.strength));
++        uniforms
++    }
++
++    fn compute_uniforms(
++        &self,
++        crop: Rectangle<f64, Logical>,
++        transform: Transform,
++    ) -> [Uniform<'static>; 7] {
++        let input_to_clip_geo = self.input_to_geo(crop, transform);
+ 
+         let clip_geo_size = (self.clip_geo.size.w as f32, self.clip_geo.size.h as f32);
+ 
+@@ -391,11 +426,22 @@
+             clamped_dst.size.to_f64().upscale(dst_to_src).to_logical(1.),
+         );
+ 
+-        let program = Shaders::get_from_frame(frame).postprocess_and_clip.clone();
+-        let uniforms = program
+-            .is_some()
+-            .then(|| self.compute_uniforms(crop, frame.transformation()));
+-        let uniforms = uniforms.as_ref().map_or(&[][..], |x| &x[..]);
++        let shaders = Shaders::get_from_frame(frame);
++        let glass_program = self.glass.as_ref().and(shaders.glass.clone());
++        let (program, uniforms) = match (&self.glass, glass_program) {
++            (Some(glass), Some(program)) => (
++                Some(program),
++                self.compute_glass_uniforms(glass, crop, frame.transformation()),
++            ),
++            _ => {
++                let program = shaders.postprocess_and_clip.clone();
++                let uniforms = program
++                    .is_some()
++                    .then(|| self.compute_uniforms(crop, frame.transformation()).to_vec());
++                (program, uniforms.unwrap_or_default())
++            }
++        };
++        let uniforms = &uniforms[..];
+ 
+         frame.render_texture_from_to(
+             texture,
+diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/shaders/glass.frag src2/src/render_helpers/shaders/glass.frag
+--- orig2/src/render_helpers/shaders/glass.frag	1970-01-01 01:00:00.000000000 +0100
++++ src2/src/render_helpers/shaders/glass.frag	2026-11-13 22:30:29.610480793 +0100
+@@ -0,0 +1,189 @@
++#version 100
++
++//_DEFINES_
++
++#if defined(EXTERNAL)
++#extension GL_OES_EGL_image_external : require
++#endif
++
++precision highp float;
++#if defined(EXTERNAL)
++uniform samplerExternalOES tex;
++#else
++uniform sampler2D tex;
++#endif
++
++uniform float alpha;
++varying vec2 v_coords;
++
++#if defined(DEBUG_FLAGS)
++uniform float tint;
++#endif
++
++uniform float niri_scale;
++
++uniform vec2 geo_size;
++uniform vec4 corner_radius;
++uniform mat3 input_to_geo;
++uniform mat3 geo_to_input;
++
++// Up to sixteen panes, in the geometry's logical pixels: each column x, y, w, h.
++uniform mat4 glass_rects0;
++uniform mat4 glass_rects1;
++uniform mat4 glass_rects2;
++uniform mat4 glass_rects3;
++uniform vec4 glass_radii0;
++uniform vec4 glass_radii1;
++uniform vec4 glass_radii2;
++uniform vec4 glass_radii3;
++uniform float glass_count;
++// How strong (0 to 1): how deep the bend at the edges and how bright the rim. 0: no glass,
++// only the panes' edges antialiased.
++uniform float glass;
++
++float niri_rounding_alpha(vec2 coords, vec2 size, vec4 corner_radius);
++vec4 postprocess(vec4 color);
++
++// Signed distance to a rounded rectangle (negative inside).
++float rounded_sdf(vec2 p, vec4 rect, float r) {
++    vec2 half_size = rect.zw * 0.5;
++    vec2 q = abs(p - rect.xy - half_size) - half_size + r;
++    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
++}
++
++// The pane this pixel is in: the one it's deepest inside.
++void pane(vec2 p, float i, vec4 rect, float r,
++          inout float best, inout vec4 best_rect, inout float best_r) {
++    if (i >= glass_count)
++        return;
++    r = min(r, 0.5 * min(rect.z, rect.w));
++    float d = rounded_sdf(p, rect, r);
++    if (d < best) {
++        best = d;
++        best_rect = rect;
++        best_r = r;
++    }
++}
++
++vec4 sample_at(vec2 geo_px) {
++    vec2 uv = (geo_to_input * vec3(geo_px / geo_size, 1.0)).xy;
++    return texture2D(tex, clamp(uv, vec2(0.0), vec2(1.0)));
++}
++
++void main() {
++    vec3 coords_geo = input_to_geo * vec3(v_coords, 1.0);
++    vec2 p = coords_geo.xy * geo_size;
++
++    float best = 1e6;
++    vec4 rect = vec4(0.0);
++    float r = 0.0;
++    pane(p, 0.0, glass_rects0[0], glass_radii0.x, best, rect, r);
++    pane(p, 1.0, glass_rects0[1], glass_radii0.y, best, rect, r);
++    pane(p, 2.0, glass_rects0[2], glass_radii0.z, best, rect, r);
++    pane(p, 3.0, glass_rects0[3], glass_radii0.w, best, rect, r);
++    pane(p, 4.0, glass_rects1[0], glass_radii1.x, best, rect, r);
++    pane(p, 5.0, glass_rects1[1], glass_radii1.y, best, rect, r);
++    pane(p, 6.0, glass_rects1[2], glass_radii1.z, best, rect, r);
++    pane(p, 7.0, glass_rects1[3], glass_radii1.w, best, rect, r);
++    pane(p, 8.0, glass_rects2[0], glass_radii2.x, best, rect, r);
++    pane(p, 9.0, glass_rects2[1], glass_radii2.y, best, rect, r);
++    pane(p, 10.0, glass_rects2[2], glass_radii2.z, best, rect, r);
++    pane(p, 11.0, glass_rects2[3], glass_radii2.w, best, rect, r);
++    pane(p, 12.0, glass_rects3[0], glass_radii3.x, best, rect, r);
++    pane(p, 13.0, glass_rects3[1], glass_radii3.y, best, rect, r);
++    pane(p, 14.0, glass_rects3[2], glass_radii3.z, best, rect, r);
++    pane(p, 15.0, glass_rects3[3], glass_radii3.w, best, rect, r);
++
++    // How much of this pixel the pane covers: its rounded edge antialiased, as the desktop
++    // draws the card on it, rather than as stepped as the strips it's drawn in. (Outside
++    // every pane: all of it, as before.)
++    float cover = best < 1e5 ? clamp(0.5 - best * niri_scale, 0.0, 1.0) : 1.0;
++
++    vec4 color;
++    float rim = 0.0;
++    float shade = 0.0;
++    if (best < 0.5 && glass > 0.0) {
++        // How far in from the pane's edge.
++        float inside = max(-best, 0.0);
++
++        // The bezel: a rounded rim as wide as the glass is strong, never more than two fifths
++        // of the pane across, so a slim bar bends less than a big panel (thicker glass).
++        float small_side = min(rect.z, rect.w);
++        float bezel = min(mix(14.0, 34.0, glass) * (0.6 + 0.4 * min(small_side / 160.0, 1.0)),
++                          small_side * 0.4);
++
++        // Which way is out: square to the sides, and round the corners as round as the bezel
++        // is wide at least, so it turns smoothly all through the bezel.
++        vec2 half_size = rect.zw * 0.5;
++        vec2 from_center = p - rect.xy - half_size;
++        vec2 q = abs(from_center) - half_size + max(r, bezel);
++        vec2 out_dir = (q.x > 0.0 && q.y > 0.0) ? normalize(q)
++            : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
++        out_dir *= sign(from_center + 1e-4);
++        float x = clamp(inside / max(bezel, 1.0), 0.0, 1.0);
++        float t = 1.0 - x;
++        float t3 = t * t * t;
++
++        // Seen through a rounded rim, what's behind is drawn from further in the closer to
++        // the edge (as a ray refracted inward by a convex surface): t^2 of `depth`, never more
++        // than half the bezel, so it's magnified up to twice at the edge and never folds.
++        float depth = bezel * mix(0.3, 0.5, glass);
++        vec2 offset = -out_dir * depth * t * t;
++
++        // The surface's slope there, for the light: a squircle, flat in the middle and
++        // steepest at the very edge.
++        float slope = min(t3 / pow(max(1.0 - t3 * t, 1e-3), 0.75), 3.0);
++
++        if (x < 1.0) {
++            // A trace of colour fringing where the bend is steepest.
++            vec2 fringe = out_dir * (0.5 + 1.0 * glass) * t * t;
++            color.r = sample_at(p + offset + fringe).r;
++            color.ga = sample_at(p + offset).ga;
++            color.b = sample_at(p + offset - fringe).b;
++        } else {
++            color = texture2D(tex, v_coords);
++        }
++
++        // The rim catches the light from the top left, and only faintly at the corner across
++        // (one lit edge, not an outline all round), a line a pixel and a bit wide.
++        vec2 light = normalize(vec2(-0.55, -0.85));
++        float facing = dot(out_dir, light);
++        float lit = pow(max(facing, 0.0), 1.3) + 0.15 * pow(max(-facing, 0.0), 1.3);
++        float line = 1.0 - smoothstep(0.0, 1.4, inside);
++        rim = glass * (line * (0.04 + 0.45 * lit) + 0.06 * min(slope, 1.0) * lit);
++        // And the far side's bezel a touch darker, for depth.
++        shade = glass * 0.07 * t * t * max(-facing, 0.0);
++    } else {
++        color = texture2D(tex, v_coords);
++    }
++
++#if defined(NO_ALPHA)
++    color = vec4(color.rgb, 1.0);
++#endif
++
++    // Clear glass lifts the colours a little.
++    const vec3 w = vec3(0.2126, 0.7152, 0.0722);
++    color.rgb = mix(vec3(dot(color.rgb, w)), color.rgb, 1.0 + 0.15 * glass);
++
++    color = postprocess(color);
++
++    color.rgb = mix(color.rgb, vec3(color.a), clamp(rim, 0.0, 1.0));
++    color.rgb *= 1.0 - shade;
++
++    if (coords_geo.x < 0.0 || 1.0 < coords_geo.x || coords_geo.y < 0.0 || 1.0 < coords_geo.y) {
++        // Clip outside geometry.
++        color = vec4(0.0);
++    } else {
++        // Apply corner rounding inside geometry.
++        color = color * niri_rounding_alpha(coords_geo.xy * geo_size, geo_size, corner_radius);
++    }
++
++    color = color * cover * alpha;
++
++#if defined(DEBUG_FLAGS)
++    if (tint == 1.0)
++        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
++#endif
++
++    gl_FragColor = color;
++}
+diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/shaders/mod.rs src2/src/render_helpers/shaders/mod.rs
+--- orig2/src/render_helpers/shaders/mod.rs	2026-11-13 22:29:03.625837147 +0100
++++ src2/src/render_helpers/shaders/mod.rs	2026-11-13 22:30:02.770771526 +0100
+@@ -15,6 +15,8 @@
+     pub shadow: Option<ShaderProgram>,
+     pub clipped_surface: Option<GlesTexProgram>,
+     pub postprocess_and_clip: Option<GlesTexProgram>,
++    /// postprocess_and_clip, through glass: bent at the edges, with a lit rim.
++    pub glass: Option<GlesTexProgram>,
+     pub resize: Option<ShaderProgram>,
+     pub minimize: Option<ShaderProgram>,
+     pub gradient_fade: Option<GlesTexProgram>,
+@@ -128,6 +130,39 @@
+             })
+             .ok();
+ 
++        let glass = renderer
++            .compile_custom_texture_shader(
++                concat!(
++                    include_str!("glass.frag"),
++                    include_str!("rounding_alpha.frag"),
++                    include_str!("postprocess.frag"),
++                ),
++                &[
++                    UniformName::new("niri_scale", UniformType::_1f),
++                    UniformName::new("geo_size", UniformType::_2f),
++                    UniformName::new("corner_radius", UniformType::_4f),
++                    UniformName::new("input_to_geo", UniformType::Matrix3x3),
++                    UniformName::new("noise", UniformType::_1f),
++                    UniformName::new("saturation", UniformType::_1f),
++                    UniformName::new("bg_color", UniformType::_4f),
++                    UniformName::new("geo_to_input", UniformType::Matrix3x3),
++                    UniformName::new("glass_rects0", UniformType::Matrix4x4),
++                    UniformName::new("glass_rects1", UniformType::Matrix4x4),
++                    UniformName::new("glass_rects2", UniformType::Matrix4x4),
++                    UniformName::new("glass_rects3", UniformType::Matrix4x4),
++                    UniformName::new("glass_radii0", UniformType::_4f),
++                    UniformName::new("glass_radii1", UniformType::_4f),
++                    UniformName::new("glass_radii2", UniformType::_4f),
++                    UniformName::new("glass_radii3", UniformType::_4f),
++                    UniformName::new("glass_count", UniformType::_1f),
++                    UniformName::new("glass", UniformType::_1f),
++                ],
++            )
++            .map_err(|err| {
++                warn!("error compiling glass shader: {err:?}");
++            })
++            .ok();
++
+         let resize = compile_resize_program(renderer, include_str!("resize.frag"))
+             .map_err(|err| {
+                 warn!("error compiling resize shader: {err:?}");
+@@ -160,6 +195,7 @@
+             shadow,
+             clipped_surface,
+             postprocess_and_clip,
++            glass,
+             resize,
+             gradient_fade,
+             blur,

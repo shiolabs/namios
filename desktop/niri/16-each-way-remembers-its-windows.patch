@@ -1,0 +1,1133 @@
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -391,6 +391,9 @@
+     UnsetWindowUrgent(u64),
+     #[knuffel(skip)]
+     LoadConfigFile(#[knuffel(argument)] Option<String>),
++    /// namiOS: windows go another way, from one to another (desktop/niri/16).
++    #[knuffel(skip)]
++    WindowsMode(String, String),
+     #[knuffel(skip)]
+     MruAdvance {
+         direction: MruDirection,
+@@ -732,6 +735,7 @@
+             niri_ipc::Action::SetWindowUrgent { id } => Self::SetWindowUrgent(id),
+             niri_ipc::Action::UnsetWindowUrgent { id } => Self::UnsetWindowUrgent(id),
+             niri_ipc::Action::LoadConfigFile { path } => Self::LoadConfigFile(path),
++            niri_ipc::Action::WindowsMode { from, to } => Self::WindowsMode(from, to),
+         }
+     }
+ }
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -1013,6 +1013,24 @@
+         #[cfg_attr(feature = "clap", arg(long))]
+         path: Option<String>,
+     },
++    /// namiOS: windows go another way (scrolling, tiling or floating).
++    ///
++    /// How each window is now is remembered for the way they went, and they're put back as they
++    /// were when they last went the new way: where each floated and how big, zoomed or minimized,
++    /// or in the same columns at the same widths, or in the same places in Tiling. Ask before
++    /// the config changes: they're put back once it's read again (`load-config-file`).
++    #[cfg_attr(
++        feature = "clap",
++        clap(about = "Windows go another way: scrolling, tiling or floating")
++    )]
++    WindowsMode {
++        /// The way they go now.
++        #[cfg_attr(feature = "clap", arg())]
++        to: String,
++        /// The way they went.
++        #[cfg_attr(feature = "clap", arg(long))]
++        from: String,
++    },
+ }
+ 
+ /// Change in window or column size.
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -2507,6 +2507,10 @@
+                     watcher.load_config(path);
+                 }
+             }
++            Action::WindowsMode(from, to) => {
++                self.niri.layout.windows_way(&from, &to);
++                self.niri.queue_redraw_all();
++            }
+             Action::MruConfirm => {
+                 self.confirm_mru();
+             }
+--- a/src/layout/dwindle.rs
++++ b/src/layout/dwindle.rs
+@@ -20,12 +20,12 @@
+     Down,
+ }
+ 
+-#[derive(Debug)]
++#[derive(Debug, Clone)]
+ pub struct Dwindle<Id> {
+     root: Option<Node<Id>>,
+ }
+ 
+-#[derive(Debug)]
++#[derive(Debug, Clone)]
+ enum Node<Id> {
+     Leaf {
+         id: Id,
+@@ -37,7 +37,7 @@
+     Split(Box<Split<Id>>),
+ }
+ 
+-#[derive(Debug)]
++#[derive(Debug, Clone)]
+ struct Split<Id> {
+     /// Top and bottom, rather than side by side.
+     vertical: bool,
+@@ -345,6 +345,22 @@
+         }
+     }
+ 
++    /// No window keeps a place without showing: each is where it is (desktop/niri/16).
++    pub fn clear_holes(&mut self) {
++        fn walk<Id>(node: &mut Node<Id>) {
++            match node {
++                Node::Leaf { hole, .. } => *hole = false,
++                Node::Split(split) => {
++                    walk(&mut split.first);
++                    walk(&mut split.second);
++                }
++            }
++        }
++        if let Some(root) = &mut self.root {
++            walk(root);
++        }
++    }
++
+     /// Whether the window keeps a place here without showing.
+     pub fn has_hole(&self, want: &Id) -> bool {
+         fn find<Id: PartialEq>(node: &Node<Id>, want: &Id) -> bool {
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -99,6 +99,21 @@
+     }
+ }
+ 
++/// A window's place in the floating space, in one way windows go (namiOS, desktop/niri/16).
++#[derive(Debug, Clone)]
++pub struct FloatPlace<Id> {
++    pub id: Id,
++    /// It floats (rather than tiles, in Tiling).
++    pub floats: bool,
++    pub pos: Point<f64, SizeFrac>,
++    pub size: Option<Size<i32, Logical>>,
++    pub minimized: bool,
++    pub hidden: bool,
++    pub zoomed_from: Option<(Size<i32, Logical>, Point<f64, SizeFrac>)>,
++    /// Snapped to half the screen (or a quarter): its size and place from before.
++    pub before_snap: Option<(Size<i32, Logical>, Point<f64, Logical>)>,
++}
++
+ /// Spread out in the overview: the gap around and between the windows.
+ const SPREAD_GAP: f64 = 32.;
+ 
+@@ -1881,6 +1896,132 @@
+         }
+     }
+ 
++    /// Each window's place here, top to bottom, to put back as it was (desktop/niri/16).
++    pub fn remember(&self) -> Vec<FloatPlace<W::Id>> {
++        zip(&self.tiles, &self.data)
++            .map(|(tile, data)| FloatPlace {
++                id: tile.window().id().clone(),
++                floats: !self.is_tiled_id(tile.window().id()),
++                pos: data.pos,
++                size: tile.window().expected_size(),
++                minimized: tile.minimized,
++                hidden: tile.hidden,
++                zoomed_from: tile.zoomed_from,
++                before_snap: tile.size_before_snap.zip(tile.pos_before_snap),
++            })
++            .collect()
++    }
++
++    /// Tiling's tree as it is.
++    pub fn remember_tree(&self) -> Option<Dwindle<W::Id>> {
++        self.dwindle.clone()
++    }
++
++    /// Puts the windows here back as `places` (and Tiling's `tree`) have them: where each
++    /// floated and how big, zoomed or minimized as it was, in the same order front to back;
++    /// those that tiled, in the same places. Windows `places` doesn't know go in front.
++    pub fn put_back(&mut self, places: &[FloatPlace<W::Id>], tree: Option<&Dwindle<W::Id>>) {
++        if self.interactive_resize.is_some() {
++            return;
++        }
++
++        // Tiling's tree, with the windows that tile here now: those it doesn't have split the
++        // last one, as new ones do.
++        if let (Some(now), Some(tree)) = (&self.dwindle, tree) {
++            let tiled_now: Vec<W::Id> = now
++                .ids()
++                .into_iter()
++                .filter(|id| self.is_tiled_id(id))
++                .collect();
++            if tiled_now.len() == now.ids().len() {
++                let mut tree = tree.clone();
++                tree.clear_holes();
++                for id in tree.ids() {
++                    if !tiled_now.contains(&id) {
++                        tree.remove(&id);
++                    }
++                }
++                for id in &tiled_now {
++                    if !tree.contains(id) {
++                        tree.insert(id.clone(), None, false);
++                    }
++                }
++                self.dwindle = Some(tree);
++            }
++        }
++
++        for place in places {
++            let Some(idx) = self.idx_of(&place.id) else {
++                continue;
++            };
++            if place.floats && !self.is_tiled_id(&place.id) {
++                // (Zoomed now: back from that first.)
++                if place.zoomed_from.is_none() {
++                    self.set_zoomed(&place.id, false, true);
++                }
++                let tile = &mut self.tiles[idx];
++                tile.size_before_snap = place.before_snap.map(|(size, _)| size);
++                tile.pos_before_snap = place.before_snap.map(|(_, pos)| pos);
++                if let Some(from) = place.zoomed_from {
++                    tile.zoomed_from = Some(from);
++                    self.zoom_tile(idx, true);
++                } else {
++                    if let Some(mut size) = place.size {
++                        let win = tile.window_mut();
++                        let (min, max) = (win.min_size(), win.max_size());
++                        size.w = ensure_min_max_size(size.w, min.w, max.w);
++                        size.h = ensure_min_max_size(size.h, min.h, max.h);
++                        win.request_size_once(size, true);
++                    }
++                    let pos = self.scale_by_working_area(place.pos);
++                    self.move_to(idx, pos, true);
++                }
++            }
++
++            let tile = &mut self.tiles[idx];
++            if place.minimized && !tile.minimized {
++                tile.minimized = true;
++                tile.window_mut().set_minimized(true);
++                tile.hidden = place.hidden;
++                tile.window_mut().set_hidden(place.hidden);
++            } else if !place.minimized && tile.minimized {
++                self.unminimize(idx);
++            }
++        }
++
++        // Front to back as they were; new ones in front.
++        let rank = |tile: &Tile<W>| {
++            places
++                .iter()
++                .position(|place| &place.id == tile.window().id())
++                .map_or(0, |i| i + 1)
++        };
++        let tiles = std::mem::take(&mut self.tiles);
++        let data = std::mem::take(&mut self.data);
++        let mut all: Vec<_> = zip(tiles, data).collect();
++        all.sort_by_key(|(tile, _)| rank(tile));
++        for (tile, data) in all {
++            self.tiles.push(tile);
++            self.data.push(data);
++        }
++        self.dwindle_sort_below();
++
++        if self
++            .active_window_id
++            .as_ref()
++            .and_then(|id| self.idx_of(id))
++            .is_none_or(|idx| self.tiles[idx].minimized)
++        {
++            self.active_window_id = self
++                .tiles
++                .iter()
++                .find(|tile| !tile.minimized)
++                .map(|tile| tile.window().id().clone());
++        }
++
++        self.dwindle_relayout(true, true, None);
++    }
++
+     /// Whether namiOS's Tiling is on here.
+     pub fn is_dwindle(&self) -> bool {
+         self.dwindle.is_some()
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -54,7 +54,7 @@
+ 
+ pub use self::monitor::MonitorRenderElement;
+ use self::monitor::{Monitor, WorkspaceSwitch};
+-use self::workspace::{OutputId, Workspace};
++use self::workspace::{Arrangement, OutputId, Workspace};
+ use crate::animation::{Animation, Clock};
+ use crate::input::swipe_tracker::SwipeTracker;
+ use crate::layout::scrolling::ScrollDirection;
+@@ -385,6 +385,12 @@
+     overview_progress: Option<OverviewProgress>,
+     /// Configurable properties of the layout.
+     options: Rc<Options>,
++    /// namiOS (desktop/niri/16): how the windows were in each way windows go (scrolling, tiling,
++    /// floating), each workspace's, from when they last went that way; for this session.
++    windows_ways: Vec<(String, Vec<(WorkspaceId, Arrangement<W::Id>)>)>,
++    /// The way windows are going now, to put them back as they were in it once Tiling is on (or
++    /// off) as that way has it.
++    windows_way_pending: Option<String>,
+ }
+ 
+ #[derive(Debug)]
+@@ -725,6 +731,8 @@
+             overview_open: false,
+             overview_progress: None,
+             options: Rc::new(options),
++            windows_ways: Vec::new(),
++            windows_way_pending: None,
+         }
+     }
+ 
+@@ -750,6 +758,8 @@
+             overview_open: false,
+             overview_progress: None,
+             options: opts,
++            windows_ways: Vec::new(),
++            windows_way_pending: None,
+         }
+     }
+ 
+@@ -3056,6 +3066,76 @@
+         self.options = options;
+     }
+ 
++    /// namiOS (desktop/niri/16): windows go another way, `to`, from `from` (scrolling, tiling or
++    /// floating). How each was in `from` is remembered; once the config is read again (its
++    /// window rules too) with Tiling on (or off) as `to` has it, they're put back as they were when they last went `to`: each on its workspace (on the
++    /// same screen), floating where it was, as big, zoomed or minimized as it was, in the same
++    /// columns at the same widths and heights, or in the same places in Tiling. Those that
++    /// weren't there then float in Floating and tile otherwise.
++    pub fn windows_way(&mut self, from: &str, to: &str) {
++        let now: Vec<_> = self
++            .workspaces()
++            .map(|(_, _, ws)| (ws.id(), ws.remember()))
++            .collect();
++        self.windows_ways.retain(|(way, _)| way != from);
++        self.windows_ways.push((from.to_owned(), now));
++
++        self.windows_way_pending = Some(to.to_owned());
++    }
++
++    /// The windows put back as the way they're going now has them, if the config has Tiling on
++    /// (or off) as it does: after the config is read again.
++    pub fn windows_way_put_back(&mut self) {
++        let Some(to) = &self.windows_way_pending else {
++            return;
++        };
++        let dwindle = to == "tiling";
++        if self.workspaces().any(|(_, _, ws)| ws.is_dwindle() != dwindle) {
++            return;
++        }
++        let to = self.windows_way_pending.take().unwrap();
++        let float_new = to == "floating";
++        let memory = self
++            .windows_ways
++            .iter()
++            .find(|(way, _)| *way == to)
++            .map(|(_, memory)| memory.clone())
++            .unwrap_or_default();
++
++        // Each window on the workspace it was on, if that's still there on its screen.
++        if let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set {
++            for mon in monitors {
++                let ids: Vec<_> = mon
++                    .workspaces
++                    .iter()
++                    .flat_map(|ws| ws.windows().map(|win| (win.id().clone(), ws.id())))
++                    .collect();
++                for (id, ws_id) in ids {
++                    let Some(was) = memory
++                        .iter()
++                        .find(|(_, a)| a.contains(&id))
++                        .map(|(ws_id, _)| *ws_id)
++                    else {
++                        continue;
++                    };
++                    if was == ws_id {
++                        continue;
++                    }
++                    let Some(idx) = mon.workspaces.iter().position(|ws| ws.id() == was) else {
++                        continue;
++                    };
++                    mon.move_to_workspace(Some(&id), idx, ActivateWindow::No);
++                }
++            }
++        }
++
++        for ws in self.workspaces_mut() {
++            let id = ws.id();
++            let arrangement = memory.iter().find(|(ws_id, _)| *ws_id == id).map(|(_, a)| a);
++            ws.put_back(arrangement, float_new);
++        }
++    }
++
+     pub fn toggle_width(&mut self, forwards: bool) {
+         let Some(workspace) = self.active_workspace_mut() else {
+             return;
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -1,5 +1,6 @@
+ use std::cmp::{max, min};
+ use std::iter::{self, zip};
++use std::mem;
+ use std::rc::Rc;
+ use std::time::Duration;
+ 
+@@ -231,6 +232,33 @@
+     interactively_resizing_by_left_edge: bool,
+ }
+ 
++/// The row as it was, in one way windows go (namiOS, desktop/niri/16): its columns, first to
++/// last, the window that was active, and where the view was.
++#[derive(Debug, Clone, PartialEq)]
++pub struct RowPlace<Id> {
++    pub columns: Vec<ColumnPlace<Id>>,
++    pub active: Option<Id>,
++    pub view_offset: f64,
++}
++
++/// A column as it was: its windows, top to bottom, with their heights.
++#[derive(Debug, Clone, PartialEq)]
++pub struct ColumnPlace<Id> {
++    pub windows: Vec<(Id, WindowHeight)>,
++    pub active_tile_idx: usize,
++    pub width: ColumnWidth,
++    pub is_full_width: bool,
++    pub display_mode: ColumnDisplay,
++}
++
++impl<Id: PartialEq> RowPlace<Id> {
++    pub fn contains(&self, id: &Id) -> bool {
++        self.columns
++            .iter()
++            .any(|col| col.windows.iter().any(|(win, _)| win == id))
++    }
++}
++
+ /// Width of a column.
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub enum ColumnWidth {
+@@ -3740,6 +3768,161 @@
+         self.active_column_idx
+     }
+ 
++    /// The row as it is, to put back as it was (namiOS, desktop/niri/16).
++    pub fn remember(&self) -> RowPlace<W::Id> {
++        let columns = self
++            .columns
++            .iter()
++            .map(|col| ColumnPlace {
++                windows: zip(&col.tiles, &col.data)
++                    .map(|(tile, data)| (tile.window().id().clone(), data.height))
++                    .collect(),
++                active_tile_idx: col.active_tile_idx,
++                width: col.width,
++                is_full_width: col.is_full_width,
++                display_mode: col.display_mode,
++            })
++            .collect();
++        RowPlace {
++            columns,
++            active: self.active_window().map(|win| win.id().clone()),
++            view_offset: self.view_offset.stationary(),
++        }
++    }
++
++    /// Puts the row back as `place` has it: the windows in it that are here go back to their
++    /// columns, in order, at their widths and heights; the others follow, each in a column of
++    /// its own. `active` is the window to keep active, if it's here.
++    pub fn put_back(&mut self, place: &RowPlace<W::Id>, active: Option<&W::Id>) {
++        if self.columns.is_empty()
++            || self.interactive_resize.is_some()
++            || self.view_offset.is_gesture()
++        {
++            return;
++        }
++        // (One full screen, or maximized, stays as it is.)
++        if self.columns.iter().any(|col| !col.pending_sizing_mode().is_normal()) {
++            return;
++        }
++        let active = active
++            .filter(|id| self.columns.iter().any(|col| col.contains(id)))
++            .cloned()
++            .or_else(|| self.active_window().map(|win| win.id().clone()));
++
++        // The tiles, each with its column's width, in the order they're in now.
++        let mut tiles: Vec<Option<(Tile<W>, ColumnWidth, bool)>> = Vec::new();
++        for mut col in mem::take(&mut self.columns) {
++            let (width, full) = (col.width, col.is_full_width);
++            col.data.clear();
++            for tile in col.tiles.drain(..) {
++                tiles.push(Some((tile, width, full)));
++            }
++        }
++        self.data.clear();
++
++        let (view_size, working_area, parent_area, scale) =
++            (self.view_size, self.working_area, self.parent_area, self.scale);
++        let mut columns: Vec<Column<W>> = Vec::new();
++        for col_place in &place.columns {
++            let mut column: Option<Column<W>> = None;
++            let mut active_tile_idx = 0;
++            for (i, (id, height)) in col_place.windows.iter().enumerate() {
++                let Some((tile, _, _)) = tiles
++                    .iter_mut()
++                    .find(|t| t.as_ref().is_some_and(|(tile, _, _)| tile.window().id() == id))
++                    .and_then(Option::take)
++                else {
++                    continue;
++                };
++                let idx = column.as_ref().map_or(0, |col| col.tiles.len());
++                if i == col_place.active_tile_idx {
++                    active_tile_idx = idx;
++                }
++                match &mut column {
++                    None => {
++                        let mut col = Column::new_with_tile(
++                            tile,
++                            view_size,
++                            working_area,
++                            parent_area,
++                            scale,
++                            col_place.width,
++                            col_place.is_full_width,
++                        );
++                        col.display_mode = col_place.display_mode;
++                        col.data[0].height = *height;
++                        column = Some(col);
++                    }
++                    Some(col) => {
++                        col.add_tile_at(idx, tile);
++                        col.data[idx].height = *height;
++                    }
++                }
++            }
++            if let Some(mut col) = column {
++                // (Alone in it now: all of it.)
++                if col.tiles.len() == 1 {
++                    if let WindowHeight::Auto { .. } = col.data[0].height {
++                        col.data[0].height = WindowHeight::auto_1();
++                    }
++                }
++                col.active_tile_idx = active_tile_idx.min(col.tiles.len() - 1);
++                col.update_tile_sizes(false);
++                columns.push(col);
++            }
++        }
++        for (tile, width, full) in tiles.into_iter().flatten() {
++            columns.push(Column::new_with_tile(
++                tile,
++                view_size,
++                working_area,
++                parent_area,
++                scale,
++                width,
++                full,
++            ));
++        }
++
++        for col in &mut columns {
++            // (Each shows, as it does in its column now.)
++            for tile in &mut col.tiles {
++                tile.ensure_alpha_animates_to_1();
++            }
++            col.update_config(
++                view_size,
++                working_area,
++                parent_area,
++                scale,
++                self.options.clone(),
++            );
++            self.data.push(ColumnData::new(col));
++        }
++        self.columns = columns;
++
++        self.active_column_idx = active
++            .as_ref()
++            .and_then(|id| self.columns.iter().position(|col| col.contains(id)))
++            .unwrap_or(0);
++        if let Some(id) = &active {
++            let col = &mut self.columns[self.active_column_idx];
++            if let Some(idx) = col.position(id) {
++                col.active_tile_idx = idx;
++            }
++        }
++        self.activate_prev_column_on_removal = None;
++        self.view_offset_to_restore = None;
++        self.view_offset = if active.is_some() && active == place.active {
++            ViewOffset::Static(place.view_offset)
++        } else {
++            self.view_offset = ViewOffset::Static(0.);
++            ViewOffset::Static(self.compute_new_view_offset_for_column(
++                None,
++                self.active_column_idx,
++                None,
++            ))
++        };
++    }
++
+     #[cfg(test)]
+     pub(super) fn view_offset(&self) -> &ViewOffset {
+         &self.view_offset
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -16,6 +16,7 @@
+ mod animations;
+ mod dwindle;
+ mod floating_mac;
++mod remember;
+ mod fullscreen;
+ 
+ impl<W: LayoutElement> Default for Layout<W> {
+@@ -657,6 +658,13 @@
+         size: Option<Size<i32, Logical>>,
+     },
+     Communicate(#[proptest(strategy = "1..=5usize")] usize),
++    /// namiOS: windows go another way, as the script has them (desktop/niri/16).
++    WindowsMode {
++        #[proptest(strategy = "0..3usize")]
++        from: usize,
++        #[proptest(strategy = "0..3usize")]
++        to: usize,
++    },
+     Refresh {
+         is_active: bool,
+     },
+@@ -1633,6 +1641,14 @@
+             Op::ToggleOverview => {
+                 layout.toggle_overview();
+             }
++            Op::WindowsMode { from, to } => {
++                const WAYS: [&str; 3] = ["scrolling", "tiling", "floating"];
++                layout.windows_way(WAYS[from], WAYS[to]);
++                let mut options = Options::clone(&layout.options);
++                options.layout.dwindle = to == 1;
++                layout.update_options(options);
++                layout.windows_way_put_back();
++            }
+             Op::UpdateConfig { layout_config } => {
+                 let options = Options {
+                     layout: niri_config::Layout::from_part(&layout_config),
+--- a/src/layout/tests/remember.rs
++++ b/src/layout/tests/remember.rs
+@@ -0,0 +1,352 @@
++//! namiOS: each way windows go (scrolling, tiling, floating) remembers how each window was in it,
++//! and puts it back so when they go that way again (desktop/niri/16).
++
++use super::*;
++
++fn add(id: usize) -> Op {
++    Op::AddWindow {
++        params: TestWindowParams::new(id),
++    }
++}
++
++fn floating(id: usize, w: i32, h: i32) -> Op {
++    let mut params = TestWindowParams::new(id);
++    params.is_floating = true;
++    params.bbox = Rectangle::from_size(Size::from((w, h)));
++    Op::AddWindow { params }
++}
++
++/// Windows go another way, as `/etc/namios/windows` has them: asked first, then the config.
++fn switch(layout: &mut Layout<TestWindow>, from: &str, to: &str) {
++    layout.windows_way(from, to);
++    let mut options = Options::clone(&layout.options);
++    options.layout.dwindle = to == "tiling";
++    layout.update_options(options);
++    layout.windows_way_put_back();
++    layout.verify_invariants();
++    let ids: Vec<usize> = layout.windows().map(|(_, win)| win.0.id).collect();
++    check_ops_on_layout(layout, ids.into_iter().map(Op::Communicate));
++}
++
++/// Each window in the floating space, front to back: where (in thousandths of the screen) and
++/// how big, minimized, zoomed, and whether it floats (or tiles).
++type Place = (usize, (i64, i64), Option<(i32, i32)>, bool, bool, bool);
++fn floating_places(layout: &Layout<TestWindow>) -> Vec<Place> {
++    let ws = layout.active_workspace().unwrap();
++    ws.floating()
++        .remember()
++        .into_iter()
++        .map(|p| {
++            (
++                p.id,
++                ((p.pos.x * 1000.).round() as i64, (p.pos.y * 1000.).round() as i64),
++                p.size.map(|s| (s.w, s.h)),
++                p.minimized,
++                p.zoomed_from.is_some(),
++                p.floats,
++            )
++        })
++        .collect()
++}
++
++#[test]
++fn scrolling_comes_back_in_the_same_columns() {
++    let mut layout = check_ops([
++        Op::AddOutput(1),
++        add(1),
++        add(2),
++        add(3),
++        add(4),
++        // 2 under 1; 3 at a fixed width; 4 at a third; 3 first.
++        Op::FocusWindow(2),
++        Op::ConsumeOrExpelWindowLeft { id: None },
++        Op::SetWindowHeight {
++            id: Some(2),
++            change: SizeChange::SetFixed(300),
++        },
++        Op::SetWindowWidth {
++            id: Some(3),
++            change: SizeChange::SetFixed(500),
++        },
++        Op::SetWindowWidth {
++            id: Some(4),
++            change: SizeChange::SetProportion(33.),
++        },
++        Op::FocusWindow(3),
++        Op::MoveColumnToFirst,
++        Op::Communicate(1),
++        Op::Communicate(2),
++        Op::Communicate(3),
++        Op::Communicate(4),
++    ]);
++    let row = |layout: &Layout<TestWindow>| layout.active_workspace().unwrap().scrolling().remember();
++    let before = row(&layout);
++    assert_eq!(before.columns.len(), 3);
++
++    switch(&mut layout, "scrolling", "floating");
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().is_empty());
++    // (Moved around while they float.)
++    check_ops_on_layout(
++        &mut layout,
++        [Op::MoveFloatingWindow {
++            id: Some(1),
++            x: PositionChange::SetFixed(10.),
++            y: PositionChange::SetFixed(20.),
++            animate: false,
++        }],
++    );
++
++    switch(&mut layout, "floating", "scrolling");
++    assert_eq!(row(&layout), before);
++
++    // And through Tiling too.
++    switch(&mut layout, "scrolling", "tiling");
++    assert!(layout.active_workspace().unwrap().scrolling().is_empty());
++    switch(&mut layout, "tiling", "scrolling");
++    assert_eq!(row(&layout), before);
++}
++
++#[test]
++fn floating_comes_back_where_it_was() {
++    let mut layout = check_ops([
++        Op::AddOutput(1),
++        floating(1, 400, 300),
++        floating(2, 300, 200),
++        floating(3, 500, 400),
++        floating(4, 200, 200),
++        Op::Communicate(1),
++        Op::Communicate(2),
++        Op::Communicate(3),
++        Op::Communicate(4),
++        Op::MoveFloatingWindow {
++            id: Some(1),
++            x: PositionChange::SetFixed(40.),
++            y: PositionChange::SetFixed(30.),
++            animate: false,
++        },
++        Op::MoveFloatingWindow {
++            id: Some(2),
++            x: PositionChange::SetFixed(700.),
++            y: PositionChange::SetFixed(300.),
++            animate: false,
++        },
++        Op::SetWindowWidth {
++            id: Some(2),
++            change: SizeChange::SetFixed(450),
++        },
++        Op::MaximizeWindowToEdges { id: Some(3) },
++        Op::MinimizeWindow(4),
++        Op::FocusWindow(1),
++        Op::Communicate(1),
++        Op::Communicate(2),
++        Op::Communicate(3),
++        Op::Communicate(4),
++    ]);
++    let before = floating_places(&layout);
++    assert!(before.iter().any(|p| p.0 == 3 && p.4), "3 is zoomed");
++    assert!(before.iter().any(|p| p.0 == 4 && p.3), "4 is minimized");
++
++    switch(&mut layout, "floating", "scrolling");
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.floating().is_empty(), "{:?}", floating_places(&layout));
++    // (Their columns changed while they're in a row.)
++    check_ops_on_layout(
++        &mut layout,
++        [
++            Op::FocusWindow(2),
++            Op::MoveColumnToFirst,
++            Op::SetWindowWidth {
++                id: Some(1),
++                change: SizeChange::SetProportion(80.),
++            },
++        ],
++    );
++
++    switch(&mut layout, "scrolling", "floating");
++    assert_eq!(floating_places(&layout), before);
++    // The one that was focused still is.
++    let ws = layout.active_workspace().unwrap();
++    assert_eq!(ws.active_window().unwrap().0.id, 2);
++
++    // And through Tiling.
++    switch(&mut layout, "floating", "tiling");
++    switch(&mut layout, "tiling", "floating");
++    assert_eq!(floating_places(&layout), before);
++}
++
++#[test]
++fn tiling_comes_back_in_the_same_places() {
++    let mut options = Options::default();
++    options.layout.dwindle = true;
++    options.layout.gaps = 16.;
++    let mut layout = check_ops_with_options(
++        options,
++        [
++            Op::AddOutput(1),
++            add(1),
++            add(2),
++            add(3),
++            add(4),
++            // 1 swapped to the right, its line moved.
++            Op::FocusWindow(1),
++            Op::MoveColumnRight,
++            Op::SetWindowWidth {
++                id: Some(3),
++                change: SizeChange::AdjustFixed(-100),
++            },
++            // 4 floats here.
++            Op::ToggleWindowFloating { id: Some(4) },
++            Op::Communicate(1),
++            Op::Communicate(2),
++            Op::Communicate(3),
++            Op::Communicate(4),
++        ],
++    );
++    let mut before = floating_places(&layout);
++    before.sort();
++    let tiled = |layout: &Layout<TestWindow>| {
++        let ws = layout.active_workspace().unwrap();
++        (1..=4).filter(|id| ws.is_tiling(id)).collect::<Vec<_>>()
++    };
++    assert_eq!(tiled(&layout), [1, 2, 3]);
++
++    for way in ["scrolling", "floating"] {
++        switch(&mut layout, "tiling", way);
++        assert!(tiled(&layout).is_empty());
++        switch(&mut layout, way, "tiling");
++        let mut after = floating_places(&layout);
++        after.sort();
++        assert_eq!(after, before, "back from {way}");
++        assert_eq!(tiled(&layout), [1, 2, 3]);
++    }
++}
++
++#[test]
++fn new_and_closed_windows() {
++    let mut layout = check_ops([Op::AddOutput(1), add(1), add(2)]);
++    switch(&mut layout, "scrolling", "floating");
++    // One opened while floating; one closed.
++    check_ops_on_layout(
++        &mut layout,
++        [floating(3, 300, 200), Op::Communicate(3), Op::CloseWindow(1)],
++    );
++    switch(&mut layout, "floating", "scrolling");
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.floating().is_empty());
++    let ids: Vec<_> = ws.scrolling().tiles().map(|t| t.window().0.id).collect();
++    assert_eq!(ids.len(), 2);
++    assert_eq!(ids[0], 2);
++    // Floating again: 3 where it was, 2 where it was before.
++    switch(&mut layout, "scrolling", "floating");
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().is_empty());
++    assert_eq!(ws.floating().tiles().count(), 2);
++}
++
++/// Going one way and another among everything else windows do: nothing breaks.
++#[test]
++fn ways_among_other_things_dont_panic() {
++    let mut ops = vec![
++        Op::AddOutput(1),
++        Op::AddOutput(2),
++        Op::RemoveOutput(2),
++        Op::FocusOutput(1),
++        Op::FocusOutput(2),
++        Op::MoveWindowToWorkspaceDown(true),
++        Op::MoveWindowToWorkspaceUp(false),
++        Op::FocusWorkspaceDown,
++        Op::FocusWorkspaceUp,
++        Op::ConsumeOrExpelWindowLeft { id: None },
++        Op::ConsumeOrExpelWindowRight { id: None },
++        Op::MoveColumnLeft,
++        Op::MoveColumnRight,
++        Op::FocusColumnLeft,
++        Op::FocusColumnRight,
++        Op::FocusWindowUp,
++        Op::ToggleColumnTabbedDisplay,
++        Op::ToggleWindowFloating { id: None },
++        Op::MaximizeWindowToEdges { id: None },
++        Op::MaximizeColumn,
++        Op::FullscreenWindow(1),
++        Op::FullscreenWindow(2),
++        Op::SetWindowWidth {
++            id: None,
++            change: SizeChange::SetFixed(300),
++        },
++        Op::SetWindowHeight {
++            id: None,
++            change: SizeChange::SetProportion(30.),
++        },
++        Op::MoveFloatingWindow {
++            id: None,
++            x: PositionChange::AdjustFixed(50.),
++            y: PositionChange::AdjustFixed(-30.),
++            animate: true,
++        },
++    ];
++    for id in 1..=4 {
++        ops.push(add(id));
++        ops.push(floating(id, 300, 200));
++        ops.push(Op::CloseWindow(id));
++        ops.push(Op::MinimizeWindow(id));
++        ops.push(Op::FocusWindow(id));
++        ops.push(Op::Communicate(id));
++    }
++    for from in 0..3 {
++        for to in 0..3 {
++            for _ in 0..3 {
++                ops.push(Op::WindowsMode { from, to });
++            }
++        }
++    }
++    let n = ops.len() as u64;
++    let mut seed = 0xbb67_ae85_84ca_a73bu64;
++    for _ in 0..3000 {
++        let mut picked = vec![Op::AddOutput(1)];
++        for _ in 0..40 {
++            seed ^= seed << 13;
++            seed ^= seed >> 7;
++            seed ^= seed << 17;
++            picked.push(ops[(seed % n) as usize].clone());
++        }
++        let fails = |ops: &Vec<Op>| {
++            let ops = ops.clone();
++            std::panic::catch_unwind(move || {
++                check_ops(ops);
++            })
++            .is_err()
++        };
++        if fails(&picked) {
++            let mut i = 0;
++            while i < picked.len() {
++                let mut fewer = picked.clone();
++                fewer.remove(i);
++                if fails(&fewer) {
++                    picked = fewer;
++                } else {
++                    i += 1;
++                }
++            }
++            panic!("with {picked:#?}");
++        }
++    }
++}
++
++/// A window zoomed as it floats in Tiling goes to the row as it was before it zoomed.
++#[test]
++fn zoomed_in_tiling_goes_to_scrolling() {
++    let mut layout = check_ops([
++        floating(1, 300, 200),
++        Op::WindowsMode { from: 1, to: 1 },
++        Op::FullscreenWindow(1),
++        Op::Communicate(1),
++        Op::AddOutput(2),
++        Op::ToggleWindowFloating { id: None },
++        Op::WindowsMode { from: 0, to: 1 },
++        Op::FullscreenWindow(1),
++        Op::FullscreenWindow(1),
++        Op::MaximizeWindowToEdges { id: None },
++    ]);
++    check_ops_on_layout(&mut layout, [Op::WindowsMode { from: 1, to: 0 }]);
++}
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -17,15 +17,16 @@
+ use smithay::wayland::compositor::with_states;
+ use smithay::wayland::shell::xdg::SurfaceCachedState;
+ 
+-use super::floating::{FloatingSpace, FloatingSpaceRenderElement};
++use super::dwindle::Dwindle;
++use super::floating::{FloatPlace, FloatingSpace, FloatingSpaceRenderElement};
+ use super::scrolling::{
+-    Column, ColumnWidth, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
++    Column, ColumnWidth, RowPlace, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
+ };
+ use super::shadow::Shadow;
+ use super::tile::{Tile, TileRenderSnapshot};
+ use super::{
+     ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
+-    RemovedTile, SizeFrac,
++    RemovedTile, SizeFrac, SizingMode,
+ };
+ use crate::animation::Clock;
+ use crate::niri_render_elements;
+@@ -166,6 +167,30 @@
+ }
+ 
+ /// Whether the floating space is active.
++/// How a workspace's windows were, in one way windows go (namiOS, desktop/niri/16): the row,
++/// where each in the floating space was, and Tiling's tree.
++#[derive(Debug, Clone)]
++pub struct Arrangement<Id> {
++    row: RowPlace<Id>,
++    floating: Vec<FloatPlace<Id>>,
++    tree: Option<Dwindle<Id>>,
++}
++
++impl<Id: PartialEq> Arrangement<Id> {
++    pub fn contains(&self, id: &Id) -> bool {
++        self.row.contains(id) || self.floating.iter().any(|place| &place.id == id)
++    }
++
++    /// Whether the window floated, if it was here.
++    fn floats(&self, id: &Id) -> Option<bool> {
++        if let Some(place) = self.floating.iter().find(|place| &place.id == id) {
++            Some(place.floats)
++        } else {
++            self.row.contains(id).then_some(false)
++        }
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ enum FloatingActive {
+     /// The scrolling space is active.
+@@ -2277,6 +2302,82 @@
+             self.floating_is_active = FloatingActive::Yes;
+         }
+     }
++
++    /// How the windows here are, to put back as they were (namiOS, desktop/niri/16).
++    pub fn remember(&self) -> Arrangement<W::Id> {
++        Arrangement {
++            row: self.scrolling.remember(),
++            floating: self.floating.remember(),
++            tree: self.floating.remember_tree(),
++        }
++    }
++
++    /// Puts the windows here back as `arrangement` has them: those that floated float again,
++    /// where they were; the rest go back to their columns, or their places in Tiling. Those it
++    /// doesn't know float if `float_new`, and otherwise tile. The active window stays active.
++    pub fn put_back(&mut self, arrangement: Option<&Arrangement<W::Id>>, float_new: bool) {
++        // (Full screen ones stay as they are.)
++        let ids: Vec<W::Id> = self
++            .tiles()
++            .filter(|tile| tile.window().pending_sizing_mode() != SizingMode::Fullscreen)
++            .map(|tile| tile.window().id().clone())
++            .collect();
++        for id in &ids {
++            let floats = arrangement
++                .and_then(|a| a.floats(id))
++                .unwrap_or(float_new);
++            if self.is_floating(id) == floats {
++                continue;
++            }
++            // To float: where it floated, from the start.
++            if let Some(place) = floats
++                .then(|| arrangement.and_then(|a| a.floating.iter().find(|p| &p.id == id)))
++                .flatten()
++            {
++                let tile = self
++                    .scrolling
++                    .tiles_mut()
++                    .chain(self.floating.tiles_mut())
++                    .find(|tile| tile.window().id() == id);
++                if let Some(tile) = tile {
++                    tile.floating_pos = Some(place.pos);
++                    if place.size.is_some() {
++                        tile.floating_window_size = place.size;
++                    }
++                }
++            }
++            self.set_window_floating(Some(id), floats);
++        }
++
++        let Some(arrangement) = arrangement else {
++            return;
++        };
++        let active = self.active_window().map(|win| win.id().clone());
++
++        // The row's windows move to where they were, from where they are.
++        let before: Vec<(W::Id, Point<f64, Logical>)> = self
++            .scrolling
++            .tiles_with_render_positions()
++            .map(|(tile, pos, _)| (tile.window().id().clone(), pos))
++            .collect();
++        if !self.floating.is_dwindle() {
++            self.scrolling.put_back(&arrangement.row, active.as_ref());
++        }
++        for (tile, pos) in self.scrolling.tiles_with_render_positions_mut(false) {
++            if let Some((_, from)) = before.iter().find(|(id, _)| id == tile.window().id()) {
++                tile.animate_move_from(*from - pos);
++            }
++        }
++
++        self.floating
++            .put_back(&arrangement.floating, arrangement.tree.as_ref());
++
++        if !self.floating.has_visible() {
++            self.floating_is_active = FloatingActive::No;
++        } else if self.scrolling.is_empty() {
++            self.floating_is_active = FloatingActive::Yes;
++        }
++    }
+ 
+     /// Whether windows tile here (namiOS's Tiling).
+     pub fn is_dwindle(&self) -> bool {
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -1787,6 +1787,10 @@
+         // global suddenly appearing? Either way, right now it's live-reloaded in a sense that new
+         // clients will use the new xdg-decoration setting.
+ 
++        // namiOS: windows going another way go back as they were in it (desktop/niri/16), now
++        // that the config for it is read, its window rules too.
++        self.niri.layout.windows_way_put_back();
++
+         self.niri.queue_redraw_all();
+     }
+ 

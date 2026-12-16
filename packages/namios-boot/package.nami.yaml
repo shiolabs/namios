@@ -1,0 +1,358 @@
+# A quiet start: nami's mark and a progress bar on black from firmware to login screen, and on
+# shutdown. Esc shows the boot messages; the serial console keeps them.
+packages:
+  - ../plymouth
+boot:
+  kernel-options:
+    - plymouth.splash=nami
+    - vt.global_cursor_default=0
+    # Not 3: some firmware logs emergencies at every start (Zen 5's "RDSEED32 is broken").
+    # The journal keeps them and panics still show.
+    - loglevel=0
+services:
+  - nami-boot-menu.service
+  - nami-boot-message.service
+files:
+  # Rewrites boot menu titles (date, changes, failed versions) at each start. Never fails:
+  # /boot is nofail in fstab, so it is mounted here if present, and errors go to the journal.
+  /etc/systemd/system/nami-boot-menu.service: |
+    [Unit]
+    Description=The boot menu's titles: each version's date and what changed
+    ConditionKernelCommandLine=!tray.live
+    After=local-fs.target systemd-bless-boot.service
+    [Service]
+    Type=oneshot
+    Environment=PATH=/run/current-system/sw/bin
+    ExecStart=-/run/current-system/sw/bin/sh -c 'b=$$(findmnt --fstab -no SOURCE /boot) && findfs "$$b" >/dev/null 2>&1 && systemctl start boot.mount; exec /nix/var/nami/bin/nami boot-menu'
+    [Install]
+    WantedBy=multi-user.target
+  # "Updating to namiOS 0.26.1" on the splash, only on a counted boot (LoaderBootCountPath).
+  /etc/systemd/system/nami-boot-message.service: |
+    [Unit]
+    Description=Says an update's version on the boot splash
+    DefaultDependencies=no
+    ConditionKernelCommandLine=!tray.live
+    ConditionPathExists=/sys/firmware/efi/efivars/LoaderBootCountPath-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
+    After=plymouth-start.service sys-firmware-efi-efivars.mount
+    [Service]
+    Type=oneshot
+    Environment=PATH=/run/current-system/sw/bin
+    ExecStart=-/nix/var/nami/bin/nami boot-message
+    [Install]
+    WantedBy=sysinit.target
+  # After greetd, which holds the screen until it stops.
+  /etc/systemd/system/plymouth-poweroff.service.d/namios.conf: |
+    [Unit]
+    After=greetd.service
+    [Service]
+    ExecStart=
+    ExecStart=/run/current-system/sw/bin/plymouthd --mode=shutdown --attach-to-session --ignore-serial-consoles
+  /etc/systemd/system/plymouth-halt.service.d/namios.conf: |
+    [Unit]
+    After=greetd.service
+    [Service]
+    ExecStart=
+    ExecStart=/run/current-system/sw/bin/plymouthd --mode=shutdown --attach-to-session --ignore-serial-consoles
+  /etc/systemd/system/plymouth-reboot.service.d/namios.conf: |
+    [Unit]
+    After=greetd.service
+    [Service]
+    ExecStart=
+    ExecStart=/run/current-system/sw/bin/plymouthd --mode=reboot --attach-to-session --ignore-serial-consoles
+  /etc/systemd/system/poweroff.target.d/plymouth.conf: |
+    [Unit]
+    Wants=plymouth-poweroff.service
+  /etc/systemd/system/halt.target.d/plymouth.conf: |
+    [Unit]
+    Wants=plymouth-halt.service
+  /etc/systemd/system/reboot.target.d/plymouth.conf: |
+    [Unit]
+    Wants=plymouth-reboot.service
+  # Builds the theme folder at start: system themes plus nami's, PNGs decoded from the .b64 files.
+  /etc/systemd/system/plymouth-start.service.d/namios.conf: |
+    [Service]
+    ExecStartPre=/run/current-system/sw/bin/sh /etc/namios/boot/theme.sh
+  /etc/namios/boot/theme.sh: |
+    PATH=/run/current-system/sw/bin
+    t=/run/plymouth/themes
+    [ -L $t ] && rm $t
+    mkdir -p $t/nami
+    for d in /run/current-system/sw/share/plymouth/themes/*; do [ -e "$t/${d##*/}" ] || ln -s "$d" "$t/"; done
+    cp /etc/namios/boot/nami.plymouth /etc/namios/boot/nami.script $t/nami/
+    for f in /etc/namios/boot/*.b64; do n=${f##*/}; base64 -d $f > $t/nami/${n%.b64}.png; done
+  /etc/namios/boot/nami.plymouth: |
+    [Plymouth Theme]
+    Name=namiOS
+    Description=nami's mark on black
+    ModuleName=script
+
+    [script]
+    ImageDir=/run/plymouth/themes/nami
+    ScriptFile=/run/plymouth/themes/nami/nami.script
+  /etc/namios/boot/nami.script: |
+    # Mark sized 56 px per 1440 px of height (min 40); face.rs in the login screen must pick the
+    # same size. The bar follows plymouth's progress; until then the inner square pulses.
+    Window.SetBackgroundTopColor(0, 0, 0);
+    Window.SetBackgroundBottomColor(0, 0, 0);
+    W = Window.GetWidth();
+    H = Window.GetHeight();
+    want = H * 56 / 1440;
+    v = 40;
+    if (want >= 44) v = 48;
+    if (want >= 52) v = 56;
+    if (want >= 64) v = 72;
+    if (want >= 78) v = 84;
+    if (want >= 98) v = 112;
+    h = 4;
+    if (v >= 72) h = 6;
+    if (v >= 112) h = 8;
+    cx = Window.GetX() + Math.Int(W / 2);
+    cy = Window.GetY() + Math.Int(H / 2);
+    mx = cx - v / 2;
+    my = cy - v / 2;
+    ring = Sprite(Image("ring-" + v + ".png"));
+    ring.SetPosition(mx, my, 1);
+    inner = Sprite(Image("inner-" + v + ".png"));
+    inner.SetPosition(mx, my, 2);
+
+    # Round ends are half-dot caps around a stretched pixel.
+    bw = Math.Int(v * 1.25) * 2;
+    bx = cx - bw / 2;
+    by = my + v + Math.Int(v * 0.85);
+    left = Image("cap-left-" + h + ".png");
+    right = Image("cap-right-" + h + ".png");
+    dot = Image("dot.png");
+    track_l = Sprite(left);
+    track_l.SetPosition(bx, by, 1);
+    track_m = Sprite(dot.Scale(bw - h, h));
+    track_m.SetPosition(bx + h / 2, by, 1);
+    track_r = Sprite(right);
+    track_r.SetPosition(bx + bw - h / 2, by, 1);
+    fill_l = Sprite(left);
+    fill_l.SetPosition(bx, by, 2);
+    fill_m = Sprite();
+    fill_m.SetPosition(bx + h / 2, by, 2);
+    fill_r = Sprite(right);
+    fill_r.SetPosition(bx + h / 2, by, 2);
+
+    fs = Math.Int(v / 4);
+    if (fs < 12) fs = 12;
+    font = "Geist " + fs + "px";
+    message = Sprite();
+    message.SetOpacity(0);
+    said = 0;
+
+    t = 0;
+    # Shutdown: the mark at once, no bar.
+    starting = 1;
+    if (Plymouth.GetMode() != "boot") {
+      t = 20;
+      starting = 0;
+    }
+    reckoned = 0;
+    shown = 0;
+    bar = 0;
+    drawn = -1;
+
+    fun draw() {
+      come = Math.Min(t / 20, 1);
+      come = 1 - (1 - come) * (1 - come);
+      breath = (0.5 - 0.5 * Math.Cos(t * 2 * Math.Pi / 80)) * 0.4 * (1 - bar);
+      ring.SetOpacity(0.92 * come);
+      inner.SetOpacity(0.92 * come * (1 - breath));
+      track = 0.16 * bar * come;
+      track_l.SetOpacity(track);
+      track_m.SetOpacity(track);
+      track_r.SetOpacity(track);
+      len = Math.Int(shown * (bw - h));
+      if (len != drawn) {
+        if (len >= 1)
+          fill_m.SetImage(dot.Scale(len, h));
+        fill_r.SetX(bx + h / 2 + len);
+        global.drawn = len;
+      }
+      full = 0.85 * bar * come;
+      fill_l.SetOpacity(full);
+      fill_r.SetOpacity(full);
+      if (len >= 1)
+        fill_m.SetOpacity(full);
+      else
+        fill_m.SetOpacity(0);
+      message.SetOpacity(said * come);
+    }
+
+    fun say(text) {
+      img = Image.Text(text, 0.62, 0.62, 0.62, 1, font);
+      message.SetImage(img);
+      message.SetPosition(cx - Math.Int(img.GetWidth() / 2), by + h + Math.Int(v * 0.5), 3);
+      global.said = 1;
+      draw();
+    }
+
+    fun unsay(text) {
+      global.said = 0;
+      draw();
+    }
+
+    fun refresh() {
+      global.t = t + 1;
+      if (starting && t > 50 && reckoned > 0.02)
+        global.bar = Math.Min(bar + 1 / 15, 1);
+      # Monotonic, eased.
+      if (reckoned > shown)
+        global.shown = shown + (reckoned - shown) * 0.08;
+      draw();
+    }
+
+    fun progress(duration, fraction) {
+      if (fraction > reckoned)
+        global.reckoned = Math.Min(fraction, 1);
+    }
+
+    # The last frame is retained for the login screen.
+    fun quit() {
+      if (bar > 0) {
+        global.shown = 1;
+        draw();
+      }
+    }
+
+    draw();
+    Plymouth.SetRefreshFunction(refresh);
+    Plymouth.SetBootProgressFunction(progress);
+    Plymouth.SetQuitFunction(quit);
+    Plymouth.SetDisplayMessageFunction(say);
+    Plymouth.SetHideMessageFunction(unsay);
+  /etc/namios/boot/cap-left-4.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAAIAAAAECAYAAACk7+45AAAABmJLR0QA/wD/AP+gvaeTAAAAIUlE
+    QVQImTXBQREAIAwDsB7udvhXUHyE15Lg4gWFk4VBP7LhFi6lJwe0AAAAAElFTkSuQmCC
+  /etc/namios/boot/cap-left-6.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAAMAAAAGCAYAAAAG5SQMAAAABmJLR0QA/wD/AP+gvaeTAAAALklE
+    QVQImTXMMRHAIADAwBxDtVMd1VZsPAtk+yXhwYsVplNYF6PSaVTfRWcw8W8Wti3V3SYK4wAAAABJ
+    RU5ErkJggg==
+  /etc/namios/boot/cap-left-8.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAAQAAAAICAYAAADeM14FAAAABmJLR0QA/wD/AP+gvaeTAAAAP0lE
+    QVQImV3NsQ2AMBQDUSt7ULM7YgVGChJZ4NEE9OE6nyU7SYIFO8YTuklmo4pRRcuPluT4GKw4341y
+    u+G6AQcLU6bXlNlfAAAAAElFTkSuQmCC
+  /etc/namios/boot/cap-right-4.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAAIAAAAECAYAAACk7+45AAAABmJLR0QA/wD/AP+gvaeTAAAAIUlE
+    QVQImTXBQQEAIAgEsNN02L8BBBkvt2DwDiSZmw+NWnkZEy0nKNA7AAAAAElFTkSuQmCC
+  /etc/namios/boot/cap-right-6.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAAMAAAAGCAYAAAAG5SQMAAAABmJLR0QA/wD/AP+gvaeTAAAALUlE
+    QVQImWP4////0////3f8//+fjfH/////GSCgE5nzgokBAf4icxYzIBsAAFvoH+SVcwpVAAAAAElF
+    TkSuQmCC
+  /etc/namios/boot/cap-right-8.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAAQAAAAICAYAAADeM14FAAAABmJLR0QA/wD/AP+gvaeTAAAAPUlE
+    QVQImV3MoQ2AMABFwQ9zFM3sBIFmp4aELnCVhZ584gUNF/YkieHBtkCGcw5tzZ853N9pRQleHChJ
+    0gGN6z63Ot03mQAAAABJRU5ErkJggg==
+  /etc/namios/boot/dot.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAABmJLR0QA/wD/AP+gvaeTAAAAFElE
+    QVQImWP8//8/AwwwMSAB3BwAlm4DBQNtaHsAAAAASUVORK5CYII=
+  /etc/namios/boot/inner-112.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAHAAAABwCAYAAADG4PRLAAABPklEQVR42u3bQQqEIBiA0blEl5kT
+    zGGl8wRdw4U7x4WLWQ5mZfJ++LYFPgIhfeWcX3puFgGgAAogQAEUQAEEKIACKIAABVAABRCgAAqg
+    AAIUQAEUQIACKIAALQJAARRAgAIogAIIUAAFUAABCqAACiBAARRAAQQogAL4V59SKO2lmPtMrM8L
+    9fkAT2gpraWUz51U37MA7Ne7tOVrZ6vvBdjhy7sa7xdxAXisNd87K8BjG5Z0M2C6emMzE2DIY0wA
+    2NY+COAOsK04CGAE2NZIAxAgQIAAAQIECBAgQIAAAQIECBAgQIAAAQIECBAgQIAA/ZF3Jqb3OBPT
+    mFNpD8+50AlyMvvhuRsxQW4nTfIluh84ycbGDV25Iy+AAghQAAVQAAEKoADKIgAUQAEEKIACKIAA
+    BVAABRCgAAqgAM7bF5u98g4lepC+AAAAAElFTkSuQmCC
+  /etc/namios/boot/inner-40.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAAXElEQVR42u3WsQ0AMAgDQfZfggXZ
+    wUmRNlKosJS3REdxlSEkhfMEQIAAAQIECBAgQIA/AXNP6Z46OyPA1HtyAlgNYE0AuwEIEKAb0L5m
+    7Iva/tTxzQAECBDgj8AFea42OlS3PXwAAAAASUVORK5CYII=
+  /etc/namios/boot/inner-48.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAd0lEQVR42u3XMQqAMAwF0J6zl+5d
+    unSMFRxFUBEaeR/+1qFvSlIiomRuAQAAAAAAAAAAAAAAAAAAADhrnW2zI64zjnd1JcD+mR730u8i
+    vgS0eJa2CmA8BIxVAG8CAAAAAJB/DqSfxOl3ofTbqIMGAAAAAADg94AN2Wy7nf2zMM8AAAAASUVO
+    RK5CYII=
+  /etc/namios/boot/inner-56.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAYAAACohjseAAAAiElEQVR42u3YsQ3AIAwEQPafgn1Y
+    gzGQnBTpIyVEIuZe+o7mKmyXiCiZWwABAQEBAQEBAQEBAQEBAQEBAQEBAT9tPdvPjrjPuN7WvwBb
+    PE9bHVjjferKwD4B2FcGjgnAsTJwVgABAQEBAf8ITP/Rpx/V0g/b6delLRZeNxlAQEBAQEBAQMCt
+    gAfEvM98jrZkmgAAAABJRU5ErkJggg==
+  /etc/namios/boot/inner-72.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAAAtklEQVR42u3ZoQ3AIBBA0S7BMl2V
+    yWrYA3VFIGqaNCmYy7vkSxDPcRwRceg9CIAAAQIECBAgQAIECBAgQIAAARIgQIAAAQIECJAAAQIE
+    CBAgQEsqozpqox7fp88zdd6REugcXfF/rnlXKqCyCOeJVDIB1Vg/NRNQ2wDUMgH1DUA9E9CuAQQI
+    ECBAgAABAgQoN5CnhseqdYeFmZWrpb1vH/9igAABAgRIgAABAgQIECBAAgQI0O5ushBNH39knKUA
+    AAAASUVORK5CYII=
+  /etc/namios/boot/inner-84.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAFQAAABUCAYAAAAcaxDBAAAA2UlEQVR42u3awQnEIBBA0ZS1zW1H
+    NmUFns1l4oINLKgE5g38Y4Q8yGXMFRGX1gUBKFCgAgoUqIACBSqgQIECFVCgQAUUKFABBQpUQIEC
+    BSqgQIEKKFCgAgoUqICmBv2MyqiOevw/fT5b5lmpQb+jFuumzTNTgv5e/I71c+9Cfftn3mLftB2f
+    /5tBS+yfkgm0HgCtmUD7AdCeCfTUAAUKFChQoECBAgUKFChQoEAtR6zvLJgtmF2BuKRzjewa2Y8O
+    AgoUqIACBQpUQIECFVCgQAUUKFABBQo0XQ/UON0dfFBlkwAAAABJRU5ErkJggg==
+  /etc/namios/boot/ring-112.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAHAAAABwCAYAAADG4PRLAAAEt0lEQVR42u2dv04qQRSHeQm7W9nw
+    CtTGB7Ch8Q3ssJLChBewk5qE3o6aFzBkKSyMoYCKhBASYwxGSdh79t5DsnfuGf7JLgN+k3zNCgv7
+    +7J/5szIFOI4LmRIUagJD8Kj0Bcmwocwj4+nzfWYJnqMj3rMNc0gs4yz2Om50BSehc+Y9qlZNDWb
+    YAVWhUj4wpm3fWlG1ZAE3go93Gzceprd3gSWhe4aX/RdeBJawr1QES6E04zvv3lyqsdU0WNs6TG/
+    r5FPV7PMVWBDmC75Uq9CW7gRTo5I1KacaAZtzcTXpppp5gJLeg33tYFQF379YGk+fmk2gyX5RZpx
+    JgIvhaHng0fCHZLW5k4zs9pQs96pwCvPJWCm1/siUrbqI7c0Q+sWdLUrgcmO3owPGQvXiPg215ql
+    297WkbjOZdM6816EM8LfGWeaqXUmXm4rsOS553WOrAsQUlek47knlrYRGHnknRB2pt2OjufpdCOB
+    Dc9lkzMvnzPRupw21hVYNjrpY+55ud8Tx0Znv7yOwK7RVeBpcz9PpzOj7LZU4K1x6rYIc2+0DB+3
+    ywT2jAoLnfT9dvZHxiiGKbBq2KY8FkbZzW1VS2BkFKYJMAwGvm5FehqEO5JeJ7hgqBsj++dpgU2j
+    hMOQUFhDUW5Js5kW+Oz8sU1owdF2HD0vBBaN2WM3BBYcN8Zst2JB5y66c1iod4ZZJ3Xn2NQKOgE1
+    3Z4IK1ieHFcPBZ1FTOXlMCszj8nGvrPxnqCC5d5x1U82TpyNFYIKlorjapJs/HA2XhBUsFw4rj6S
+    je5/CTFoG/Zgb7rNC0ahlKDC5j9ZCEQgIBAQiEAEIhAQCAhEICAQEAgIRCAgEBAICEQgIBAQCAhE
+    ICAQEIhABCIQEAgIRCACEQgIBAQikIAQCAgEBCIQEAgIBAQiEBAICAQEIhAQCAhEIAIRCAiEHQnk
+    J5cPB/Mnl/nR88PB/NFzlh04HMxlB/rORhb+CBdz4Q+W3jkczKV3WPzqcDAXv6o5G1l+Lky8y8+x
+    AORh4F0AMoElWMPHuwRrAosgh83KRZBZhjxsVi5DnhA5LxoQXDAMHDfR4m/pF1WNwvYd4e2dO8NL
+    1RKY0HNeONKnVILcD0V1kG699GvcN9watqnMhFN5idWRV2BC13nDTLgmzNy51uzTreu+znpjWZg6
+    bxwLZ4SaG2eaebpN1c1KgQkN49R9YbA3t0HbFyP/hvX6ZTuKjJ10qJNmXu/sGLlHvvcs21lJGHok
+    ciZmc+ZZ8obqYmOBCZdGCWdxOeWeuNt7nnXZfFUHhW0FJlwJb8bOxzyd7uxpc2zk+6bZF74rcCHR
+    OhNn2lehs79dJ71ldBUWZ97VOvvZ5AMvPffERcWGsttm5bGRJ8vhqsvmtgIXDzZR7G8DrZwzFGUP
+    CdWNwrT7tFnaZL/bfpmG0dl3LwFtHUU++eHdghvN4nVJXlNfPy8rgYuKTTde3d51Mk5Lp8VVdILq
+    6ZF1AS702O71WJ+MOSxW61oVljwEpgvgvZi2aeu5hel9CUyPJ0bGyD7t35H0KD2eF5LA9PSMpk66
+    +cTZnwyeNZPzXeedR1+nppOHkxng/fjv/2Ik/1AzPyJJcz2miR7jox5zLes+8m/GdKwN0klNYQAA
+    AABJRU5ErkJggg==
+  /etc/namios/boot/ring-40.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAABBElEQVR42u2Z3QmEMAyAM4hTFAod
+    4hZymg7gc9+cwgEcwAfh8FXs5SCFXNA7DsRGSOB7UWw+an9shJwzHOCRiAzIjKz5vFipzYFy+COP
+    vYsN0iFLvi4Wytn8EnwgY64XIznsCr5vTOKBJ5KQFglfhsO/BGozUQ4eE5fkr5X33Ib0iDtR6ghH
+    uTbRkw0X7IRcvEBMEoVkVwS9mBB9BblCLyaOL+Z8zLmKgk6MyQi0FpVIFeUKifkMQAtmiVaBYMt8
+    ZhA7RFAgGPiOA2INAiV8CJmgCZqgCZqgCZqgCZqgCaoWVP/Jr/7QpP7Yqf7grr70ob54dIvym/oC
+    5i1KwLcooqv7DfEC8VVNBRAnqxkAAAAASUVORK5CYII=
+  /etc/namios/boot/ring-48.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAABN0lEQVR42u2awQ2DMAxFvUQXYA8u
+    ObIAszAES3DgmiW4cKY79FIGQBxSV3Ik16INrYQaI1v6Jyj5T3UcyQ6EECChCtWjJtSMWsNxsdIa
+    E61Zpfx9elijxoMN7wEayctXAB1qCfnEQp6SABfUsPGBG8qjGpTbkXa/ytEantaUMZDHtwDS/B3V
+    Hmg4pZY8SIhNgE68eEWVfzQfVZIXHp0EqEXOP39QZGA+qhAQS9zY8YVRpE2ZkXn+T/B0GiNAJUpl
+    m6F5vid4ia2ADgxebSBz8erUA516MbwCAM/8TkBHd4xGAUDD/M4g8t8pAHB8H4Cor6BEL4YNwAAM
+    wAAMwAAMwAAMwAAMwAAMwAAMQCmA+raK+saW+tai+uau+va6+gHHKUZM6od8pxiznmLQrf6qwWku
+    e6i5bvMAPjPd8QJYLqAAAAAASUVORK5CYII=
+  /etc/namios/boot/ring-56.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAYAAACohjseAAABZ0lEQVR42u2bMarCQBCG53yprdLa
+    eYRUKWxTvlNI7iIkTYqcQHhVGglk3wizMA6i8Qmymf0Hvm4x8yXjsHFHCiHQSkrmxHTMhbmG78VV
+    rtlJDuXavNcsqpmBWUI6sUhO9SeCO6YP6Ucvub4leGSmB3dtZFqmYoo3yvtTCrlmKznYapok51WC
+    P8xsPuDMHL4o9IqD5KRjltyfCh6N3O3ONAmJWRpTabN9kvY7pxf/MvuE5SJ7yVU/lN0jwd4s2oKc
+    lpxM47kTrE09NxuS0+Wqo9aCg2kotFF04xmiYKna7pJYt/xPd9UuJcnWJ8a4YbnIqHxOJPu7GK0D
+    wVb5dCSb2BiVA8FK+VzIvBUUDgQL/RZCprWSE+6EIAhBCEIQghCEIAQhCEEIQhCCEIQgBCEIQQhC
+    EILOBN3/dO/+8MX98Zn7A1D3R9juhxCyGCNxPwiUxSiX+2G8LMYpsxiIzWKkOYuhdBd/K/gDIIPu
+    e6tlluwAAAAASUVORK5CYII=
+  /etc/namios/boot/ring-72.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAEgAAABICAYAAABV7bNHAAACI0lEQVR42u3cP2rDMBQGcF0iF+ji
+    O3j24NGb75AthzAEcpcQCDF4z5glq0+QIRAoxGQIUV/huVWUp8r5U1pb34NvbJF+xLZs9KS01urB
+    TChzypayoxwpF/33deGx7Hhscx7rQ/O89w9SypKy1/2rPY89/Q2gmFJRTrr/deK5xK8CmlIOenh1
+    4Lk9DDSilD/cV86UmrKgFJScEj1xT3tVIh5LwWOreayu+1XJc70L6I2ycfzThrKiZP8Ao2syHnPj
+    mNOG59wJaOTA+dReU5IewdhJeA4XB9KoC1Dp+NXMegxjZ+b4NZU+oKmg+04ZDwinzZjnZl8lUxdQ
+    LDytmoHimEiN8HSLJaBK0JwNGMe83OyrprKBUmERuA4Ap81aWEymJtBSuLSSgIAS4VJbmkD2u9Uq
+    IJw2K+HdTbVv5fYKOQsQKBNW3BPFnwPMqgPEaVNbFnPF30zMWgQMtLAstoo/LJlVBAxUWBY7xV/f
+    zMoDBsoti6MSFklRwECRvVhWwgubCjw3GAACEIAABCAAAQhAAAIQgAAEIAABCEAAAhCAAAQgAAEI
+    QAACEIAABCAAAQhAAAJQj4GwgcqzgQpb8Dxb8LCJ07OJE9uAPduAsZHcs5EcrQieVgQ0s3iaWdAO
+    1aEdCg1113XTUIeWzOu6aclEU+93OZt60RbuaQvHwQIdDhbA0RQ43ESsuw43wfE4OGDp62n11AFL
+    OKILh7y9HshMEMcEfgBroXEJEfd6bwAAAABJRU5ErkJggg==
+  /etc/namios/boot/ring-84.b64: |
+    iVBORw0KGgoAAAANSUhEUgAAAFQAAABUCAYAAAAcaxDBAAACo0lEQVR42u2dv4ryQBRH5yXyAr6D
+    4JtYWm9pt52W+gJWPoMW1lv5AIuNjdUWwlZbLLLwgZDvDtxAMt7EiRmXRc+FUxozB5P5I/Mbl+e5
+    60gmvAor4V04CifhnP/dOus9HvWeV9qGrKuPLh8eC1vhO3+c+tY2jX9T6EQ45I9fB23r3YQOhV3+
+    fLXTticVuhB+Gr70n7AX1sJMGAn9BO/ne9HXe5zpPe+1DXX1ow46C/Uv6beGL/oQlsLgD8uLZaBt
+    +Who79u1jqvpC3raA1r1KcwfQGIdc22jVe/qppXQrEamH25smi74QPS0recaqVkbodZj7sdt0ycQ
+    GTLVtluPf5TQhfHhL+HlCWUWvKiDsBbXhA6N3vz05DLLUk9G7z9sEroz3plTZFYe/7MxTjWFToyf
+    9AaJF2wMTxNL6MEYGvUQaPb+n8Y0tSJ0bFifI69xnBrWuCx0a8yAENdMOKPaFkIzYwluibCrLI2l
+    v8zpwmq40DFAWNTcP1xQeXW6Wl2uPbKi2QfuVs6Ys68RFc06nOM7/V+lXDNERTML3B2dMZ0aISqa
+    UThNd8ZUqo+oViv/lam6MwaoiGrHhTyEIhShCAWEIhShgFCEIhShCEUoQhGKUIQiFKGAUIQiFBCK
+    UIQiFKEIRShCEYpQhCIUEIpQhAJCEYpQhCL0LkLZVpN4Ww0bvxJv/GJrYuKtiWyeTbx5lu3dibd3
+    E0CQOICAiIzEERmEuCQOcfEQM9SOqzFDHoKw4ogKwvJMDOtEtV0SHdXmIUywmWneIkzQQ9xlPTfF
+    XXoIZLVl3hTIWkBkcPUx7xQZXAz2CbVOGGpdXJDYdVtm69j18i+VgwGqj/nNBwOEHRVHV0Rcu81N
+    cLhKYqHlGRXH/yQUWl5Q4YCqhELLHRdHqCn/ARdh+8sMd50FAAAAAElFTkSuQmCC

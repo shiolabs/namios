@@ -1,0 +1,947 @@
+diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/binds.rs work/niri-config/src/binds.rs
+--- base/niri-config/src/binds.rs	2026-12-11 14:21:35.683488552 +0100
++++ work/niri-config/src/binds.rs	2026-12-11 14:21:36.668190827 +0100
+@@ -235,6 +235,10 @@
+     #[knuffel(skip)]
+     FocusWorkspaceDownUnderMouse,
+     FocusWorkspaceUp,
++    /// nami's niri: the workspace on the left or on the right, where they're side by side
++    /// (`layout { workspaces-sideways }`); one above the other, a key bound to it is the app's.
++    FocusWorkspaceLeft,
++    FocusWorkspaceRight,
+     #[knuffel(skip)]
+     FocusWorkspaceUpUnderMouse,
+     FocusWorkspace(#[knuffel(argument)] WorkspaceReference),
+@@ -537,6 +541,8 @@
+             niri_ipc::Action::CenterVisibleColumns {} => Self::CenterVisibleColumns,
+             niri_ipc::Action::FocusWorkspaceDown {} => Self::FocusWorkspaceDown,
+             niri_ipc::Action::FocusWorkspaceUp {} => Self::FocusWorkspaceUp,
++            niri_ipc::Action::FocusWorkspaceLeft {} => Self::FocusWorkspaceLeft,
++            niri_ipc::Action::FocusWorkspaceRight {} => Self::FocusWorkspaceRight,
+             niri_ipc::Action::FocusWorkspace { reference } => {
+                 Self::FocusWorkspace(WorkspaceReference::from(reference))
+             }
+diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/gestures.rs work/niri-config/src/gestures.rs
+--- base/niri-config/src/gestures.rs	2026-12-11 14:21:36.118822834 +0100
++++ work/niri-config/src/gestures.rs	2026-12-11 14:22:10.168183742 +0100
+@@ -41,21 +41,27 @@
+ /// ```kdl
+ /// gestures {
+ ///     touchpad-swipes {
+-///         workspaces fingers=4 sideways=true
++///         workspaces fingers=3
+ ///         overview fingers=4
+ ///         columns fingers=3
+ ///     }
+ /// }
+ /// ```
++///
++/// The workspaces' swipe goes the way they lie: left and right where they're side by side
++/// (`layout { workspaces-sideways }`), up and down where they're one above the other. Side by
++/// side, up with their fingers shows the overview too, and the columns, if they have the same
++/// fingers, have the other of three and four.
+ #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
+ pub struct TouchpadSwipes {
+     /// Left or right: through the columns of the row.
+     #[knuffel(child)]
+     pub columns: Option<Swipe>,
+-    /// Up or down (or, `sideways`, left or right): to the workspace above or below.
++    /// The way the workspaces lie: to the next one or the one before.
+     #[knuffel(child)]
+     pub workspaces: Option<Swipe>,
+-    /// Up: the overview opens; down: it closes.
++    /// Up: the overview opens; down: it closes. Not where the workspaces go up and down with the
++    /// same fingers.
+     #[knuffel(child)]
+     pub overview: Option<Swipe>,
+ }
+@@ -64,6 +70,7 @@
+ pub struct Swipe {
+     #[knuffel(property)]
+     pub fingers: u8,
++    /// (Still read, from configs written before: the workspaces' swipe goes the way they lie.)
+     #[knuffel(property, default)]
+     pub sideways: bool,
+ }
+@@ -72,41 +79,66 @@
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum SwipeDoes {
+     Columns,
+-    /// To the workspace above or below; `true` from a swipe left or right.
+-    Workspaces(bool),
++    /// To the next workspace or the one before, the way they lie.
++    Workspaces,
+     Overview,
+ }
+ 
++/// Without `touchpad-swipes`: three fingers for the workspaces and the columns, four for the
++/// overview (niri's own, one above the other).
++const OWN_SWIPES: TouchpadSwipes = TouchpadSwipes {
++    columns: Some(Swipe { fingers: 3, sideways: false }),
++    workspaces: Some(Swipe { fingers: 3, sideways: false }),
++    overview: Some(Swipe { fingers: 4, sideways: false }),
++};
++
++impl TouchpadSwipes {
++    fn fingers(w: Option<Swipe>) -> Option<u32> {
++        w.map(|w| u32::from(w.fingers))
++    }
++
++    /// The columns' fingers: where the workspaces are side by side with the same, the other
++    /// of three and four.
++    fn columns_with(&self, workspaces_sideways: bool) -> Option<u32> {
++        let columns = Self::fingers(self.columns);
++        match columns {
++            Some(n @ (3 | 4)) if workspaces_sideways && columns == Self::fingers(self.workspaces) => Some(7 - n),
++            other => other,
++        }
++    }
++}
++
+ impl Gestures {
++    fn swipes(&self) -> TouchpadSwipes {
++        self.touchpad_swipes.unwrap_or(OWN_SWIPES)
++    }
++
+     /// Whether a swipe with these fingers is the desktop's (until it's known which way it goes).
+     pub fn swipe_taken(&self, fingers: u32) -> bool {
+-        match &self.touchpad_swipes {
+-            None => fingers == 3 || fingers == 4,
+-            Some(s) => [s.columns, s.workspaces, s.overview].iter().flatten().any(|w| u32::from(w.fingers) == fingers),
+-        }
++        let s = self.swipes();
++        [TouchpadSwipes::fingers(s.workspaces), TouchpadSwipes::fingers(s.overview), s.columns_with(false), s.columns_with(true)]
++            .contains(&Some(fingers))
+     }
+ 
+-    /// What a swipe with these fingers does, sideways or up and down.
+-    pub fn swipe_does(&self, fingers: u32, sideways: bool) -> Option<SwipeDoes> {
+-        let Some(s) = &self.touchpad_swipes else {
+-            return match (fingers, sideways) {
+-                (3, true) => Some(SwipeDoes::Columns),
+-                (3, false) => Some(SwipeDoes::Workspaces(false)),
+-                (4, false) => Some(SwipeDoes::Overview),
+-                _ => None,
+-            };
+-        };
+-        let with = |w: Option<Swipe>| w.filter(|w| u32::from(w.fingers) == fingers);
++    /// What a swipe with these fingers does, sideways or up and down, with the workspaces side
++    /// by side or one above the other.
++    pub fn swipe_does(&self, fingers: u32, sideways: bool, workspaces_sideways: bool) -> Option<SwipeDoes> {
++        let s = self.swipes();
++        let workspaces = TouchpadSwipes::fingers(s.workspaces) == Some(fingers);
+         if sideways {
+-            if with(s.workspaces).is_some_and(|w| w.sideways) {
+-                return Some(SwipeDoes::Workspaces(true));
++            if workspaces_sideways && workspaces {
++                return Some(SwipeDoes::Workspaces);
+             }
+-            with(s.columns).map(|_| SwipeDoes::Columns)
++            return (s.columns_with(workspaces_sideways) == Some(fingers)).then_some(SwipeDoes::Columns);
++        }
++        // Up and down: the workspaces' where they lie so (before the overview's); side by side,
++        // their fingers show the overview as its own do.
++        if workspaces && !workspaces_sideways {
++            Some(SwipeDoes::Workspaces)
++        } else if workspaces || TouchpadSwipes::fingers(s.overview) == Some(fingers) {
++            Some(SwipeDoes::Overview)
+         } else {
+-            if with(s.overview).is_some() {
+-                return Some(SwipeDoes::Overview);
+-            }
+-            with(s.workspaces).filter(|w| !w.sideways).map(|_| SwipeDoes::Workspaces(false))
++            None
+         }
+     }
+ }
+@@ -122,27 +154,58 @@
+         g
+     }
+ 
++    /// What each swipe does, as (fingers, way): sideways or up and down.
++    fn all(g: &Gestures, workspaces_sideways: bool) -> Vec<(u32, &'static str, Option<SwipeDoes>)> {
++        [(3, true), (3, false), (4, true), (4, false)]
++            .into_iter()
++            .map(|(n, sideways)| (n, if sideways { "sideways" } else { "up" }, g.swipe_does(n, sideways, workspaces_sideways)))
++            .collect()
++    }
++
++    use SwipeDoes::*;
++
+     #[test]
+-    fn niris_own_swipes_without_the_block() {
+-        let g = parsed("");
++    fn three_fingers_the_way_the_workspaces_lie_four_up_the_overview() {
++        let g = parsed("touchpad-swipes { workspaces fingers=3; overview fingers=4; columns fingers=3; }");
++        // Floating: three left or right through the workspaces, three or four up the overview,
++        // four left or right through the columns.
++        assert_eq!(all(&g, true), [(3, "sideways", Some(Workspaces)), (3, "up", Some(Overview)), (4, "sideways", Some(Columns)), (4, "up", Some(Overview))]);
++        // Tiling and Scrolling: three left or right through the columns, three up or down
++        // through the workspaces, four up the overview, four left or right nothing.
++        assert_eq!(all(&g, false), [(3, "sideways", Some(Columns)), (3, "up", Some(Workspaces)), (4, "sideways", None), (4, "up", Some(Overview))]);
+         assert!(g.swipe_taken(3) && g.swipe_taken(4) && !g.swipe_taken(2));
+-        assert_eq!(g.swipe_does(3, true), Some(SwipeDoes::Columns));
+-        assert_eq!(g.swipe_does(3, false), Some(SwipeDoes::Workspaces(false)));
+-        assert_eq!(g.swipe_does(4, false), Some(SwipeDoes::Overview));
+-        assert_eq!(g.swipe_does(4, true), None);
++        // Without the block, the same.
++        let own = parsed("");
++        assert_eq!(all(&own, true), all(&g, true));
++        assert_eq!(all(&own, false), all(&g, false));
++        // (`sideways`, from before, changes nothing.)
++        let before = parsed("touchpad-swipes { workspaces fingers=3 sideways=true; overview fingers=4; columns fingers=3; }");
++        assert_eq!(all(&before, false), all(&g, false));
++    }
++
++    #[test]
++    fn with_three_finger_drag_four() {
++        // Three fingers drag, so the swipes with three have four.
++        let g = parsed("touchpad-swipes { workspaces fingers=4; overview fingers=4; columns fingers=4; }");
++        // Floating: four left or right through the workspaces, four up the overview; the
++        // columns go to three, which drag (no swipe: libinput keeps them).
++        assert_eq!(all(&g, true), [(3, "sideways", Some(Columns)), (3, "up", None), (4, "sideways", Some(Workspaces)), (4, "up", Some(Overview))]);
++        // Tiling and Scrolling: four up or down through the workspaces (the overview has no
++        // swipe), four left or right through the columns.
++        assert_eq!(all(&g, false), [(3, "sideways", None), (3, "up", None), (4, "sideways", Some(Columns)), (4, "up", Some(Workspaces))]);
+     }
+ 
+     #[test]
+-    fn a_macs_swipes() {
+-        let g = parsed("touchpad-swipes { workspaces fingers=4 sideways=true; overview fingers=4; columns fingers=3; }");
+-        assert_eq!(g.swipe_does(4, true), Some(SwipeDoes::Workspaces(true)));
+-        assert_eq!(g.swipe_does(4, false), Some(SwipeDoes::Overview));
+-        assert_eq!(g.swipe_does(3, true), Some(SwipeDoes::Columns));
+-        assert_eq!(g.swipe_does(3, false), None);
+-        // Only what's named: none, and every swipe is the app's.
++    fn only_whats_named() {
+         let none = parsed("touchpad-swipes {}");
+         assert!(!none.swipe_taken(3) && !none.swipe_taken(4));
+-        assert_eq!(none.swipe_does(3, true), None);
++        assert_eq!(none.swipe_does(3, true, true), None);
++        // The workspaces off: the overview four up, the columns three sideways in each way.
++        let g = parsed("touchpad-swipes { overview fingers=4; columns fingers=3; }");
++        assert_eq!(all(&g, true), [(3, "sideways", Some(Columns)), (3, "up", None), (4, "sideways", None), (4, "up", Some(Overview))]);
++        // Four for the workspaces: in Floating the columns keep three.
++        let g = parsed("touchpad-swipes { workspaces fingers=4; overview fingers=4; columns fingers=3; }");
++        assert_eq!(all(&g, true), [(3, "sideways", Some(Columns)), (3, "up", None), (4, "sideways", Some(Workspaces)), (4, "up", Some(Overview))]);
+     }
+ }
+ 
+diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/layout.rs work/niri-config/src/layout.rs
+--- base/niri-config/src/layout.rs	2026-12-11 14:21:35.314538597 +0100
++++ work/niri-config/src/layout.rs	2026-12-11 14:21:36.668643963 +0100
+@@ -28,6 +28,9 @@
+     pub dwindle: bool,
+     /// namiOS's title bars: windows that float and don't draw their own get one from niri.
+     pub title_bars: bool,
++    /// nami's niri: the workspaces side by side, the next one to the right, rather than one
++    /// above the other (namiOS's Floating).
++    pub workspaces_sideways: bool,
+ }
+ 
+ impl Default for Layout {
+@@ -58,6 +61,7 @@
+             background_color: DEFAULT_BACKGROUND_COLOR,
+             dwindle: false,
+             title_bars: false,
++            workspaces_sideways: false,
+         }
+     }
+ }
+@@ -76,6 +80,7 @@
+             gaps,
+             dwindle,
+             title_bars,
++            workspaces_sideways,
+         );
+ 
+         merge_clone!(
+@@ -138,6 +143,8 @@
+     pub dwindle: Option<Flag>,
+     #[knuffel(child)]
+     pub title_bars: Option<Flag>,
++    #[knuffel(child)]
++    pub workspaces_sideways: Option<Flag>,
+ }
+ 
+ #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
+diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/lib.rs work/niri-config/src/lib.rs
+--- base/niri-config/src/lib.rs	2026-12-11 14:21:36.119212543 +0100
++++ work/niri-config/src/lib.rs	2026-12-11 14:21:36.668859570 +0100
+@@ -1496,6 +1496,7 @@
+                 },
+                 dwindle: false,
+                 title_bars: false,
++                workspaces_sideways: false,
+             },
+             prefer_no_csd: true,
+             cursor: Cursor {
+diff -ruN -x nami.lock -x project.nami.yaml base/niri-ipc/src/lib.rs work/niri-ipc/src/lib.rs
+--- base/niri-ipc/src/lib.rs	2026-12-11 14:21:35.683843586 +0100
++++ work/niri-ipc/src/lib.rs	2026-12-11 14:21:36.669208012 +0100
+@@ -538,6 +538,12 @@
+     FocusWorkspaceDown {},
+     /// Focus the workspace above.
+     FocusWorkspaceUp {},
++    /// Focus the workspace on the left, where the workspaces are side by side (nami's niri:
++    /// `layout { workspaces-sideways }`). One above the other, nothing: a key bound to it goes to
++    /// the app.
++    FocusWorkspaceLeft {},
++    /// Focus the workspace on the right, where the workspaces are side by side.
++    FocusWorkspaceRight {},
+     /// Focus a workspace by reference (index or name).
+     FocusWorkspace {
+         /// Reference (index or name) of the workspace to focus.
+diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input/mod.rs
+--- base/src/input/mod.rs	2026-12-11 14:21:36.123486389 +0100
++++ work/src/input/mod.rs	2026-12-11 14:21:36.669718643 +0100
+@@ -552,9 +552,20 @@
+                 }
+ 
+                 let res = {
++                    // (nami's niri: `focus-workspace-left` and `-right` only where the workspaces
++                    // are side by side; one above the other, their keys are the app's: Ctrl+Left
++                    // a word back.)
++                    let sideways = this.workspaces_sideways_now();
+                     let config = this.niri.config.borrow();
+                     let bindings =
+-                        make_binds_iter(&config, &mut this.niri.window_mru_ui, modifiers);
++                        make_binds_iter(&config, &mut this.niri.window_mru_ui, modifiers)
++                            .filter(move |bind| {
++                                sideways
++                                    || !matches!(
++                                        bind.action,
++                                        Action::FocusWorkspaceLeft | Action::FocusWorkspaceRight
++                                    )
++                            });
+ 
+                     should_intercept_key(
+                         &mut this.niri.suppressed_keys,
+@@ -726,6 +737,15 @@
+         }
+     }
+ 
++    /// nami's niri: whether the workspaces on the focused output are side by side (`layout {
++    /// workspaces-sideways }`), for `focus-workspace-left` and `-right`.
++    fn workspaces_sideways_now(&self) -> bool {
++        self.niri
++            .layout
++            .active_output()
++            .is_some_and(|output| self.niri.layout.workspaces_sideways(output))
++    }
++
+     fn start_key_repeat(&mut self, bind: Bind) {
+         if !bind.repeat {
+             return;
+@@ -1652,6 +1672,20 @@
+                 // FIXME: granular
+                 self.niri.queue_redraw_all();
+             }
++            // nami's niri: side by side, the one on the left or the right; one above the other,
++            // nothing (a key bound to it went to the app: `workspaces_sideways_now`).
++            Action::FocusWorkspaceLeft | Action::FocusWorkspaceRight => {
++                if self.workspaces_sideways_now() {
++                    if matches!(action, Action::FocusWorkspaceLeft) {
++                        self.niri.layout.switch_workspace_up();
++                    } else {
++                        self.niri.layout.switch_workspace_down();
++                    }
++                    self.maybe_warp_cursor_to_focus();
++                    self.niri.layer_shell_on_demand_focus = None;
++                    self.niri.queue_redraw_all();
++                }
++            }
+             Action::FocusWorkspaceUpUnderMouse => {
+                 if let Some(output) = self.niri.output_under_cursor() {
+                     if let Some(mon) = self.niri.layout.monitor_for_output_mut(&output) {
+@@ -3659,9 +3693,16 @@
+                     .overview_scroll_swipe_gesture
+                     .update(horizontal, vertical);
+                 let is_vertical = self.niri.overview_scroll_swipe_gesture.is_vertical();
++                // (nami's niri: side by side, either way goes through the workspaces.)
++                let sideways = self
++                    .niri
++                    .output_under_cursor()
++                    .is_some_and(|output| self.niri.layout.workspaces_sideways(&output));
++                let through_workspaces = is_vertical || sideways;
++                let amount = if is_vertical { vertical } else { horizontal };
+ 
+                 if action.end() {
+-                    if is_vertical {
++                    if through_workspaces {
+                         redraw |= self
+                             .niri
+                             .layout
+@@ -3676,7 +3717,7 @@
+                     }
+                 } else {
+                     // Maybe begin, then update.
+-                    if is_vertical {
++                    if through_workspaces {
+                         if action.begin() {
+                             if let Some(output) = self.niri.output_under_cursor() {
+                                 self.niri
+@@ -3689,7 +3730,7 @@
+                         let res = self
+                             .niri
+                             .layout
+-                            .workspace_switch_gesture_update(vertical, timestamp, true);
++                            .workspace_switch_gesture_update(amount, timestamp, true);
+                         if let Some(Some(_)) = res {
+                             redraw = true;
+                         }
+@@ -3727,7 +3768,11 @@
+             } else {
+                 let mut redraw = false;
+                 if self.niri.overview_scroll_swipe_gesture.reset() {
+-                    if self.niri.overview_scroll_swipe_gesture.is_vertical() {
++                    let sideways = self
++                        .niri
++                        .output_under_cursor()
++                        .is_some_and(|output| self.niri.layout.workspaces_sideways(&output));
++                    if self.niri.overview_scroll_swipe_gesture.is_vertical() || sideways {
+                         redraw |= self
+                             .niri
+                             .layout
+@@ -4174,6 +4219,7 @@
+         }
+ 
+         let uninverted_delta_y = delta_y;
++        let uninverted_delta_x = delta_x;
+ 
+         let device = event.device();
+         if let Some(device) = (&device as &dyn Any).downcast_ref::<input::Device>() {
+@@ -4193,12 +4239,16 @@
+             let (cx, cy, fingers) = (*cx, *cy, *fingers);
+             if cx * cx + cy * cy >= 16. * 16. {
+                 self.niri.gesture_swipe_cumulative = None;
+-                let does = self
++                // (The way the workspaces go on the screen under the pointer.)
++                let workspaces_sideways = self
+                     .niri
+-                    .config
+-                    .borrow()
+-                    .gestures
+-                    .swipe_does(fingers, cx.abs() > cy.abs());
++                    .output_under_cursor()
++                    .is_some_and(|output| self.niri.layout.workspaces_sideways(&output));
++                let does = self.niri.config.borrow().gestures.swipe_does(
++                    fingers,
++                    cx.abs() > cy.abs(),
++                    workspaces_sideways,
++                );
+ 
+                 if does == Some(niri_config::gestures::SwipeDoes::Overview) {
+                     self.niri.layout.overview_gesture_begin();
+@@ -4223,9 +4273,9 @@
+                                 .view_offset_gesture_begin(&output, Some(ws_idx), true);
+                         }
+                     } else {
+-                        // (Sideways: fingers to the left go to the next one.)
+-                        self.niri.gesture_swipe_workspaces_sideways =
+-                            does == niri_config::gestures::SwipeDoes::Workspaces(true);
++                        // (Side by side: fingers to the left go to the next one, on
++                        // the right, as the workspaces follow them.)
++                        self.niri.gesture_swipe_workspaces_sideways = workspaces_sideways;
+                         self.niri
+                             .layout
+                             .workspace_switch_gesture_begin(&output, true);
+@@ -4238,7 +4288,8 @@
+ 
+         let mut handled = false;
+         let workspaces_delta = if self.niri.gesture_swipe_workspaces_sideways {
+-            delta_x
++            // (As a Mac's: the workspaces follow the fingers, whichever way scrolling goes.)
++            -uninverted_delta_x
+         } else {
+             delta_y
+         };
+diff -ruN -x nami.lock -x project.nami.yaml base/src/input/spatial_movement_grab.rs work/src/input/spatial_movement_grab.rs
+--- base/src/input/spatial_movement_grab.rs	2026-04-25 13:19:21.000000000 +0200
++++ work/src/input/spatial_movement_grab.rs	2026-12-11 14:21:36.670389670 +0100
+@@ -80,13 +80,16 @@
+         self.last_location = self.new_location;
+ 
+         let layout = &mut data.niri.layout;
++        // (nami's niri: side by side, the workspaces go with the pointer left and right.)
++        let sideways = layout.workspaces_sideways(&self.output);
++        let along = |p: Point<f64, Logical>| if sideways { p.x } else { p.y };
+         let res = match self.gesture {
+             GestureState::Recognizing => {
+                 let c = self.new_location - self.start_data.location;
+ 
+                 // Check if the gesture moved far enough to decide. Threshold copied from GTK 4.
+                 if c.x * c.x + c.y * c.y >= 8. * 8. {
+-                    if c.x.abs() > c.y.abs() {
++                    if c.x.abs() > c.y.abs() && !sideways {
+                         self.gesture = GestureState::ViewOffset;
+                         if let Some((ws_idx, ws)) = layout.find_workspace_by_id(self.workspace_id) {
+                             if ws.current_output() == Some(&self.output) {
+@@ -101,7 +104,7 @@
+                     } else {
+                         self.gesture = GestureState::WorkspaceSwitch;
+                         layout.workspace_switch_gesture_begin(&self.output, false);
+-                        layout.workspace_switch_gesture_update(-c.y, timestamp, false)
++                        layout.workspace_switch_gesture_update(-along(c), timestamp, false)
+                     }
+                 } else {
+                     Some(None)
+@@ -111,7 +114,7 @@
+                 layout.view_offset_gesture_update(-delta.x, timestamp, false)
+             }
+             GestureState::WorkspaceSwitch => {
+-                layout.workspace_switch_gesture_update(-delta.y, timestamp, false)
++                layout.workspace_switch_gesture_update(-along(delta), timestamp, false)
+             }
+         };
+ 
+diff -ruN -x nami.lock -x project.nami.yaml base/src/input/touch_overview_grab.rs work/src/input/touch_overview_grab.rs
+--- base/src/input/touch_overview_grab.rs	2026-04-25 13:19:21.000000000 +0200
++++ work/src/input/touch_overview_grab.rs	2026-12-11 14:21:36.670532783 +0100
+@@ -167,6 +167,8 @@
+         }
+ 
+         let timestamp = Duration::from_millis(u64::from(event.time));
++        // (nami's niri: side by side, the workspaces go with the finger left and right.)
++        let sideways = data.niri.layout.workspaces_sideways(&self.output);
+         let layout = &mut data.niri.layout;
+ 
+         // Check if we should become interactive move.
+@@ -191,7 +193,10 @@
+ 
+             // Check if the gesture moved far enough to decide. Threshold copied from libadwaita.
+             if c.x * c.x + c.y * c.y >= 16. * 16. {
+-                if let Some(ws_id) = self.workspace_id.filter(|_| c.x.abs() > c.y.abs()) {
++                if let Some(ws_id) = self
++                    .workspace_id
++                    .filter(|_| c.x.abs() > c.y.abs() && !sideways)
++                {
+                     if let Some((ws_idx, ws)) = layout.find_workspace_by_id(ws_id) {
+                         if ws.current_output() == Some(&self.output) {
+                             layout.view_offset_gesture_begin(&self.output, Some(ws_idx), false);
+@@ -221,7 +226,11 @@
+                 .view_offset_gesture_update(-delta.x, timestamp, false)
+                 .is_some(),
+             GestureState::WorkspaceSwitch => layout
+-                .workspace_switch_gesture_update(-delta.y, timestamp, false)
++                .workspace_switch_gesture_update(
++                    -if sideways { delta.x } else { delta.y },
++                    timestamp,
++                    false,
++                )
+                 .is_some(),
+             GestureState::InteractiveMove => {
+                 let window = self.window.as_ref().unwrap();
+diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/mod.rs work/src/layout/mod.rs
+--- base/src/layout/mod.rs	2026-12-11 14:21:35.688796795 +0100
++++ work/src/layout/mod.rs	2026-12-11 14:21:36.670851150 +0100
+@@ -1825,6 +1825,15 @@
+         self.monitors_mut().find(|mon| &mon.output == output)
+     }
+ 
++    /// nami's niri: whether the workspaces on this output are side by side (`layout {
++    /// workspaces-sideways }`), for which way a swipe or a drag goes through them.
++    pub fn workspaces_sideways(&self, output: &Output) -> bool {
++        self.monitor_for_output(output)
++            .map_or(self.options.layout.workspaces_sideways, |mon| {
++                mon.workspaces_sideways()
++            })
++    }
++
+     pub fn monitor_for_workspace(&self, workspace_name: &str) -> Option<&Monitor<W>> {
+         self.monitors().find(|monitor| {
+             monitor.workspaces.iter().any(|ws| {
+diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/layout/monitor.rs
+--- base/src/layout/monitor.rs	2026-12-11 14:21:35.741773812 +0100
++++ work/src/layout/monitor.rs	2026-12-11 14:21:36.671359818 +0100
+@@ -1156,13 +1156,31 @@
+                     let hint_height = gap - hint_gap * 2.;
+ 
+                     let next_ws_geo = self.workspaces_render_geo().nth(ws_idx).unwrap();
+-                    let hint_width = round_logical_in_physical(scale, next_ws_geo.size.w * 0.75);
+-                    let hint_x =
+-                        round_logical_in_physical(scale, (next_ws_geo.size.w - hint_width) / 2.);
+-
+-                    let hint_loc_diff = Point::from((-hint_x, hint_height + hint_gap));
++                    let (hint_loc_diff, hint_size) = if self.workspaces_sideways() {
++                        // (nami's niri: side by side, upright in the gap left of the next one.)
++                        let hint_length =
++                            round_logical_in_physical(scale, next_ws_geo.size.h * 0.75);
++                        let hint_y = round_logical_in_physical(
++                            scale,
++                            (next_ws_geo.size.h - hint_length) / 2.,
++                        );
++                        (
++                            Point::from((hint_height + hint_gap, -hint_y)),
++                            Size::from((hint_height, hint_length)),
++                        )
++                    } else {
++                        let hint_width =
++                            round_logical_in_physical(scale, next_ws_geo.size.w * 0.75);
++                        let hint_x = round_logical_in_physical(
++                            scale,
++                            (next_ws_geo.size.w - hint_width) / 2.,
++                        );
++                        (
++                            Point::from((-hint_x, hint_height + hint_gap)),
++                            Size::from((hint_width, hint_height)),
++                        )
++                    };
+                     let hint_loc = next_ws_geo.loc - hint_loc_diff;
+-                    let hint_size = Size::from((hint_width, hint_height));
+ 
+                     // Sometimes the hint ends up 1 px wider than necessary and/or 1 px
+                     // narrower than necessary. The values here seem correct. Might have to do with
+@@ -1382,9 +1400,21 @@
+         round_logical_in_physical_max1(scale, gap)
+     }
+ 
+-    fn workspace_size_with_gap(&self, zoom: f64) -> Size<f64, Logical> {
++    /// nami's niri: whether the workspaces are side by side, the next one to the right
++    /// (`layout { workspaces-sideways }`), rather than one above the other.
++    pub fn workspaces_sideways(&self) -> bool {
++        self.options.layout.workspaces_sideways
++    }
++
++    /// From one workspace to the next, the way they go: its height and the gap, or its width.
++    fn workspace_step(&self, zoom: f64) -> f64 {
++        let size = self.workspace_size(zoom);
+         let gap = self.workspace_gap(zoom);
+-        self.workspace_size(zoom) + Size::from((0., gap))
++        if self.workspaces_sideways() {
++            size.w + gap
++        } else {
++            size.h + gap
++        }
+     }
+ 
+     /// How far the floating windows are spread out (namiOS's): as far as the overview is open.
+@@ -1476,10 +1506,10 @@
+                 // - first_y = -switch_anim.value() * from_height + to * (from_height - current_height)
+                 let from = progress_anim.from();
+                 let from_zoom = compute_overview_zoom(&self.options, Some(from));
+-                let from_ws_height_with_gap = self.workspace_size_with_gap(from_zoom).h;
++                let from_ws_height_with_gap = self.workspace_step(from_zoom);
+ 
+                 let zoom = self.overview_zoom();
+-                let ws_height_with_gap = self.workspace_size_with_gap(zoom).h;
++                let ws_height_with_gap = self.workspace_step(zoom);
+ 
+                 let first_ws_y = -switch_anim.value() * from_ws_height_with_gap
+                     + switch_anim.to() * (from_ws_height_with_gap - ws_height_with_gap);
+@@ -1500,8 +1530,8 @@
+         let zoom = self.overview_zoom();
+ 
+         let ws_size = self.workspace_size(zoom);
+-        let gap = self.workspace_gap(zoom);
+-        let ws_height_with_gap = ws_size.h + gap;
++        let ws_height_with_gap = self.workspace_step(zoom);
++        let sideways = self.workspaces_sideways();
+ 
+         let static_offset = (self.view_size.to_point() - ws_size.to_point()).downscale(2.);
+         let static_offset = static_offset
+@@ -1514,7 +1544,9 @@
+         // Return position for one-past-last workspace too.
+         (0..=self.workspaces.len()).map(move |idx| {
+             let y = first_ws_y + idx as f64 * ws_height_with_gap;
+-            let loc = Point::from((0., y)) + static_offset;
++            // (nami's niri: side by side, the same steps to the right.)
++            let loc = if sideways { Point::from((y, 0.)) } else { Point::from((0., y)) };
++            let loc = loc + static_offset;
+ 
+             // Even though all components that go into loc are rounded to physical pixels, the
+             // floating point addition may lose precision. This can result for example in the
+@@ -1564,11 +1596,20 @@
+         &self,
+         pos_within_output: Point<f64, Logical>,
+     ) -> Option<(&Workspace<W>, Rectangle<f64, Logical>)> {
++        let sideways = self.workspaces_sideways();
+         let (ws, geo) = self.workspaces_with_render_geo().find_map(|(ws, geo)| {
+-            // Extend width to entire output.
+-            let loc = Point::from((0., geo.loc.y));
+-            let size = Size::from((self.view_size.w, geo.size.h));
+-            let bounds = Rectangle::new(loc, size);
++            // Extend width to entire output (height, side by side).
++            let bounds = if sideways {
++                Rectangle::new(
++                    Point::from((geo.loc.x, 0.)),
++                    Size::from((geo.size.w, self.view_size.h)),
++                )
++            } else {
++                Rectangle::new(
++                    Point::from((0., geo.loc.y)),
++                    Size::from((self.view_size.w, geo.size.h)),
++                )
++            };
+ 
+             bounds.contains(pos_within_output).then_some((ws, geo))
+         })?;
+@@ -1638,14 +1679,30 @@
+         // Monitors always have at least one workspace.
+         let ((idx, ws), geo) = iter.next().unwrap();
+ 
++        // (nami's niri: along the way the workspaces go, y, or x side by side.)
++        let sideways = self.workspaces_sideways();
++        let start = move |geo: Rectangle<f64, Logical>| {
++            if sideways {
++                geo.loc.x
++            } else {
++                geo.loc.y
++            }
++        };
++        let end = move |geo: Rectangle<f64, Logical>| {
++            start(geo) + if sideways { geo.size.w } else { geo.size.h }
++        };
++        let pos = if sideways {
++            pos_within_output.x
++        } else {
++            pos_within_output.y
++        };
++
+         // Check if above first.
+-        if pos_within_output.y < geo.loc.y {
++        if pos < start(geo) {
+             return (InsertWorkspace::NewAt(idx), dummy);
+         }
+ 
+-        let contains = move |geo: Rectangle<f64, Logical>| {
+-            geo.loc.y <= pos_within_output.y && pos_within_output.y < geo.loc.y + geo.size.h
+-        };
++        let contains = move |geo: Rectangle<f64, Logical>| start(geo) <= pos && pos < end(geo);
+ 
+         // Check first.
+         if contains(geo) {
+@@ -1656,10 +1713,7 @@
+         let mut last_idx = idx;
+         for ((idx, ws), geo) in iter {
+             // Check gap above.
+-            let gap_loc = Point::from((last_geo.loc.x, last_geo.loc.y + last_geo.size.h));
+-            let gap_size = Size::from((geo.size.w, geo.loc.y - gap_loc.y));
+-            let gap_geo = Rectangle::new(gap_loc, gap_size);
+-            if contains(gap_geo) {
++            if end(last_geo) <= pos && pos < start(geo) {
+                 return (InsertWorkspace::NewAt(idx), dummy);
+             }
+ 
+@@ -1733,7 +1787,15 @@
+         // rendering for maximized GTK windows.
+         //
+         // FIXME: use proper bounds after fixing the Crop element.
+-        let crop_bounds = if self.workspace_switch.is_some() || self.overview_progress.is_some() {
++        let moving = self.workspace_switch.is_some() || self.overview_progress.is_some();
++        let crop_bounds = if moving && self.workspaces_sideways() {
++            // (nami's niri: side by side, they join left and right.)
++            let width = (self.view_size.w * scale).ceil() as i32;
++            Rectangle::new(
++                Point::from((0, -i32::MAX / 2)),
++                Size::from((width, i32::MAX)),
++            )
++        } else if moving {
+             Rectangle::new(
+                 Point::from((-i32::MAX / 2, 0)),
+                 Size::from((i32::MAX, height)),
+@@ -1906,7 +1968,7 @@
+         let total_height = if gesture.is_touchpad {
+             WORKSPACE_GESTURE_MOVEMENT
+         } else {
+-            self.workspace_size_with_gap(1.).h
++            self.workspace_step(1.)
+         };
+ 
+         let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
+@@ -1955,14 +2017,23 @@
+         let config = &self.options.gestures.dnd_edge_workspace_switch;
+         let trigger_height = config.trigger_height;
+ 
++        // (nami's niri: side by side, x and y the other way round: the edges are the left and
++        // right ones.)
++        let sideways = self.options.layout.workspaces_sideways;
++        let across = |p: Point<f64, Logical>| if sideways { (p.y, p.x) } else { (p.x, p.y) };
++        let (view_w, _) = across(self.view_size.to_point());
++        let (pos_x, pos_y) = across(pos);
++        let (_, area_y) = across(self.working_area.loc);
++        let (_, area_h) = across(self.working_area.size.to_point());
++
+         // Restrict the scrolling horizontally to the strip of workspaces to avoid unwanted trigger
+         // after using the hot corner or during horizontal scroll.
+-        let width = self.view_size.w * zoom;
+-        let x = pos.x - (self.view_size.w - width) / 2.;
++        let width = view_w * zoom;
++        let x = pos_x - (view_w - width) / 2.;
+ 
+         // Consider the working area so layer-shell docks and such don't prevent scrolling.
+-        let y = pos.y - self.working_area.loc.y;
+-        let height = self.working_area.size.h;
++        let y = pos_y - area_y;
++        let height = area_h;
+ 
+         let y = y.clamp(0., height);
+         let trigger_height = trigger_height.clamp(0., height / 2.);
+@@ -2040,7 +2111,7 @@
+         } else if gesture.is_touchpad {
+             WORKSPACE_GESTURE_MOVEMENT
+         } else {
+-            self.workspace_size_with_gap(1.).h
++            self.workspace_step(1.)
+         };
+ 
+         let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
+diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/tests/sideways.rs work/src/layout/tests/sideways.rs
+--- base/src/layout/tests/sideways.rs	1970-01-01 01:00:00.000000000 +0100
++++ work/src/layout/tests/sideways.rs	2026-12-11 14:21:36.671802313 +0100
+@@ -0,0 +1,144 @@
++//! nami's niri: the workspaces side by side (`layout { workspaces-sideways }`, namiOS's
++//! Floating), the next one to the right; one above the other without it (Tiling, Scrolling).
++
++use super::*;
++
++fn options(sideways: bool) -> Options {
++    Options {
++        layout: niri_config::Layout {
++            workspaces_sideways: sideways,
++            ..Default::default()
++        },
++        ..Default::default()
++    }
++}
++
++/// Two workspaces: one with a window, and the empty one after it.
++fn two_workspaces(sideways: bool) -> Layout<TestWindow> {
++    let ops = [
++        Op::AddOutput(1),
++        Op::AddWindow {
++            params: TestWindowParams::new(1),
++        },
++    ];
++    check_ops_with_options(options(sideways), ops)
++}
++
++/// Where each workspace is drawn on the output, as it is now.
++fn places(layout: &Layout<TestWindow>) -> Vec<(f64, f64)> {
++    let output = layout.outputs().next().unwrap().clone();
++    let mon = layout.monitor_for_output(&output).unwrap();
++    mon.workspaces_render_geo()
++        .take(mon.workspaces.len())
++        .map(|geo| (geo.loc.x, geo.loc.y))
++        .collect()
++}
++
++fn swipe(delta: f64) -> [Op; 2] {
++    [
++        Op::WorkspaceSwitchGestureBegin {
++            output_idx: 1,
++            is_touchpad: true,
++        },
++        Op::WorkspaceSwitchGestureUpdate {
++            delta,
++            timestamp: Duration::from_millis(10),
++            is_touchpad: true,
++        },
++    ]
++}
++
++#[test]
++fn side_by_side_the_next_one_is_to_the_right() {
++    let layout = two_workspaces(true);
++    let at = places(&layout);
++    assert_eq!(at.len(), 2);
++    assert_eq!(at[0], (0., 0.));
++    // To the right, a gap (a tenth of the height) after it, at the same height.
++    assert_eq!(at[1], (1280. + 72., 0.));
++
++    let layout = two_workspaces(false);
++    let at = places(&layout);
++    assert_eq!(at[1], (0., 720. + 72.));
++}
++
++#[test]
++fn a_swipe_moves_them_sideways_or_up() {
++    // Half of a swipe's way (300 for a whole workspace): halfway, moving left, or up.
++    let mut layout = two_workspaces(true);
++    check_ops_on_layout(&mut layout, swipe(150.));
++    let at = places(&layout);
++    assert_eq!(at[0], (-676., 0.));
++    assert_eq!(at[1], (676., 0.));
++
++    let mut layout = two_workspaces(false);
++    check_ops_on_layout(&mut layout, swipe(150.));
++    let at = places(&layout);
++    assert_eq!(at[0], (0., -396.));
++    assert_eq!(at[1], (0., 396.));
++}
++
++#[test]
++fn a_swipe_let_go_snaps_to_the_next_one() {
++    let mut layout = two_workspaces(true);
++    check_ops_on_layout(&mut layout, swipe(250.));
++    check_ops_on_layout(
++        &mut layout,
++        [Op::WorkspaceSwitchGestureEnd {
++            is_touchpad: Some(true),
++        }],
++    );
++    // On its way there, sideways only.
++    Op::AdvanceAnimations { msec_delta: 50 }.apply(&mut layout);
++    let at = places(&layout);
++    assert!(at[0].0 < -676. && at[0].0 > -1352. && at[0].1 == 0., "{at:?}");
++    check_ops_on_layout(&mut layout, [Op::CompleteAnimations]);
++    assert_eq!(places(&layout)[1], (0., 0.));
++}
++
++#[test]
++fn the_keys_move_them_sideways_too() {
++    let mut layout = two_workspaces(true);
++    check_ops_on_layout(&mut layout, [Op::FocusWorkspaceDown]);
++    Op::AdvanceAnimations { msec_delta: 100 }.apply(&mut layout);
++    let at = places(&layout);
++    assert!(at[1].0 > 0. && at[1].0 < 1352. && at[1].1 == 0., "{at:?}");
++    check_ops_on_layout(&mut layout, [Op::CompleteAnimations]);
++    assert_eq!(places(&layout)[1], (0., 0.));
++}
++
++#[test]
++fn the_overview_has_them_side_by_side() {
++    let mut layout = two_workspaces(true);
++    check_ops_on_layout(&mut layout, [Op::ToggleOverview, Op::CompleteAnimations]);
++    let at = places(&layout);
++    // Smaller, in the middle, the next one to the right of it.
++    assert!(at[0].1 > 0. && at[0].1 == at[1].1, "{at:?}");
++    assert!(at[1].0 > at[0].0 && at[1].0 < 1280., "{at:?}");
++
++    // A window dragged to the gap between them goes to a new workspace there.
++    let output = layout.outputs().next().unwrap().clone();
++    let mon = layout.monitor_for_output(&output).unwrap();
++    let geo: Vec<_> = mon.workspaces_render_geo().take(2).collect();
++    let gap_x = (geo[0].loc.x + geo[0].size.w + geo[1].loc.x) / 2.;
++    let (ws, _) = mon.insert_position(Point::from((gap_x, geo[0].loc.y + 10.)));
++    assert_eq!(ws, InsertWorkspace::NewAt(1));
++    let (ws, _) = mon.insert_position(Point::from((geo[1].loc.x + 10., geo[1].loc.y + 10.)));
++    assert_eq!(ws, InsertWorkspace::Existing(mon.workspaces[1].id()));
++}
++
++#[test]
++fn the_keys_for_left_and_right_parse() {
++    let config = niri_config::Config::parse_mem(
++        "binds {\n Ctrl+Left { focus-workspace-left; }\n Ctrl+Right { focus-workspace-right; }\n}",
++    )
++    .unwrap();
++    let actions: Vec<_> = config.binds.0.iter().map(|bind| bind.action.clone()).collect();
++    assert_eq!(
++        actions,
++        [
++            niri_config::Action::FocusWorkspaceLeft,
++            niri_config::Action::FocusWorkspaceRight
++        ]
++    );
++}
+diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/tests.rs work/src/layout/tests.rs
+--- base/src/layout/tests.rs	2026-12-11 14:21:35.689993420 +0100
++++ work/src/layout/tests.rs	2026-12-11 14:21:36.671974651 +0100
+@@ -17,6 +17,7 @@
+ mod dwindle;
+ mod floating_mac;
+ mod remember;
++mod sideways;
+ mod fullscreen;
+ 
+ impl<W: LayoutElement> Default for Layout<W> {

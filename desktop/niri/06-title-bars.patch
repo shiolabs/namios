@@ -1,0 +1,1400 @@
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/niri-config/src/layout.rs b/niri-config/src/layout.rs
+--- a/niri-config/src/layout.rs
++++ b/niri-config/src/layout.rs
+@@ -26,6 +26,8 @@
+     pub background_color: Color,
+     /// namiOS's Tiling: windows laid out as Hyprland's dwindle does, rather than in a row.
+     pub dwindle: bool,
++    /// namiOS's title bars: windows that float and don't draw their own get one from niri.
++    pub title_bars: bool,
+ }
+ 
+ impl Default for Layout {
+@@ -55,6 +57,7 @@
+             ],
+             background_color: DEFAULT_BACKGROUND_COLOR,
+             dwindle: false,
++            title_bars: false,
+         }
+     }
+ }
+@@ -72,6 +75,7 @@
+             empty_workspace_above_first,
+             gaps,
+             dwindle,
++            title_bars,
+         );
+ 
+         merge_clone!(
+@@ -132,6 +136,8 @@
+     pub background_color: Option<Color>,
+     #[knuffel(child)]
+     pub dwindle: Option<Flag>,
++    #[knuffel(child)]
++    pub title_bars: Option<Flag>,
+ }
+ 
+ #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1473,6 +1473,7 @@
+                     a: 1.0,
+                 },
+                 dwindle: false,
++                title_bars: false,
+             },
+             prefer_no_csd: true,
+             cursor: Cursor {
+@@ -1875,6 +1876,7 @@
+                     ),
+                     scroll_factor: None,
+                     tiled_state: None,
++                    title_bar: None,
+                     background_effect: BackgroundEffectRule {
+                         xray: None,
+                         blur: None,
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/niri-config/src/window_rule.rs b/niri-config/src/window_rule.rs
+--- a/niri-config/src/window_rule.rs
++++ b/niri-config/src/window_rule.rs
+@@ -75,6 +75,8 @@
+     pub scroll_factor: Option<FloatOrInt<0, 100>>,
+     #[knuffel(child, unwrap(argument))]
+     pub tiled_state: Option<bool>,
++    #[knuffel(child, unwrap(argument))]
++    pub title_bar: Option<bool>,
+     #[knuffel(child, default)]
+     pub background_effect: BackgroundEffectRule,
+     #[knuffel(child, default)]
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/input/mod.rs b/src/input/mod.rs
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -48,10 +48,11 @@
+ #[cfg(feature = "dbus")]
+ use crate::dbus::freedesktop_a11y::KbMonBlock;
+ use crate::layout::scrolling::ScrollDirection;
+-use crate::layout::{ActivateWindow, LayoutElement as _};
++use crate::layout::{ActivateWindow, HitType, LayoutElement as _};
+ use crate::niri::{CastTarget, PointerVisibility, State};
+ use crate::ui::mru::{WindowMru, WindowMruUi};
+ use crate::ui::screenshot_ui::ScreenshotUi;
++use crate::ui::title_bar::TitleBarPart;
+ use crate::utils::spawning::{spawn, spawn_sh};
+ use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+ 
+@@ -2615,6 +2616,7 @@
+                 time: event.time_msec(),
+             },
+         );
++        self.niri.update_title_bar_hover();
+ 
+         pointer.relative_motion(
+             self,
+@@ -2718,6 +2720,7 @@
+                 time: event.time_msec(),
+             },
+         );
++        self.niri.update_title_bar_hover();
+ 
+         pointer.frame(self);
+ 
+@@ -2898,6 +2901,24 @@
+                 }
+             }
+ 
++            // A press on a title bar niri draws (namiOS's): its buttons, or a drag or a double
++            // click on the rest.
++            let mod_down = modifiers_from_state(mods).contains(mod_key.to_modifiers());
++            if button == Some(MouseButton::Left)
++                && !pointer.is_grabbed()
++                && !is_overview_open
++                && !mod_down
++            {
++                let location = pointer.current_location();
++                if let Some((window, HitType::TitleBar { part })) =
++                    self.niri.contents_under(location).window
++                {
++                    if self.title_bar_press(window, part, button_code, location, serial) {
++                        return;
++                    }
++                }
++            }
++
+             if let Some(mapped) = self.niri.window_under_cursor() {
+                 let window = mapped.window.clone();
+ 
+@@ -3114,6 +3135,99 @@
+         pointer.frame(self);
+     }
+ 
++    /// A press on a window's title bar: true if it's taken (the window doesn't hear of it).
++    fn title_bar_press(
++        &mut self,
++        window: smithay::desktop::Window,
++        part: TitleBarPart,
++        button_code: u32,
++        location: Point<f64, Logical>,
++        serial: smithay::utils::Serial,
++    ) -> bool {
++        let pointer = self.niri.seat.get_pointer().unwrap();
++        match part {
++            TitleBarPart::Close => {
++                if let Some(toplevel) = window.toplevel() {
++                    toplevel.send_close();
++                }
++            }
++            TitleBarPart::Minimize => {
++                self.minimize_window(&window);
++            }
++            TitleBarPart::Zoom => {
++                self.niri.layout.activate_window(&window);
++                self.niri.layout.toggle_maximized(&window);
++            }
++            TitleBarPart::Edge(edges) => {
++                self.niri.layout.activate_window(&window);
++                if self
++                    .niri
++                    .layout
++                    .interactive_resize_begin(window.clone(), edges)
++                {
++                    let start_data = PointerGrabStartData {
++                        focus: None,
++                        button: button_code,
++                        location,
++                    };
++                    let grab = ResizeGrab::new(start_data, window);
++                    pointer.set_grab(self, grab, serial, Focus::Clear);
++                    self.niri
++                        .cursor_manager
++                        .set_cursor_image(CursorImageStatus::Named(edges.cursor_icon()));
++                }
++                // FIXME: granular.
++                self.niri.queue_redraw_all();
++                // The release ends the resize.
++                return false;
++            }
++            TitleBarPart::Bar => {
++                self.niri.layout.activate_window(&window);
++
++                // A double click zooms.
++                let time = get_monotonic_time();
++                let mapped = self
++                    .niri
++                    .layout
++                    .windows()
++                    .find(|(_, mapped)| mapped.window == window)
++                    .map(|(_, mapped)| mapped);
++                let double = mapped.is_some_and(|mapped| {
++                    let last = mapped.last_title_bar_press().replace(Some(time));
++                    let double = last
++                        .is_some_and(|last| time.saturating_sub(last) <= DOUBLE_CLICK_TIME);
++                    if double {
++                        mapped.last_title_bar_press().set(None);
++                    }
++                    double
++                });
++                if double {
++                    self.niri.layout.toggle_maximized(&window);
++                } else {
++                    // A drag moves it, as a window's own title bar does.
++                    let start_data = PointerGrabStartData {
++                        focus: None,
++                        button: button_code,
++                        location,
++                    };
++                    let start_data = PointerOrTouchStartData::Pointer(start_data);
++                    if let Some(grab) = MoveGrab::new(self, start_data, window, false, None) {
++                        pointer.set_grab(self, grab, serial, Focus::Clear);
++                    }
++                    // FIXME: granular.
++                    self.niri.queue_redraw_all();
++                    // The release ends the drag.
++                    return false;
++                }
++            }
++        }
++
++        self.niri.suppressed_buttons.insert(button_code);
++        // FIXME: granular.
++        self.niri.queue_redraw_all();
++        true
++    }
++
+     fn on_pointer_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
+         let pointer = &self.niri.seat.get_pointer().unwrap();
+ 
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/floating.rs b/src/layout/floating.rs
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -517,6 +517,7 @@
+             }
+         }
+ 
++        tile.title_bar_allowed = true;
+         let pos = self.stored_or_default_tile_pos(&tile).unwrap_or_else(|| {
+             // Down and to the right of a window already there, so both show.
+             let mut pos = center_preferring_top_left_in_area(self.working_area, tile.tile_size());
+@@ -1590,6 +1591,8 @@
+     /// dragged onto, they change places); beside one it was dragged onto; or in half of the
+     /// focused one's area.
+     pub fn add_tile_tiled(&mut self, mut tile: Tile<W>, activate: bool, next_to: Option<&W::Id>) {
++        // It tiles: no title bar.
++        tile.title_bar_allowed = false;
+         tile.update_config(self.view_size, self.scale, self.options.clone());
+         tile.minimized = false;
+         tile.window_mut().set_minimized(false);
+@@ -1649,6 +1652,9 @@
+             return;
+         }
+         let idx = self.idx_of(id).unwrap();
++        // A title bar when it floats, none when it tiles.
++        self.tiles[idx].title_bar_allowed = !tiled;
++        self.data[idx].update(&self.tiles[idx]);
+ 
+         if tiled {
+             // Its floating size and place, for when it floats again.
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/mod.rs b/src/layout/mod.rs
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -68,6 +68,7 @@
+ use crate::render_helpers::xray::{Xray, XrayPos};
+ use crate::render_helpers::{BakedBuffer, RenderCtx};
+ use crate::rubber_band::RubberBand;
++use crate::ui::title_bar::TitleBarPart;
+ use crate::utils::transaction::{Transaction, TransactionBlocker};
+ use crate::utils::{
+     ensure_min_max_size_maybe_zero, output_matches_name, output_size,
+@@ -320,6 +321,16 @@
+ 
+     fn is_child_of(&self, parent: &Self) -> bool;
+ 
++    /// The window's title, for the title bar niri draws.
++    fn title(&self) -> String {
++        String::new()
++    }
++
++    /// The part of its title bar the pointer is over.
++    fn title_bar_hover(&self) -> Option<TitleBarPart> {
++        None
++    }
++
+     fn rules(&self) -> &ResolvedWindowRules;
+ 
+     /// Runs periodic clean-up tasks.
+@@ -542,6 +553,8 @@
+         /// Whether the hit was on the tab indicator.
+         is_tab_indicator: bool,
+     },
++    /// The hit is on the title bar niri draws for the window (namiOS's).
++    TitleBar { part: TitleBarPart },
+ }
+ 
+ #[derive(Debug)]
+@@ -623,7 +636,7 @@
+     pub fn offset_win_pos(mut self, offset: Point<f64, Logical>) -> Self {
+         match &mut self {
+             HitType::Input { win_pos } => *win_pos += offset,
+-            HitType::Activate { .. } => (),
++            HitType::Activate { .. } | HitType::TitleBar { .. } => (),
+         }
+         self
+     }
+@@ -640,7 +653,7 @@
+ 
+     pub fn to_activate(self) -> Self {
+         match self {
+-            HitType::Input { .. } => HitType::Activate {
++            HitType::Input { .. } | HitType::TitleBar { .. } => HitType::Activate {
+                 is_tab_indicator: false,
+             },
+             HitType::Activate { .. } => self,
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/tests.rs b/src/layout/tests.rs
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -349,10 +349,12 @@
+     fn arbitrary_rules()(
+         focus_ring in arbitrary_focus_ring(),
+         border in arbitrary_border(),
++        title_bar in prop::option::of(any::<bool>()),
+     ) -> ResolvedWindowRules {
+         ResolvedWindowRules {
+             focus_ring,
+             border,
++            title_bar,
+             ..ResolvedWindowRules::default()
+         }
+     }
+@@ -3561,6 +3563,102 @@
+     assert!(scrolling.tiles().next().is_none());
+ }
+ 
++fn title_bar_window(id: usize) -> TestWindowParams {
++    let mut params = TestWindowParams::new(id);
++    params.rules = Some(ResolvedWindowRules {
++        title_bar: Some(true),
++        ..ResolvedWindowRules::default()
++    });
++    params
++}
++
++fn title_bar_options(dwindle: bool) -> Options {
++    Options {
++        layout: niri_config::Layout {
++            title_bars: true,
++            dwindle,
++            ..Default::default()
++        },
++        ..Default::default()
++    }
++}
++
++#[test]
++fn title_bar_on_floating_window_only() {
++    let ops = [
++        Op::AddOutput(1),
++        Op::AddWindow {
++            params: title_bar_window(1),
++        },
++    ];
++    let mut layout = check_ops_with_options(title_bar_options(false), ops);
++
++    // In the row: no bar.
++    let ws = layout.active_workspace().unwrap();
++    let tile = ws.scrolling().tiles().next().unwrap();
++    assert_eq!(tile.title_bar_height(), 0.);
++    assert_eq!(tile.window_loc().y, 0.);
++
++    // Floating: a bar above the window, which keeps its size.
++    check_ops_on_layout(&mut layout, [Op::ToggleWindowFloating { id: None }]);
++    let ws = layout.active_workspace().unwrap();
++    let tile = ws.floating().tiles().next().unwrap();
++    let bar = crate::ui::title_bar::HEIGHT;
++    assert_eq!(tile.title_bar_height(), bar);
++    assert_eq!(tile.window_loc().y, bar);
++    assert_eq!(tile.tile_size().h, tile.window_size().h + bar);
++
++    // Zoomed: still a bar, and the window and bar fill the area together.
++    check_ops_on_layout(&mut layout, [Op::MaximizeWindowToEdges { id: None }]);
++    let ws = layout.active_workspace().unwrap();
++    let tile = ws.scrolling().tiles().next().unwrap();
++    assert_eq!(tile.title_bar_height(), bar);
++    let requested = tile.window().requested_size().unwrap();
++    assert_eq!(f64::from(requested.h) + bar, ws.scrolling().parent_area().size.h);
++
++    // Back to floating, then full screen: none.
++    check_ops_on_layout(&mut layout, [Op::MaximizeWindowToEdges { id: None }]);
++    let ws = layout.active_workspace().unwrap();
++    assert_eq!(ws.floating().tiles().next().unwrap().title_bar_height(), bar);
++    check_ops_on_layout(&mut layout, [Op::FullscreenWindow(1)]);
++    let ws = layout.active_workspace().unwrap();
++    let tile = ws.tiles().next().unwrap();
++    assert_eq!(tile.title_bar_height(), 0.);
++
++    // Back from full screen: floating with a bar again.
++    check_ops_on_layout(&mut layout, [Op::FullscreenWindow(1)]);
++    let ws = layout.active_workspace().unwrap();
++    assert_eq!(ws.floating().tiles().next().unwrap().title_bar_height(), bar);
++}
++
++#[test]
++fn title_bar_not_on_tiling_window() {
++    let ops = [
++        Op::AddOutput(1),
++        Op::AddWindow {
++            params: title_bar_window(1),
++        },
++    ];
++    let mut layout = check_ops_with_options(title_bar_options(true), ops);
++
++    // Tiling (namiOS's): no bar.
++    let ws = layout.active_workspace().unwrap();
++    let tile = ws.floating().tiles().next().unwrap();
++    assert_eq!(tile.title_bar_height(), 0.);
++
++    // Floated: a bar.
++    check_ops_on_layout(&mut layout, [Op::ToggleWindowFloating { id: None }]);
++    let ws = layout.active_workspace().unwrap();
++    let tile = ws.floating().tiles().next().unwrap();
++    assert_eq!(tile.title_bar_height(), crate::ui::title_bar::HEIGHT);
++
++    // Tiling again: none.
++    check_ops_on_layout(&mut layout, [Op::ToggleWindowFloating { id: None }]);
++    let ws = layout.active_workspace().unwrap();
++    let tile = ws.floating().tiles().next().unwrap();
++    assert_eq!(tile.title_bar_height(), 0.);
++}
++
+ #[test]
+ fn unmaximize_during_fullscreen_does_not_float() {
+     let ops = [
+@@ -3897,6 +3995,7 @@
+         always_center_single_column in prop::option::of(any::<bool>().prop_map(Flag)),
+         empty_workspace_above_first in prop::option::of(any::<bool>().prop_map(Flag)),
+         dwindle in prop::option::of(any::<bool>().prop_map(Flag)),
++        title_bars in prop::option::of(any::<bool>().prop_map(Flag)),
+     ) -> niri_config::LayoutPart {
+         niri_config::LayoutPart {
+             gaps,
+@@ -3909,6 +4008,7 @@
+             shadow,
+             tab_indicator,
+             dwindle,
++            title_bars,
+             ..Default::default()
+         }
+     }
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/tile.rs b/src/layout/tile.rs
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -28,8 +28,10 @@
+ use crate::render_helpers::shadow::ShadowRenderElement;
+ use crate::render_helpers::snapshot::RenderSnapshot;
+ use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
++use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
+ use crate::render_helpers::xray::{Xray, XrayPos};
+ use crate::render_helpers::{RenderCtx, RenderTarget};
++use crate::ui::title_bar::{self, TitleBar, TitleBarPart};
+ use crate::utils::transaction::Transaction;
+ use crate::utils::{
+     baba_is_float_offset, round_logical_in_physical, round_logical_in_physical_max1,
+@@ -130,6 +132,16 @@
+ 
+     /// Configurable properties of the layout.
+     pub(super) options: Rc<Options>,
++
++    /// The title bar niri draws on it (namiOS's), as last drawn.
++    title_bar: TitleBar,
++
++    /// Whether it may have a title bar: it floats, and doesn't tile in namiOS's Tiling. The space
++    /// it's in says.
++    pub(super) title_bar_allowed: bool,
++
++    /// Whether it's drawn as active.
++    is_active: bool,
+ }
+ 
+ niri_render_elements! {
+@@ -145,6 +157,7 @@
+         Offscreen = OffscreenRenderElement,
+         ExtraDamage = ExtraDamage,
+         BackgroundEffect = BackgroundEffectElement,
++        TitleBar = PrimaryGpuTextureRenderElement,
+     }
+ }
+ 
+@@ -228,6 +241,9 @@
+             scale,
+             clock,
+             options,
++            title_bar: TitleBar::default(),
++            title_bar_allowed: false,
++            is_active: false,
+         }
+     }
+ 
+@@ -303,6 +319,9 @@
+                     tile_size.w += width * 2.;
+                     tile_size.h += width * 2.;
+                 }
++                if !prev_sizing_mode.is_fullscreen() {
++                    tile_size.h += self.title_bar_height_nonfullscreen();
++                }
+ 
+                 tile_size.w = tile_size_from.w + (tile_size.w - tile_size_from.w) * val;
+                 tile_size.h = tile_size_from.h + (tile_size.h - tile_size_from.h) * val;
+@@ -342,6 +361,9 @@
+                     tile_size.w += width * 2.;
+                     tile_size.h += width * 2.;
+                 }
++                if !prev_sizing_mode.is_fullscreen() {
++                    tile_size.h += self.title_bar_height_nonfullscreen();
++                }
+ 
+                 let fullscreen_from = if prev_sizing_mode.is_fullscreen() {
+                     1.
+@@ -420,12 +442,55 @@
+ 
+         let window_size = self.window_size();
+         let radius = self
+-            .window
+-            .geometry_corner_radius()
++            .window_corner_radius()
+             .fit_to(window_size.w as f32, window_size.h as f32);
+         self.rounded_corner_damage.set_corner_radius(radius);
+     }
+ 
++    /// The title bar's height, when it has one, as it would be when not full screen.
++    pub fn title_bar_height_nonfullscreen(&self) -> f64 {
++        if !self.options.layout.title_bars || !self.title_bar_allowed {
++            return 0.;
++        }
++        if self.window.is_windowed_fullscreen() {
++            return 0.;
++        }
++        let wants = self
++            .window
++            .rules()
++            .title_bar
++            .unwrap_or_else(|| self.window.has_ssd());
++        if !wants {
++            return 0.;
++        }
++        round_logical_in_physical(self.scale, title_bar::HEIGHT)
++    }
++
++    /// The title bar's height (zero when there's none).
++    pub fn title_bar_height(&self) -> f64 {
++        if self.sizing_mode.is_fullscreen() {
++            return 0.;
++        }
++        self.title_bar_height_nonfullscreen()
++    }
++
++    /// The window's own corners: with a title bar, its top ones are the bar's.
++    fn window_corner_radius(&self) -> CornerRadius {
++        let mut radius = self.window.geometry_corner_radius();
++        if self.title_bar_height() > 0. {
++            radius.top_left = 0.;
++            radius.top_right = 0.;
++        }
++        radius
++    }
++
++    /// Where the title bar is within the tile (zero-sized when there's none).
++    fn title_bar_rect(&self) -> Rectangle<f64, Logical> {
++        let height = self.title_bar_height();
++        let loc = self.window_loc() - Point::from((0., height));
++        Rectangle::new(loc, Size::from((self.animated_window_size().w, height)))
++    }
++
+     pub fn advance_animations(&mut self) {
+         if let Some(open) = &mut self.open_animation {
+             if open.is_done() {
+@@ -473,6 +538,7 @@
+     }
+ 
+     pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
++        self.is_active = is_active;
+         let rules = self.window.rules();
+         let animated_tile_size = self.animated_tile_size();
+         let expanded_progress = self.expanded_progress();
+@@ -767,8 +833,11 @@
+         //   the tile size matches the window.
+         // - During animations, the window remains centered within the tile; this is important for
+         //   the to/from fullscreen animation.
++        //
++        // A title bar is above the window, and it's centred in what's below.
++        let bar = self.title_bar_height();
+         loc.x += (target_size.w - window_size.w) / 2.;
+-        loc.y += (target_size.h - window_size.h) / 2.;
++        loc.y += bar + (target_size.h - bar - window_size.h) / 2.;
+ 
+         // Round to physical pixels.
+         loc = loc
+@@ -793,6 +862,7 @@
+             size.w += width * 2.;
+             size.h += width * 2.;
+         }
++        size.h += self.title_bar_height();
+ 
+         size
+     }
+@@ -812,6 +882,7 @@
+             size.w += width * 2.;
+             size.h += width * 2.;
+         }
++        size.h += self.title_bar_height();
+ 
+         size
+     }
+@@ -901,6 +972,19 @@
+         let offset = self.bob_offset();
+         let point = point - offset;
+ 
++        let bar = self.title_bar_rect();
++        if bar.size.h > 0. && bar.contains(point) {
++            let part = title_bar::part_at(point - bar.loc);
++            return Some(HitType::TitleBar { part });
++        }
++        // Just outside one with a title bar, its edges resize it.
++        if bar.size.h > 0. && self.sizing_mode.is_normal() {
++            if let Some(edges) = title_bar::edges_at(point, self.tile_size()) {
++                let part = TitleBarPart::Edge(edges);
++                return Some(HitType::TitleBar { part });
++            }
++        }
++
+         if self.is_in_input_region(point) {
+             let win_pos = self.buf_loc() + offset;
+             Some(HitType::Input { win_pos })
+@@ -925,6 +1009,7 @@
+             size.w = f64::max(1., size.w - width * 2.);
+             size.h = f64::max(1., size.h - width * 2.);
+         }
++        size.h = f64::max(1., size.h - self.title_bar_height_nonfullscreen());
+ 
+         // The size request has to be i32 unfortunately, due to Wayland. We floor here instead of
+         // round to avoid situations where proportionally-sized columns don't fit on the screen
+@@ -946,6 +1031,7 @@
+     }
+ 
+     pub fn tile_height_for_window_height(&self, size: f64) -> f64 {
++        let size = size + self.title_bar_height_nonfullscreen();
+         if self.border.is_off() {
+             size
+         } else {
+@@ -962,6 +1048,7 @@
+     }
+ 
+     pub fn window_height_for_tile_height(&self, size: f64) -> f64 {
++        let size = size - self.title_bar_height_nonfullscreen();
+         if self.border.is_off() {
+             size
+         } else {
+@@ -971,10 +1058,11 @@
+ 
+     pub fn request_maximized(
+         &mut self,
+-        size: Size<f64, Logical>,
++        mut size: Size<f64, Logical>,
+         animate: bool,
+         transaction: Option<Transaction>,
+     ) {
++        size.h = f64::max(1., size.h - self.title_bar_height_nonfullscreen());
+         self.window.request_size(
+             size.to_i32_round(),
+             SizingMode::Maximized,
+@@ -1005,6 +1093,7 @@
+             size.w += width * 2.;
+             size.h += width * 2.;
+         }
++        size.h += self.title_bar_height_nonfullscreen();
+ 
+         size
+     }
+@@ -1023,6 +1112,9 @@
+                 size.h += width * 2.;
+             }
+         }
++        if size.h > 0. {
++            size.h += self.title_bar_height_nonfullscreen();
++        }
+ 
+         size
+     }
+@@ -1086,8 +1178,7 @@
+         // that submit a full-sized buffer before acking the fullscreen state (Firefox).
+         let clip_to_geometry = fullscreen_progress < 1. && rules.clip_to_geometry == Some(true);
+         let radius = self
+-            .window
+-            .geometry_corner_radius()
++            .window_corner_radius()
+             .scaled_by(1. - expanded_progress as f32);
+ 
+         // Popups go on top, whether it's resize or not.
+@@ -1254,6 +1345,30 @@
+                 });
+         }
+ 
++        // The title bar, under the window (it fills behind the window's top corners).
++        let bar = self.title_bar_rect();
++        if bar.size.h > 0. {
++            let corner = self
++                .window
++                .geometry_corner_radius()
++                .scaled_by(1. - expanded_progress as f32)
++                .fit_to(bar.size.w as f32, (bar.size.h + window_size.h) as f32);
++            let elem = self.title_bar.render(
++                ctx.renderer.as_gles_renderer(),
++                location + bar.loc,
++                bar.size.w,
++                self.scale,
++                f64::from(corner.top_left),
++                self.window.title(),
++                self.is_active,
++                self.window.title_bar_hover(),
++                win_alpha,
++            );
++            if let Some(elem) = elem {
++                push(elem.into());
++            }
++        }
++
+         if fullscreen_progress > 0. {
+             let alpha = fullscreen_progress as f32;
+ 
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/workspace.rs b/src/layout/workspace.rs
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -1366,9 +1366,19 @@
+         if self.floating.has_window(window) {
+             if maximize {
+                 restore_to_floating = true;
++                // A window that floats keeps its title bar as it's zoomed.
++                let floats = !self.floating.is_tiled(window);
+                 // Tiling: its place is kept for it.
+                 self.floating.keep_place(window);
+                 self.move_window_between_spaces(Some(window));
++                if let Some(tile) = self
++                    .scrolling
++                    .tiles_mut()
++                    .find(|tile| tile.window().id() == window)
++                {
++                    tile.title_bar_allowed = floats;
++                }
++                self.scrolling.update_window(window, None);
+             } else {
+                 // Floating windows are never maximized, so this is an unmaximize request for an
+                 // already unmaximized window.
+@@ -1459,7 +1469,9 @@
+             .map(|(_, pos, _)| pos);
+ 
+         if self.floating.has_window(&id) {
+-            let removed = self.floating.remove_tile(&id);
++            let mut removed = self.floating.remove_tile(&id);
++            // It doesn't float now: no title bar (one that's maximized gets it back).
++            removed.tile.title_bar_allowed = false;
+             // FIXME: compute closest pos?
+             self.scrolling.add_tile(
+                 None,
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/main.rs b/src/main.rs
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -228,6 +228,10 @@
+     #[cfg(feature = "dbus")]
+     dbus::DBusServers::start(&mut state, cli.session);
+ 
++    // namiOS's title bars, light or dark as the desktop is.
++    #[cfg(feature = "dbus")]
++    state.niri.follow_color_scheme();
++
+     #[cfg(feature = "dbus")]
+     if cli.session {
+         state.niri.a11y.start();
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/niri.rs b/src/niri.rs
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -171,6 +171,7 @@
+ use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
+ use crate::ui::screen_transition::{self, ScreenTransition};
+ use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
++use crate::ui::title_bar::TitleBarPart;
+ use crate::utils::transaction::Transaction;
+ use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
+ use crate::utils::spawning::{CHILD_DISPLAY, CHILD_ENV};
+@@ -873,6 +874,7 @@
+                 time: get_monotonic_time().as_millis() as u32,
+             },
+         );
++        self.niri.update_title_bar_hover();
+         pointer.frame(self);
+ 
+         self.niri.maybe_activate_pointer_constraint();
+@@ -1116,6 +1118,7 @@
+                 time: get_monotonic_time().as_millis() as u32,
+             },
+         );
++        self.niri.update_title_bar_hover();
+ 
+         self.niri.maybe_activate_pointer_constraint();
+ 
+@@ -2667,7 +2670,8 @@
+         let config = self.config.borrow();
+         let data = Arc::new(ClientState {
+             compositor_state: Default::default(),
+-            can_view_decoration_globals: config.prefer_no_csd,
++            // (With namiOS's title bars, a window may ask for them.)
++            can_view_decoration_globals: config.prefer_no_csd || config.layout.title_bars,
+             primary_selection_disabled: config.clipboard.disable_primary,
+             restricted,
+             credentials_unknown,
+@@ -6197,6 +6201,60 @@
+         }
+     }
+ 
++    /// The title bar button the pointer is over (namiOS's title bars) shows it.
++    pub fn update_title_bar_hover(&mut self) {
++        let hover = match &self.pointer_contents.window {
++            Some((window, HitType::TitleBar { part })) if *part != TitleBarPart::Bar => {
++                Some((window.clone(), *part))
++            }
++            _ => None,
++        };
++        let mut changed = false;
++        let mut was_edge = false;
++        for (_, mapped) in self.layout.windows() {
++            let part = hover
++                .as_ref()
++                .filter(|(window, _)| *window == mapped.window)
++                .map(|(_, part)| *part);
++            was_edge |= matches!(mapped.title_bar_hover(), Some(TitleBarPart::Edge(_)));
++            changed |= mapped.set_title_bar_hover(part);
++        }
++        // Just outside a window with one, the pointer says it resizes there.
++        if let Some((_, TitleBarPart::Edge(edges))) = hover {
++            self.cursor_manager
++                .set_cursor_image(CursorImageStatus::Named(edges.cursor_icon()));
++        } else if was_edge && !self.seat.get_pointer().unwrap().is_grabbed() {
++            self.cursor_manager
++                .set_cursor_image(CursorImageStatus::default_named());
++        }
++        if changed {
++            // FIXME: granular.
++            self.queue_redraw_all();
++        }
++    }
++
++    /// Follows the desktop's light and dark, for the title bars.
++    #[cfg(feature = "dbus")]
++    pub fn follow_color_scheme(&mut self) {
++        let (to_niri, from_portal) = calloop::channel::channel();
++        let res = self
++            .event_loop
++            .insert_source(from_portal, |event, _, state| {
++                if let calloop::channel::Event::Msg(dark) = event {
++                    if crate::ui::title_bar::set_dark(dark) {
++                        state.niri.queue_redraw_all();
++                    }
++                }
++            });
++        if let Err(err) = res {
++            warn!("error following the color scheme: {err:?}");
++            return;
++        }
++        crate::ui::title_bar::follow_color_scheme(move |dark| {
++            let _ = to_niri.send(dark);
++        });
++    }
++
+     pub fn handle_focus_follows_mouse(&mut self, new_focus: &PointContents) {
+         let Some(ffm) = self.config.borrow().input.focus_follows_mouse.filter(|f| f.off != Some(true)) else {
+             return;
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/ui/mod.rs b/src/ui/mod.rs
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -4,3 +4,4 @@
+ pub mod mru;
+ pub mod screen_transition;
+ pub mod screenshot_ui;
++pub mod title_bar;
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/ui/title_bar.rs b/src/ui/title_bar.rs
+--- a/src/ui/title_bar.rs
++++ b/src/ui/title_bar.rs
+@@ -0,0 +1,429 @@
++//! namiOS's title bars: for a window that floats and doesn't draw its own (it asked for
++//! server-side decorations, or a window rule says so), a small bar on its top with namiOS's
++//! three buttons on the left (close, minimize, zoom), and its title in the middle.
++//!
++//! The buttons are the same as those namiOS gives GTK's title bars (namios-windows): 14px
++//! circles in slate, each a darker slate on hover (close too), fainter when the window isn't
++//! focused; with the pointer over any of them, each shows its mark (×, −, +).
++//! The bar is light or dark as the desktop is (the portal's color-scheme).
++
++use std::cell::RefCell;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++use pangocairo::cairo::{self, ImageSurface};
++use pangocairo::pango::{EllipsizeMode, FontDescription};
++use smithay::backend::renderer::element::Kind;
++use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
++use smithay::reexports::gbm::Format as Fourcc;
++use smithay::utils::{Logical, Point, Size, Transform};
++
++use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
++use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
++use crate::utils::ResizeEdge;
++
++/// The bar's height, in logical pixels.
++pub const HEIGHT: f64 = 28.;
++/// A button's diameter: each is a circle.
++const BUTTON: f64 = 14.;
++/// Between two buttons.
++const GAP: f64 = 6.;
++/// From the bar's left edge to the first button.
++const LEFT: f64 = 10.;
++/// What's around a button that still clicks it.
++const SLACK: f64 = 3.;
++const FONT: &str = "Geist Medium 13px";
++
++/// Whether the desktop is dark now.
++static DARK: AtomicBool = AtomicBool::new(false);
++
++pub fn is_dark() -> bool {
++    DARK.load(Ordering::Relaxed)
++}
++
++/// Sets dark or light; true if that's a change.
++pub fn set_dark(dark: bool) -> bool {
++    DARK.swap(dark, Ordering::Relaxed) != dark
++}
++
++/// Around a window with a title bar, how far out its edges resize it (it has no edges of its own
++/// to drag, as a window that draws its own title bar has).
++pub const EDGE: f64 = 6.;
++/// How far along an edge from a corner the corner resizes.
++const CORNER: f64 = 16.;
++
++/// A part of a title bar.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TitleBarPart {
++    Close,
++    Minimize,
++    Zoom,
++    /// The rest: it drags the window, and a double click zooms it.
++    Bar,
++    /// Just outside the window: dragged, it resizes the window.
++    Edge(ResizeEdge),
++}
++
++/// The edges to resize by, at a point just outside a window `size` big (None inside it).
++pub fn edges_at(point: Point<f64, Logical>, size: Size<f64, Logical>) -> Option<ResizeEdge> {
++    let inside = point.x >= 0. && point.y >= 0. && point.x < size.w && point.y < size.h;
++    let near = point.x >= -EDGE
++        && point.y >= -EDGE
++        && point.x < size.w + EDGE
++        && point.y < size.h + EDGE;
++    if inside || !near {
++        return None;
++    }
++    let mut edges = ResizeEdge::empty();
++    if point.x < 0. {
++        edges |= ResizeEdge::LEFT;
++    } else if point.x >= size.w {
++        edges |= ResizeEdge::RIGHT;
++    }
++    if point.y < 0. {
++        edges |= ResizeEdge::TOP;
++    } else if point.y >= size.h {
++        edges |= ResizeEdge::BOTTOM;
++    }
++    // Near a corner, both ways.
++    if point.x < CORNER {
++        edges |= ResizeEdge::LEFT;
++    } else if point.x >= size.w - CORNER {
++        edges |= ResizeEdge::RIGHT;
++    }
++    if point.y < CORNER {
++        edges |= ResizeEdge::TOP;
++    } else if point.y >= size.h - CORNER {
++        edges |= ResizeEdge::BOTTOM;
++    }
++    (!edges.is_empty()).then_some(edges)
++}
++
++const BUTTONS: [TitleBarPart; 3] = [TitleBarPart::Close, TitleBarPart::Minimize, TitleBarPart::Zoom];
++
++fn button_x(i: usize) -> f64 {
++    LEFT + i as f64 * (BUTTON + GAP)
++}
++
++/// Which part of a bar is at a point within it.
++pub fn part_at(point: Point<f64, Logical>) -> TitleBarPart {
++    let top = (HEIGHT - BUTTON) / 2.;
++    if point.y >= top - SLACK && point.y < top + BUTTON + SLACK {
++        for (i, part) in BUTTONS.into_iter().enumerate() {
++            let x = button_x(i);
++            if point.x >= x - SLACK && point.x < x + BUTTON + SLACK {
++                return part;
++            }
++        }
++    }
++    TitleBarPart::Bar
++}
++
++/// How a bar looks now: when it changes, it's drawn again.
++#[derive(Debug, Clone, PartialEq)]
++struct Look {
++    size: Size<i32, smithay::utils::Physical>,
++    scale: f64,
++    radius: f64,
++    title: String,
++    focused: bool,
++    hover: Option<TitleBarPart>,
++    dark: bool,
++}
++
++/// A window's bar, kept as drawn.
++#[derive(Debug, Default)]
++pub struct TitleBar {
++    drawn: RefCell<Option<(Look, Option<TextureBuffer<GlesTexture>>)>>,
++}
++
++impl TitleBar {
++    /// The bar, `width` wide, at `location`. Its top corners round by `radius`, and it fills the
++    /// window's top corners under it as far, so that a window rounding its own shows none of
++    /// what's behind there.
++    #[allow(clippy::too_many_arguments)]
++    pub fn render(
++        &self,
++        renderer: &mut GlesRenderer,
++        location: Point<f64, Logical>,
++        width: f64,
++        scale: f64,
++        radius: f64,
++        title: String,
++        focused: bool,
++        hover: Option<TitleBarPart>,
++        alpha: f32,
++    ) -> Option<PrimaryGpuTextureRenderElement> {
++        let radius = radius.clamp(0., HEIGHT);
++        let size = Size::<f64, Logical>::from((width, HEIGHT + radius))
++            .to_physical_precise_round(scale);
++        if size.w <= 0 || size.h <= 0 {
++            return None;
++        }
++        let look = Look {
++            size,
++            scale,
++            radius,
++            title,
++            focused,
++            hover,
++            dark: is_dark(),
++        };
++
++        let mut drawn = self.drawn.borrow_mut();
++        if drawn.as_ref().is_none_or(|(l, _)| *l != look) {
++            let buffer = draw(renderer, &look)
++                .map_err(|err| warn!("error drawing a title bar: {err:?}"))
++                .ok();
++            *drawn = Some((look, buffer));
++        }
++        let buffer = drawn.as_ref()?.1.clone()?;
++
++        let elem = TextureRenderElement::from_texture_buffer(
++            buffer,
++            location,
++            alpha,
++            None,
++            None,
++            Kind::Unspecified,
++        );
++        Some(PrimaryGpuTextureRenderElement(elem))
++    }
++}
++
++fn rgba(c: u32, a: f64) -> (f64, f64, f64, f64) {
++    (
++        f64::from((c >> 16) & 255) / 255.,
++        f64::from((c >> 8) & 255) / 255.,
++        f64::from(c & 255) / 255.,
++        a,
++    )
++}
++
++fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, top: f64, bottom: f64) {
++    use std::f64::consts::PI;
++    cr.new_sub_path();
++    cr.arc(x + w - top, y + top, top, -PI / 2., 0.);
++    cr.arc(x + w - bottom, y + h - bottom, bottom, 0., PI / 2.);
++    cr.arc(x + bottom, y + h - bottom, bottom, PI / 2., PI);
++    cr.arc(x + top, y + top, top, PI, 3. * PI / 2.);
++    cr.close_path();
++}
++
++/// Each button's hover colour, close's as minimize's and zoom's.
++const SLATE_HOVER: u32 = 0x45577a;
++/// The other buttons while the pointer is over one.
++const SLATE_LIGHT: u32 = 0x9aa3b5;
++/// The marks: dark slate on the light slate, light on the darker slate.
++const DARK_MARK: u32 = 0x1d2330;
++const LIGHT_MARK: u32 = 0xf4f5f8;
++
++/// A button's mark on the circle `side` across whose top-left is (x, y), in the texture's pixels:
++/// × for close, − for minimize, + for zoom. The same as namios-icons' (GTK's and Firefox's) and
++/// namiOS's own apps': in a 14px circle, bars 8 long and 2 thick across its middle, and × two
++/// such 2 thick, their ends 6 apart each way. The bars on whole pixels, so they're crisp: as many
++/// across as leave the same on each side (at 1×, 3 then 8 then 3).
++fn draw_mark(
++    cr: &cairo::Context,
++    part: TitleBarPart,
++    x: f64,
++    y: f64,
++    side: f64,
++    colour: u32,
++) -> anyhow::Result<()> {
++    let (r, g, b, a) = rgba(colour, 1.);
++    cr.set_source_rgba(r, g, b, a);
++    let s = side / BUTTON;
++    // (The whole number nearest v that leaves as much of the circle on each side of it.)
++    let even = |v: f64| {
++        let n = v.round().max(1.);
++        if (side - n) % 2. == 0. { n } else if v >= n { n + 1. } else { n - 1. }
++    };
++    let (long, thick) = (even(8. * s), even(2. * s));
++    let (cx, cy) = (x + side / 2., y + side / 2.);
++    let across = |cr: &cairo::Context| cr.rectangle(cx - long / 2., cy - thick / 2., long, thick);
++    let down = |cr: &cairo::Context| cr.rectangle(cx - thick / 2., cy - long / 2., thick, long);
++    match part {
++        TitleBarPart::Close => {
++            let (long, thick) = (6. * std::f64::consts::SQRT_2 * s, 2. * s);
++            for turn in [1., -1.] {
++                cr.save()?;
++                cr.translate(cx, cy);
++                cr.rotate(turn * std::f64::consts::FRAC_PI_4);
++                cr.rectangle(-long / 2., -thick / 2., long, thick);
++                cr.restore()?;
++                cr.fill()?;
++            }
++        }
++        TitleBarPart::Minimize => {
++            across(cr);
++            cr.fill()?;
++        }
++        TitleBarPart::Zoom => {
++            across(cr);
++            down(cr);
++            cr.fill()?;
++        }
++        _ => (),
++    }
++    Ok(())
++}
++
++fn draw(renderer: &mut GlesRenderer, look: &Look) -> anyhow::Result<TextureBuffer<GlesTexture>> {
++    let _span = tracy_client::span!("title_bar::draw");
++
++    // namiOS's colours (its theme's panel, ground, line and muted), light and dark.
++    let (panel, ground, line, muted) = if look.dark {
++        (0x191d26, 0x13161d, 0x2a3040, 0x9aa2b2)
++    } else {
++        (0xffffff, 0xfafafa, 0xe4e4e7, 0x71717a)
++    };
++    let background = if look.focused { panel } else { ground };
++
++    let s = look.scale;
++    let (w, h) = (look.size.w, look.size.h);
++    let surface = ImageSurface::create(cairo::Format::ARgb32, w, h)?;
++    let cr = cairo::Context::new(&surface)?;
++    let (wf, bar) = (f64::from(w), (HEIGHT * s).round());
++    let radius = look.radius * s;
++
++    // The bar, and under the window's top corners.
++    let (r, g, b, a) = rgba(background, 1.);
++    cr.set_source_rgba(r, g, b, a);
++    rounded_rect(&cr, 0., 0., wf, bar, radius, 0.);
++    cr.fill()?;
++    if radius > 0. {
++        cr.rectangle(0., bar, radius, f64::from(h) - bar);
++        cr.rectangle(wf - radius, bar, radius, f64::from(h) - bar);
++        cr.fill()?;
++    }
++    // A hairline between the bar and the window.
++    let (r, g, b, a) = rgba(line, if look.dark { 0.9 } else { 1. });
++    cr.set_source_rgba(r, g, b, a);
++    let hair = s.round().max(1.);
++    cr.rectangle(0., bar - hair, wf, hair);
++    cr.fill()?;
++
++    // The buttons. With the pointer over any of them, each shows what it does (×, −,
++    // +) and they're all solid: the one under the pointer in its hover colour, the others a light
++    // slate, so the marks read on light and dark alike.
++    let top = ((HEIGHT - BUTTON) / 2. * s).round();
++    let side = (BUTTON * s).round();
++    let group = matches!(
++        look.hover,
++        Some(TitleBarPart::Close | TitleBarPart::Minimize | TitleBarPart::Zoom)
++    );
++    for (i, part) in BUTTONS.into_iter().enumerate() {
++        let hovered = look.hover == Some(part);
++        let ((c, a), mark) = match () {
++            _ if hovered => ((SLATE_HOVER, 1.), LIGHT_MARK),
++            _ if group => ((SLATE_LIGHT, 1.), DARK_MARK),
++            _ if look.focused => ((0x64708a, 0.55), DARK_MARK),
++            _ => ((0x64708a, 0.25), DARK_MARK),
++        };
++        let (r, g, b, a) = rgba(c, a);
++        cr.set_source_rgba(r, g, b, a);
++        let x = (button_x(i) * s).round();
++        let half = side / 2.;
++        cr.arc(x + half, top + half, half, 0., 2. * std::f64::consts::PI);
++        cr.fill()?;
++
++        if group {
++            draw_mark(&cr, part, x, top, side, mark)?;
++        }
++    }
++
++    // The title, in the middle, cut short with an ellipsis if it doesn't fit beside the buttons.
++    if !look.title.is_empty() {
++        let mut font = FontDescription::from_string(FONT);
++        font.set_absolute_size(f64::from(font.size()) * s);
++        let layout = pangocairo::functions::create_layout(&cr);
++        layout.context().set_round_glyph_positions(false);
++        layout.set_font_description(Some(&font));
++        layout.set_ellipsize(EllipsizeMode::End);
++        layout.set_single_paragraph_mode(true);
++        layout.set_text(&look.title);
++
++        let clear = ((button_x(3) + 6.) * s).round();
++        let room = wf - clear * 2.;
++        if room > 8. * s {
++            layout.set_width((room * f64::from(pangocairo::pango::SCALE)) as i32);
++            let (tw, th) = layout.pixel_size();
++            let x = ((wf - f64::from(tw)) / 2.).max(clear).round();
++            let y = ((bar - f64::from(th)) / 2.).round();
++            let (r, g, b, a) = rgba(muted, if look.focused { 1. } else { 0.6 });
++            cr.set_source_rgba(r, g, b, a);
++            cr.move_to(x, y);
++            pangocairo::functions::show_layout(&cr, &layout);
++        }
++    }
++    drop(cr);
++
++    let data = surface.take_data().unwrap();
++    let buffer = TextureBuffer::from_memory(
++        renderer,
++        &data,
++        Fourcc::Argb8888,
++        (w, h),
++        false,
++        s,
++        Transform::Normal,
++        Vec::new(),
++    )?;
++    Ok(buffer)
++}
++
++/// Follows the desktop's light and dark (the portal's org.freedesktop.appearance color-scheme:
++/// 1 is dark), calling `changed` with each.
++#[cfg(feature = "dbus")]
++pub fn follow_color_scheme(changed: impl Fn(bool) + Send + 'static) {
++    use zbus::zvariant::OwnedValue;
++
++    fn dark_of(value: &OwnedValue) -> bool {
++        use zbus::zvariant::Value;
++        // ReadOne gives the value; a variant in a variant may come too.
++        match &**value {
++            Value::U32(v) => *v == 1,
++            Value::Value(inner) => matches!(**inner, Value::U32(1)),
++            _ => false,
++        }
++    }
++
++    let res = std::thread::Builder::new()
++        .name("Title Bar Colors".to_owned())
++        .spawn(move || {
++            // The portal may come after niri: try again for a while.
++            for _ in 0..60 {
++                let run = || -> anyhow::Result<()> {
++                    let conn = zbus::blocking::Connection::session()?;
++                    let proxy = zbus::blocking::Proxy::new(
++                        &conn,
++                        "org.freedesktop.portal.Desktop",
++                        "/org/freedesktop/portal/desktop",
++                        "org.freedesktop.portal.Settings",
++                    )?;
++                    let signals = proxy.receive_signal("SettingChanged")?;
++                    let now: OwnedValue = proxy
++                        .call("ReadOne", &("org.freedesktop.appearance", "color-scheme"))?;
++                    changed(dark_of(&now));
++                    for msg in signals {
++                        let Ok((ns, key, value)) =
++                            msg.body().deserialize::<(String, String, OwnedValue)>()
++                        else {
++                            continue;
++                        };
++                        if ns == "org.freedesktop.appearance" && key == "color-scheme" {
++                            changed(dark_of(&value));
++                        }
++                    }
++                    Ok(())
++                };
++                if let Err(err) = run() {
++                    debug!("title bars: no color-scheme from the portal yet: {err:?}");
++                }
++                std::thread::sleep(std::time::Duration::from_secs(5));
++            }
++        });
++    if let Err(err) = res {
++        warn!("error spawning a thread to follow the color scheme: {err:?}");
++    }
++}
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/window/mapped.rs b/src/window/mapped.rs
+--- a/src/window/mapped.rs
++++ b/src/window/mapped.rs
+@@ -39,6 +39,7 @@
+ };
+ use crate::render_helpers::xray::XrayPos;
+ use crate::render_helpers::{background_effect, BakedBuffer, RenderCtx, RenderTarget};
++use crate::ui::title_bar::TitleBarPart;
+ use crate::utils::id::IdCounter;
+ use crate::utils::transaction::Transaction;
+ use crate::utils::{
+@@ -138,6 +139,12 @@
+     /// Used for double-resize-click tracking.
+     last_interactive_resize_start: Cell<Option<(Duration, ResizeEdge)>>,
+ 
++    /// The part of its title bar (namiOS's) the pointer is over.
++    title_bar_hover: Cell<Option<TitleBarPart>>,
++
++    /// When its title bar was last pressed, for a double click.
++    last_title_bar_press: Cell<Option<Duration>>,
++
+     /// Whether this window is in windowed (fake) fullscreen.
+     ///
+     /// In this mode, the underlying window is told that it's fullscreen, while keeping it as
+@@ -305,6 +312,8 @@
+             pending_transactions: Vec::new(),
+             interactive_resize: None,
+             last_interactive_resize_start: Cell::new(None),
++            title_bar_hover: Cell::new(None),
++            last_title_bar_press: Cell::new(None),
+             is_windowed_fullscreen: false,
+             is_pending_windowed_fullscreen: false,
+             uncommitted_windowed_fullscreen: Vec::new(),
+@@ -503,6 +512,15 @@
+         &self.last_interactive_resize_start
+     }
+ 
++    /// Sets the part of its title bar the pointer is over; true if that's a change.
++    pub fn set_title_bar_hover(&self, part: Option<TitleBarPart>) -> bool {
++        self.title_bar_hover.replace(part) != part
++    }
++
++    pub fn last_title_bar_press(&self) -> &Cell<Option<Duration>> {
++        &self.last_title_bar_press
++    }
++
+     pub fn render_for_screen_cast<R: NiriRenderer>(
+         &self,
+         renderer: &mut R,
+@@ -1362,6 +1380,14 @@
+         self.toplevel().parent().as_ref() == Some(parent.toplevel().wl_surface())
+     }
+ 
++    fn title(&self) -> String {
++        with_toplevel_role(self.toplevel(), |role| role.title.clone()).unwrap_or_default()
++    }
++
++    fn title_bar_hover(&self) -> Option<TitleBarPart> {
++        self.title_bar_hover.get()
++    }
++
+     fn refresh(&self) {
+         self.window.refresh();
+     }
+diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/window/mod.rs b/src/window/mod.rs
+--- a/src/window/mod.rs
++++ b/src/window/mod.rs
+@@ -120,6 +120,10 @@
+     /// Override whether to set the Tiled xdg-toplevel state on the window.
+     pub tiled_state: Option<bool>,
+ 
++    /// Whether niri draws a title bar for the window (with `layout { title-bars; }`), whatever
++    /// decorations it asked for.
++    pub title_bar: Option<bool>,
++
+     /// Background effect configuration.
+     pub background_effect: BackgroundEffect,
+ 
+@@ -302,6 +306,9 @@
+                 if let Some(x) = rule.tiled_state {
+                     resolved.tiled_state = Some(x);
+                 }
++                if let Some(x) = rule.title_bar {
++                    resolved.title_bar = Some(x);
++                }
+ 
+                 resolved
+                     .background_effect

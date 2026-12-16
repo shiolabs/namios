@@ -1,0 +1,7 @@
+# Run by tests/vm-quick.sh tests/namios.
+"new apps: each person's session watches for an app a namiOS update adds":
+  run: systemctl --user is-enabled namios-new-apps.service namios-new-apps.path | tr '\n' ' '
+  expect: "^enabled enabled"
+"new apps: the script that says so is sound":
+  run: sh -n /etc/namios/new-apps && echo SOUND
+  expect: "SOUND"

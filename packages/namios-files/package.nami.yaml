@@ -1,0 +1,284 @@
+# Files on namiOS: Quick Look with Space, thumbnails, default apps per file type, Open in
+# Terminal and Share in the context menu, and full-text search.
+name: namios-files
+version: "1.0"
+source:
+  path: ./files
+# For the AppImage thumbnailer.
+deps:
+  - squashfs-tools
+  - librsvg
+  - coreutils
+install: |
+  mkdir -p $out/libexec $out/share/thumbnailers $out/share/mime/packages
+  path=$(dirname "$(command -v unsquashfs)"):$(dirname "$(command -v rsvg-convert)"):$(dirname "$(command -v od)")
+  sed "s|@path@|$path|" appimage-thumbnailer > $out/libexec/appimage-thumbnailer
+  chmod +x $out/libexec/appimage-thumbnailer
+  sed "s|@out@|$out|g" appimage.thumbnailer > $out/share/thumbnailers/appimage.thumbnailer
+  cp nami-files.xml $out/share/mime/packages/
+  # Sushi viewers (via GJS_PATH) and Sushi 51 plugins (linked per person by nami-quick-look).
+  # Media plays without GL: GTK's GL player broke the window's drawing and keys.
+  mkdir -p $out/share/nami-sushi
+  cp -r sushi/. $out/share/nami-sushi/
+packages:
+  - sushi
+  - gnome-font-viewer
+  - decibels
+  - nautilus-python
+  - localsearch
+  - tinysparql
+# Sushi before 51 loads viewers from here.
+env:
+  GJS_PATH: /run/current-system/sw/share/nami-sushi
+services:
+  - nami-files-places.service:
+      per-person: true
+  - nami-quick-look.service:
+      per-person: true
+settings:
+  org.gnome.nautilus.preferences:
+    # Also on remote and removable drives.
+    show-image-thumbnails: always
+files:
+  # Sidebar bookmarks for the XDG folders, written once for someone with no bookmarks file.
+  /etc/systemd/user/nami-files-places.service: |
+    [Unit]
+    Description=Your folders in Files' sidebar, for someone who has none yet
+    After=xdg-user-dirs.service
+    Before=graphical-session-pre.target
+    ConditionUser=!@system
+    ConditionPathExists=!%h/.config/gtk-3.0/bookmarks
+    [Service]
+    Type=oneshot
+    ExecStart=/run/current-system/sw/bin/sh /etc/namios/files-places.sh
+    [Install]
+    WantedBy=graphical-session-pre.target
+  /etc/namios/files-places.sh: |
+    xdg-user-dirs-update 2>/dev/null
+    f=$HOME/.config/gtk-3.0/bookmarks
+    [ -e "$f" ] && exit 0
+    mkdir -p "${f%/*}"
+    for d in DOCUMENTS DOWNLOAD PICTURES MUSIC VIDEOS; do
+      p=$(xdg-user-dir "$d")
+      # An unset folder resolves to $HOME.
+      [ -n "$p" ] && [ "$p" != "$HOME" ] && [ -d "$p" ] || continue
+      printf 'file://%s\n' "$(printf %s "$p" | sed 's/%/%25/g; s/ /%20/g')"
+    done > "$f.new" && mv "$f.new" "$f"
+  # Sushi 51 reads plugins only from its store folder and the person's, so ours are linked
+  # into theirs at each login; their own plugins are left alone.
+  /etc/systemd/user/nami-quick-look.service: |
+    [Unit]
+    Description=namiOS's Quick Look: Markdown, archives, code, videos and songs, each file at its size
+    Before=graphical-session-pre.target
+    ConditionUser=!@system
+    [Service]
+    Type=oneshot
+    # Stays active so an update that changes it restarts it.
+    RemainAfterExit=yes
+    ExecStart=/run/current-system/sw/bin/sh -c 'mkdir -p %h/.local/share/sushi/plugins-1 && ln -sf /run/current-system/sw/share/nami-sushi/plugins-1/nami-*.js %h/.local/share/sushi/plugins-1/'
+    [Install]
+    WantedBy=graphical-session-pre.target
+  # LocalSearch waits for a GNOME session variable that niri's session never sets.
+  /etc/systemd/user/localsearch-3.service.d/nami.conf: |
+    [Unit]
+    ConditionEnvironment=
+    ConditionUser=!@system
+  # System defaults; ~/.config/mimeapps.list wins. Scripts open as text, or a .py would run
+  # as a program. Tarballs go to nami-install-app first (other-linuxes-desktop), which
+  # offers an app inside or unpacks plain files.
+  /etc/xdg/mimeapps.list: |
+    [Default Applications]
+    inode/directory=org.gnome.Nautilus.desktop
+    image/png=org.gnome.Loupe.desktop
+    image/jpeg=org.gnome.Loupe.desktop
+    image/gif=org.gnome.Loupe.desktop
+    image/webp=org.gnome.Loupe.desktop
+    image/bmp=org.gnome.Loupe.desktop
+    image/tiff=org.gnome.Loupe.desktop
+    image/svg+xml=org.gnome.Loupe.desktop
+    image/heic=org.gnome.Loupe.desktop
+    image/heif=org.gnome.Loupe.desktop
+    image/avif=org.gnome.Loupe.desktop
+    image/jxl=org.gnome.Loupe.desktop
+    image/vnd.microsoft.icon=org.gnome.Loupe.desktop
+    image/x-icon=org.gnome.Loupe.desktop
+    application/pdf=org.gnome.Papers.desktop
+    application/postscript=org.gnome.Papers.desktop
+    video/mp4=org.gnome.Showtime.desktop
+    video/webm=org.gnome.Showtime.desktop
+    video/x-matroska=org.gnome.Showtime.desktop
+    video/quicktime=org.gnome.Showtime.desktop
+    video/x-msvideo=org.gnome.Showtime.desktop
+    video/mpeg=org.gnome.Showtime.desktop
+    video/ogg=org.gnome.Showtime.desktop
+    video/x-ogm+ogg=org.gnome.Showtime.desktop
+    video/3gpp=org.gnome.Showtime.desktop
+    video/x-flv=org.gnome.Showtime.desktop
+    audio/mpeg=org.gnome.Decibels.desktop
+    audio/flac=org.gnome.Decibels.desktop
+    audio/ogg=org.gnome.Decibels.desktop
+    audio/x-vorbis+ogg=org.gnome.Decibels.desktop
+    audio/x-opus+ogg=org.gnome.Decibels.desktop
+    audio/opus=org.gnome.Decibels.desktop
+    audio/wav=org.gnome.Decibels.desktop
+    audio/x-wav=org.gnome.Decibels.desktop
+    audio/mp4=org.gnome.Decibels.desktop
+    audio/x-m4a=org.gnome.Decibels.desktop
+    audio/aac=org.gnome.Decibels.desktop
+    audio/webm=org.gnome.Decibels.desktop
+    text/plain=org.gnome.TextEditor.desktop
+    text/markdown=org.gnome.TextEditor.desktop
+    text/x-nami=org.gnome.TextEditor.desktop
+    application/yaml=org.gnome.TextEditor.desktop
+    application/json=org.gnome.TextEditor.desktop
+    application/xml=org.gnome.TextEditor.desktop
+    application/toml=org.gnome.TextEditor.desktop
+    text/csv=org.gnome.TextEditor.desktop
+    text/x-log=org.gnome.TextEditor.desktop
+    text/x-csrc=org.gnome.TextEditor.desktop
+    text/x-chdr=org.gnome.TextEditor.desktop
+    text/x-c++src=org.gnome.TextEditor.desktop
+    text/rust=org.gnome.TextEditor.desktop
+    text/x-go=org.gnome.TextEditor.desktop
+    text/javascript=org.gnome.TextEditor.desktop
+    text/css=org.gnome.TextEditor.desktop
+    text/x-python=org.gnome.TextEditor.desktop
+    text/x-python3=org.gnome.TextEditor.desktop
+    text/x-shellscript=org.gnome.TextEditor.desktop
+    application/x-shellscript=org.gnome.TextEditor.desktop
+    application/x-perl=org.gnome.TextEditor.desktop
+    application/x-ruby=org.gnome.TextEditor.desktop
+    text/x-lua=org.gnome.TextEditor.desktop
+    text/x-awk=org.gnome.TextEditor.desktop
+    text/x-sed=org.gnome.TextEditor.desktop
+    text/x-csh=org.gnome.TextEditor.desktop
+    text/x-vala=org.gnome.TextEditor.desktop
+    application/typescript=org.gnome.TextEditor.desktop
+    application/x-fishscript=org.gnome.TextEditor.desktop
+    application/x-nuscript=org.gnome.TextEditor.desktop
+    application/zip=org.gnome.Nautilus.desktop
+    application/x-tar=org.gnome.Nautilus.desktop
+    application/x-compressed-tar=nami-install-app.desktop;org.gnome.Nautilus.desktop;
+    application/x-bzip2-compressed-tar=org.gnome.Nautilus.desktop
+    application/x-xz-compressed-tar=nami-install-app.desktop;org.gnome.Nautilus.desktop;
+    application/x-zstd-compressed-tar=nami-install-app.desktop;org.gnome.Nautilus.desktop;
+    application/x-7z-compressed=org.gnome.Nautilus.desktop
+    application/vnd.rar=org.gnome.Nautilus.desktop
+    application/gzip=org.gnome.Nautilus.desktop
+    application/x-gzip=org.gnome.Nautilus.desktop
+    application/x-xz=org.gnome.Nautilus.desktop
+    application/zstd=org.gnome.Nautilus.desktop
+    application/x-bzip=org.gnome.Nautilus.desktop
+    font/ttf=org.gnome.font-viewer.desktop
+    font/otf=org.gnome.font-viewer.desktop
+    font/woff=org.gnome.font-viewer.desktop
+    font/woff2=org.gnome.font-viewer.desktop
+    application/x-font-ttf=org.gnome.font-viewer.desktop
+  # Share › Nearby…: sends the selection with LocalSend (nami-desktop's Nearby sheet).
+  /etc/nami-os/share/nautilus-python/extensions/nami-share.py: |
+    import shutil
+    from gi.repository import Nautilus, GObject, Gio
+
+
+    def send(_item, paths):
+        program = shutil.which("nami-desktop") or "/run/current-system/sw/bin/nami-desktop"
+        Gio.Subprocess.new([program, "share", *paths], Gio.SubprocessFlags.NONE)
+
+
+    class NamiShare(GObject.GObject, Nautilus.MenuProvider):
+        def get_file_items(self, files):
+            paths = [f.get_location().get_path() for f in files if f.get_location() is not None]
+            # Local files only, not network shares or Trash.
+            if not paths or None in paths or any(f.get_uri_scheme() != "file" for f in files):
+                return []
+            share = Nautilus.MenuItem(name="NamiShare::share", label="Share")
+            menu = Nautilus.Menu()
+            share.set_submenu(menu)
+            nearby = Nautilus.MenuItem(name="NamiShare::nearby", label="Nearby\u2026")
+            nearby.connect("activate", send, paths)
+            menu.append_item(nearby)
+            return [share]
+  # Open in Terminal. Named ghostty.py to shadow Ghostty's own "Open in Ghostty" extension.
+  /etc/nami-os/share/nautilus-python/extensions/ghostty.py: |
+    import shutil
+    from gi.repository import Nautilus, GObject, Gio
+
+
+    def open_terminal(_item, paths):
+        for path in paths:
+            if shutil.which("ghostty"):
+                Gio.Subprocess.new(["ghostty", f"--working-directory={path}", "--gtk-single-instance=false"], Gio.SubprocessFlags.NONE)
+            else:
+                launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.NONE)
+                launcher.set_cwd(path)
+                launcher.spawnv(["xdg-terminal-exec"])
+
+
+    def folders(files):
+        paths = []
+        for f in files:
+            place = f.get_location() if f.is_directory() else f.get_parent_location()
+            path = place.get_path() if place else None
+            if path and path not in paths:
+                paths.append(path)
+        # Guards against a window per folder for a large selection.
+        return paths if len(paths) <= 10 else []
+
+
+    def items(name, files):
+        paths = folders(files)
+        if not paths:
+            return []
+        item = Nautilus.MenuItem(name=name, label="Open in Terminal", icon="utilities-terminal")
+        item.connect("activate", open_terminal, paths)
+        return [item]
+
+
+    class NamiOpenInTerminal(GObject.GObject, Nautilus.MenuProvider):
+        def get_file_items(self, files):
+            return items("NamiOpenInTerminal::files", files)
+
+        def get_background_items(self, folder):
+            return items("NamiOpenInTerminal::folder", [folder])
+  # Send to Phone (KDE Connect protocol, via nami-desktop); shown only while the paired phone
+  # is connected, per nami-desktop's state file.
+  /etc/nami-os/share/nautilus-python/extensions/namios-phone.py: |
+    import json
+    import os
+    from gi.repository import Nautilus, GObject, Gio
+
+
+    def phone():
+        run = os.environ.get("XDG_RUNTIME_DIR") or ""
+        try:
+            with open(os.path.join(run, "nami-desktop-phone")) as f:
+                said = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not said.get("running") or not said.get("files"):
+            return None
+        for p in said.get("phones", []):
+            if p.get("paired") and p.get("connected") and p.get("can_share"):
+                return p.get("id")
+        return None
+
+
+    def send(_item, to, paths):
+        Gio.Subprocess.new(["nami-desktop", "phone", "\t".join(["send", to] + paths)], Gio.SubprocessFlags.NONE)
+
+
+    class NamiSendToPhone(GObject.GObject, Nautilus.MenuProvider):
+        def get_file_items(self, files):
+            paths = []
+            for f in files:
+                loc = f.get_location()
+                path = loc.get_path() if loc else None
+                if not path or f.is_directory():
+                    return []
+                paths.append(path)
+            to = phone() if paths else None
+            if not to:
+                return []
+            item = Nautilus.MenuItem(name="NamiSendToPhone::send", label="Send to Phone", icon="phone")
+            item.connect("activate", send, to, paths)
+            return [item]

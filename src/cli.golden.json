@@ -1,0 +1,252 @@
+{
+  "boot-finished": {
+    "about": "Show the boot menu after an unfinished start",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"arm\", help: Some(StyledStr(\"Ask for the boot menu at the next start (before the login screen)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"arm\"), disp_ord: Some(0), val_names: [\"ARM\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Show the boot menu after an unfinished start\n\nAt every start (root; nami-boot-finished.service): with --arm, early, the boot menu is asked for at the next start (10 seconds, then the version that starts by itself); then, once the login screen has drawn or someone's desktop is up, however long that takes, it's taken back. A start that freezes or is turned off before shows the menu next time",
+    "subcommands": {}
+  },
+  "boot-menu": {
+    "about": "Write the boot menu's titles",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Write the boot menu's titles\n\nTitle each version in the boot menu with when it was made and what changed, the newest marked, and one that didn't start (root; nami-boot-menu.service, as the computer starts)",
+    "subcommands": {}
+  },
+  "boot-message": {
+    "about": "Say an update's namiOS on the boot splash",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Say an update's namiOS on the boot splash\n\nA start the boot menu counts, of a namiOS the version before wasn't: \"Updating to namiOS 0.26.1\" under the mark as it starts (root; nami-boot-message.service)",
+    "subcommands": {}
+  },
+  "first-person": {
+    "about": "Set up the first person on a new computer",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Set up the first person on a new computer\n\nThe first person on a computer from an image for anyone (namiOS's login screen, at its first start): JSON on stdin (login, name, password, hostname, language, keyboard, timezone); they're an admin. Only while nobody is on it",
+    "subcommands": {}
+  },
+  "install-to": {
+    "about": "Install this namiOS computer onto a disk",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"disk\", help: Some(StyledStr(\"The whole disk, like /dev/nvme0n1 or /dev/sda\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), val_names: [\"DISK\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"yes\", help: Some(StyledStr(\"Don't ask (with Windows on the disk, say --next-to-windows or --whole-disk too)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"yes\"), disp_ord: Some(0), val_names: [\"YES\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"encrypt\", help: Some(StyledStr(\"Encrypt the disk (it asks for a password at every start; scripts: NAMI_DISK_PASSWORD)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"encrypt\"), disp_ord: Some(1), val_names: [\"ENCRYPT\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"next_to_windows\", help: Some(StyledStr(\"Keep Windows: install next to it, in free space or room made on C:\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), conflicts: [\"whole_disk\"], settings: ArgFlags(0), long: Some(\"next-to-windows\"), disp_ord: Some(2), val_names: [\"NEXT_TO_WINDOWS\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: [\"whole_disk\"]",
+      "Arg { id: \"whole_disk\", help: Some(StyledStr(\"Erase the whole disk, Windows too\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"whole-disk\"), disp_ord: Some(3), val_names: [\"WHOLE_DISK\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"size\", help: Some(StyledStr(\"Next to Windows: how much space this computer gets, like 120G\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(0), requires: [(IsPresent, \"next_to_windows\")], long: Some(\"size\"), disp_ord: Some(4), val_names: [\"SIZE\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"list\", help: Some(StyledStr(\"The disks there are, as JSON, and the room this computer needs (for nami-gui)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"list\"), disp_ord: Some(5), val_names: [\"LIST\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"json\", help: Some(StyledStr(\"Progress as JSON lines (for nami-gui)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(6), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"password_stdin\", help: Some(StyledStr(\"Encrypt it, with the password on stdin (for nami-gui)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), conflicts: [\"person_stdin\"], settings: ArgFlags(0), long: Some(\"password-stdin\"), disp_ord: Some(7), val_names: [\"PASSWORD_STDIN\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: [\"person_stdin\"]",
+      "Arg { id: \"person_stdin\", help: Some(StyledStr(\"From namiOS's ISO: who's first on the installed computer, as JSON on stdin (login, name, password, language, keyboard, timezone); its first start makes them (for nami-gui's Install namiOS)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"person-stdin\"), disp_ord: Some(8), val_names: [\"PERSON_STDIN\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"seed\", help: Some(StyledStr(\"From namiOS's ISO: install the computer in this folder (its system.nami.yaml, and <login>/user.nami.yaml): the installed computer becomes it, with its apps from the network once it has one\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"seed\"), disp_ord: Some(9), val_names: [\"SEED\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": false,
+    "long_about": "Install this namiOS computer onto a disk\n\nPut this computer (one `nami usb` made, started from its USB drive) onto a disk of its own: its people, files, apps and settings come along. The disk is erased; with Windows on it, it asks whether to keep Windows and install next to it. Without a disk, lists them",
+    "subcommands": {}
+  },
+  "iso": {
+    "about": "Make an ISO that starts namiOS, to try and install",
+    "after_help": "Examples:\n  # An ISO of your computer, everything on it\n  $ nami iso github:ada/nami-config/laptop --out laptop.iso\n\n  # A computer's folder\n  $ nami iso ./laptop --out laptop.iso",
+    "aliases": [],
+    "args": [
+      "Arg { id: \"config\", help: Some(StyledStr(\"The system file, or a computer's folder, or a config repo's\")), action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(1), val_names: [\"CONFIG\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"out\", help: Some(StyledStr(\"Where the ISO goes\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), long: Some(\"out\"), disp_ord: Some(0), val_names: [\"OUT\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"json\", help: Some(StyledStr(\"Progress as JSON lines, for nami-gui\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(1), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"password_stdin\", help: Some(StyledStr(\"The new computer's passwords (for whoever has none) from stdin: a login:password line each\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"password-stdin\"), disp_ord: Some(2), val_names: [\"PASSWORD_STDIN\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": false,
+    "long_about": "Make an ISO that starts namiOS, to try and install\n\nMake an ISO of the namiOS computer a system file describes, with everything it needs on it (no network to install): for a VM, Ventoy, or a USB drive (Rufus, balenaEtcher, dd). It starts namiOS to try, changes kept in memory only, and Install namiOS puts the computer on a disk. A file with nobody in it makes one for anyone: installing asks who",
+    "subcommands": {}
+  },
+  "live-start": {
+    "about": "Set up namiOS's session from its ISO",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Set up namiOS's session from its ISO\n\nnamiOS started from its ISO: its session's person, logged in at once, and a system.nami.yaml on a USB drive to install (root, as it starts: namios-live.service)",
+    "subcommands": {}
+  },
+  "login-check": {
+    "about": "Wait for a new version's login screen",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Wait for a new version's login screen\n\nA start the boot menu counts (a new version's first): done once the login screen has drawn, or someone's desktop is up; after 90 seconds without, the version isn't marked good and the computer restarts into the one before (root; nami-login-check.service)",
+    "subcommands": {}
+  },
+  "os-checks": {
+    "about": "List a computer file's checks, for tests",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"file\", action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), val_names: [\"FILE\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "List a computer file's checks, for tests\n\nA system file's checks, for tests (name, command, expected; tab-separated)",
+    "subcommands": {}
+  },
+  "os-own-files": {
+    "about": "Take others' files out of a person's own",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Take others' files out of a person's own\n\nAs a person (root starts it for each, as the computer updates or starts): what of others they kept from when everyone could read it taken out of their own files",
+    "subcommands": {}
+  },
+  "os-paths": {
+    "about": "List a computer's packages' store paths",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"file\", action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), val_names: [\"FILE\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "List a computer's packages' store paths\n\nThe store paths a computer's packages are, as `nami usb` would put them together, without fetching or building anything; with the time it took on stderr (what the site's speed comparison measures)",
+    "subcommands": {}
+  },
+  "os-secrets": {
+    "about": "Write a system's secret files into /run",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"system\", action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), val_names: [\"SYSTEM\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Write a system's secret files into /run\n\nWrite the files with secrets in them a system needs, into /run (as it starts)",
+    "subcommands": {}
+  },
+  "os-users": {
+    "about": "Match the computer's people to a system",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"system\", action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), val_names: [\"SYSTEM\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Match the computer's people to a system\n\nBring the computer's people (/etc/passwd, group, shadow) in line with a system (as it's activated)",
+    "subcommands": {}
+  },
+  "seed-finish": {
+    "about": "Apply the seed after the first start",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Apply the seed after the first start\n\nAfter the first start: the seed's system.nami.yaml (or config repo) with the first person's answers on it, applied once there's a network; then the seed goes (root; nami-seed.service)",
+    "subcommands": {}
+  },
+  "seed-take": {
+    "about": "Take the namiOS Installer's seed",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Take the namiOS Installer's seed\n\nA seed the namiOS Installer left on the boot partition (nami-seed/: system.nami.yaml, user.nami.yaml or a config repo's address): taken into /var/lib/nami/seed for the first start (root, as the computer starts)",
+    "subcommands": {}
+  },
+  "start-once": {
+    "about": "Start an earlier version once",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"version\", help: Some(StyledStr(\"The version (its number in `nami history --system`)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(1), val_names: [\"VERSION\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": false,
+    "long_about": "Start an earlier version once\n\nStart an earlier version of this computer at the next start, once (one the boot menu has; `nami history --system` lists them): the time after, the newest starts again. Settings › History › Start an Earlier Version… runs it",
+    "subcommands": {}
+  },
+  "usb": {
+    "about": "Make a USB drive that starts namiOS",
+    "after_help": "Examples:\n  # List the USB drives plugged in\n  $ nami usb --list\n\n  # Make one from your config repo\n  $ nami usb github:ada/nami-config/laptop --to /dev/sdb",
+    "aliases": [],
+    "args": [
+      "Arg { id: \"config\", action: Some(Set), value_parser: Some(ValueParser::string), settings: ArgFlags(0), r_unless: [\"list\"], val_names: [\"CONFIG\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"list\", help: Some(StyledStr(\"List the USB drives and removable disks plugged in, and stop\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"list\"), disp_ord: Some(0), val_names: [\"LIST\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"json\", help: Some(StyledStr(\"Progress (and --list) as JSON lines, for nami-gui\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(1), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"password_stdin\", help: Some(StyledStr(\"The new computer's passwords (for whoever has none) from stdin: a login:password line each\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"password-stdin\"), disp_ord: Some(2), val_names: [\"PASSWORD_STDIN\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"to\", help: Some(StyledStr(\"Write it onto this USB drive (a whole disk, like /dev/sdb; it's erased)\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"to\"), disp_ord: Some(3), val_names: [\"TO\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"out\", help: Some(StyledStr(\"Copy the image to this file instead (for a VM, or another tool)\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"out\"), disp_ord: Some(4), val_names: [\"OUT\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"yes\", help: Some(StyledStr(\"Don't ask before erasing the USB drive\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"yes\"), disp_ord: Some(5), val_names: [\"YES\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"system_only\", help: Some(StyledStr(\"No image: the system for a VM, into this folder (its kernel, initrd and a root disk; the VM shares the store). For tests/vm-quick.sh\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), conflicts: [\"to\", \"out\"], settings: ArgFlags(0), long: Some(\"system-only\"), disp_ord: Some(6), val_names: [\"SYSTEM_ONLY\"], num_vals: Some(1), help_heading: Some(None) } conflicts: [\"to\", \"out\"]",
+      "Arg { id: \"for_anyone\", help: Some(StyledStr(\"An image anyone may download: nobody on it yet (namiOS's login screen asks at the first start), no secrets, and no Secure Boot key of its own (each computer makes one)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), conflicts: [\"password_stdin\"], settings: ArgFlags(0), long: Some(\"for-anyone\"), disp_ord: Some(7), val_names: [\"FOR_ANYONE\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: [\"password_stdin\"]",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": false,
+    "long_about": "Make a USB drive that starts namiOS\n\nMake a USB drive that boots the namiOS computer a system file describes (`nami new laptop --from namios` makes one): a config repo (github:you/cfg/laptop: its computer laptop), a folder, or the file",
+    "subcommands": {}
+  },
+  "usb-write": {
+    "about": "Write an image onto a USB drive",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"image\", action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), val_names: [\"IMAGE\"], num_vals: Some(1), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"device\", action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(1), val_names: [\"DEVICE\"], num_vals: Some(1), index: Some(2), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"yes\", action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"yes\"), disp_ord: Some(0), val_names: [\"YES\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"json\", action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(1), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Write an image onto a USB drive\n\nWrite an image onto a USB drive (root; `nami usb --to` runs it)",
+    "subcommands": {}
+  }
+}

@@ -1,0 +1,55 @@
+name: Something doesn't work
+description: namiOS won't start or install, the desktop or Settings misbehaves, an update fails
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        On namiOS, `nami report` sends us what went wrong with what we need to look into it (nami's and the system's versions, `nami doctor`, your last changes and your nami files, secrets left out). It shows everything first and asks before sending. If you've sent one, say so below; otherwise fill this in.
+        A security problem? Don't open an issue: see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: report
+    attributes:
+      label: Did you send `nami report`?
+      options:
+        - "Yes"
+        - "No: it couldn't run (namiOS didn't start, or no network)"
+        - "No"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: "`nami --version`, and the system version in Settings → General → About."
+      placeholder: nami 0.26.0, version 12
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Installed on a computer's disk
+        - Started from the USB drive or ISO (not installed)
+        - In a virtual machine
+        - The namiOS USB Writer (making the USB drive)
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: The computer
+      description: Its maker and model, if it matters (a laptop's sleep, Wi-Fi, the screen, the graphics card).
+      placeholder: Framework Laptop 13 (AMD), QEMU with OVMF
+  - type: textarea
+    id: doctor
+    attributes:
+      label: nami doctor
+      description: Without `nami report`, the output of `nami doctor`.
+      render: text

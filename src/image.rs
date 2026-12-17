@@ -33,6 +33,8 @@ pub struct Extras<'a> {
 pub fn tool(store: &Store, index: &crate::index::Index, attr: &str, bin: &str) -> Result<PathBuf> {
     let paths = super::system::resolve(index, attr)?;
     let p = paths.first().ok_or_else(|| anyhow!("no {attr}"))?;
+    // Fetched here: a system for another kind of computer doesn't bring this one's tools.
+    store.realise(std::slice::from_ref(p))?;
     Ok(store.phys(&format!("{p}/bin/{bin}")))
 }
 

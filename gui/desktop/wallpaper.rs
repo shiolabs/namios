@@ -402,7 +402,7 @@ fn shared_picture(path: &str, width: u32, height: u32) -> Option<Arc<RenderImage
         return Some(found.3.clone());
     }
     let picture = crate::wall::picture(&PathBuf::from(path), width, height).or_else(|| {
-        if ![crate::wall::DEFAULT, crate::wall::OWN, crate::wall::OWN_LIGHT].contains(&path) {
+        if ![crate::wall::DEFAULT, crate::wall::DEFAULT_LIGHT, crate::wall::OWN, crate::wall::OWN_LIGHT].contains(&path) {
             crate::system::say("Your wallpaper couldn't be opened", path);
         }
         crate::wall::picture(&PathBuf::from(crate::wall::shown(crate::wall::default())), width, height)

@@ -210,14 +210,14 @@ fn airpods_card(g: &Shell, p: &crate::pods::Pods, cx: &mut Context<Shell>) -> Di
     if p.connected && kind.conversation {
         let on = p.conversation.unwrap_or(true);
         let target = address.clone();
-        let toggle = said_switch(switch(ElementId::Name(format!("conversation-{address}").into()), on), "Conversational Awareness", on).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
+        let toggle = said_switch(switch(ElementId::Name(format!("conversation-{address}").into()), on), "Lower Volume When You Speak", on).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
             tell_airpods(vec!["conversation".into(), (if on { "off" } else { "on" }).into(), target.clone()]);
             if let Some(p) = this.os.settings.live.airpods.iter_mut().find(|p| p.address == target) {
                 p.conversation = Some(!on);
             }
             cx.notify();
         }));
-        rows.push(row("Conversational Awareness", "Lowers media volume when you start speaking to someone.", toggle.into_any_element(), false));
+        rows.push(row("Lower Volume When You Speak", "Media turns back up when you stop talking.", toggle.into_any_element(), false));
     }
     rows.extend(SETTINGS.iter().filter(|s| s.part == Part::Bluetooth && s.card == "AirPods").map(|s| setting_row(g, s, s.hint, false, cx)));
     let field = g.os.settings.airpods_name.clone();
@@ -1654,14 +1654,14 @@ fn waiting(g: &Shell, s: &Setting) -> bool {
                 _ => false,
             }
         }
-        (Part::MenuBar, "Live Activities") => s.label != "Show Live Activities" && at(&g.user, &["namios", "bar", "live", "on"]).as_bool() == Some(false),
+        (Part::MenuBar, "Live Updates") => s.label != "Show Live Updates" && at(&g.user, &["namios", "bar", "live", "on"]).as_bool() == Some(false),
         _ => false,
     }
 }
 
 /// Lid and battery settings need a battery, trackpad settings a trackpad.
 fn applies(s: &Setting) -> bool {
-    (has_battery() || !(matches!(s.card, "On Battery" | "Lid" | "Low Battery") || s.label == "Battery percentage" || (s.card == "Live Activities" && s.label == "Charging")))
+    (has_battery() || !(matches!(s.card, "On Battery" | "Lid" | "Low Battery") || s.label == "Battery percentage" || (s.card == "Live Updates" && s.label == "Charging")))
         && (!s.card.starts_with("Trackpad") || has_trackpad())
 }
 
@@ -2834,6 +2834,7 @@ mod tests {
     fn wallpaper_names() {
         assert_eq!(wall_name(crate::wall::OWN), "namiOS");
         assert_eq!(wall_name(crate::wall::DEFAULT), "Endeavour");
+        assert_eq!(wall_name(crate::wall::DEFAULT_LIGHT), "Sea Ice");
         assert_eq!(wall_name("/etc/backgrounds/blue-marble.jpg"), "Blue Marble");
         assert_eq!(wall_name("/etc/backgrounds/saturn.jpg"), "Saturn");
         assert_eq!(wall_name("/home/ada/Pictures/Wallpapers/my_cat-2.png"), "My cat 2");

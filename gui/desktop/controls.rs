@@ -1959,11 +1959,11 @@ impl Controls {
                 .cursor_pointer()
                 .press_row()
                 .role(gpui::Role::Switch)
-                .aria_label("Conversational Awareness")
+                .aria_label("Lower Volume When You Speak")
                 .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                 .stop(cx)
                 .on_click(cx.listener(move |_, _, _, cx| crate::airpods::set_conversation(&address, !on, cx)))
-                .child(div().text_size(px(text::CALLOUT)).child("Conversational Awareness"))
+                .child(div().text_size(px(text::CALLOUT)).child("Lower Volume When You Speak"))
                 .child(surface::switch("airpods-conversation-switch", on))
         });
         module().gap(px(8.)).child(head).children(rings).children(segments).children(conversation)
@@ -2003,7 +2003,7 @@ impl Controls {
         rows.push(surface::section("Settings").pt(px(6.)).into_any_element());
         if shown.conversation {
             let (address, on) = (pods.address.clone(), pods.conversation.unwrap_or(true));
-            rows.push(self.switch_row(430, "Conversational Awareness", on, move |_, cx| crate::airpods::set_conversation(&address, !on, cx), cx));
+            rows.push(self.switch_row(430, "Lower Volume When You Speak", on, move |_, cx| crate::airpods::set_conversation(&address, !on, cx), cx));
         }
         // A just-pressed value wins until the settings update.
         let pause = self.a11y.iter().find(|(k, _)| *k == "ear-detection").map_or_else(|| cx.global::<crate::settings::Now>().0.read(cx).airpods.pause, |(_, on)| *on);
@@ -2044,7 +2044,7 @@ impl Controls {
             .collect();
         let conversation = kind.conversation.then(|| {
             let (address, on) = (pods.address.clone(), pods.conversation.unwrap_or(true));
-            self.switch_row(410, "Conversational Awareness", on, move |_, cx| crate::airpods::set_conversation(&address, !on, cx), cx)
+            self.switch_row(410, "Lower Volume When You Speak", on, move |_, cx| crate::airpods::set_conversation(&address, !on, cx), cx)
         });
         Some(
             div()

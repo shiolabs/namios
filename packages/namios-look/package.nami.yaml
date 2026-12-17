@@ -66,10 +66,12 @@ settings:
     first-run: false
 login:
   # Password only, so it never waits on a fingerprint reader; the finger is a separate
-  # stack, used once one is enrolled (fprintd). Not the keyring: it's open since login, and
-  # each wrong password typed here was tried on it too ("couldn't initialize slot").
+  # stack, used once one is enrolled (fprintd). The right password also opens the keyring
+  # again, if an app or a timeout locked it; a wrong one stops at pam_unix and never reaches
+  # it ("couldn't initialize slot").
   namios-lock: |
-    auth required /run/current-system/sw/lib/security/pam_unix.so nullok
+    auth requisite /run/current-system/sw/lib/security/pam_unix.so nullok
+    auth optional /run/current-system/sw/lib/security/pam_gnome_keyring.so
     account required /run/current-system/sw/lib/security/pam_unix.so
   namios-lock-finger: |
     auth required /run/current-system/sw/lib/security/pam_fprintd.so max-tries=3 timeout=30

@@ -103,9 +103,9 @@
 "in the desktop: where screenshots go, from Settings, reaches niri":
   run: ( u=~/.config/nami/user.nami.yaml; [ -e $u ] || u=~/.config/nami/user.nami; cp $u /tmp/s.$$; printf '{"set":{"path":["namios","screenshots","folder"],"value":"Desktop"}}' | nami config json - --file $u >/dev/null 2>&1; sleep 3; a=$(grep -c 'screenshot-path "~/Desktop/' ~/.local/state/nami/desktop.kdl); niri validate -c /etc/niri/config.kdl >/dev/null 2>&1 && v=valid; cat /tmp/s.$$ > $u; rm -f /tmp/s.$$; sleep 3; echo "folder=$a $v" )
   expect: "^folder=1 valid$"
-"the lock screen: the password alone, the finger beside it in its own (fprintd's, once one's enrolled)":
-  run: grep -c 'pam_fprintd\|pam_gnome_keyring' /etc/pam.d/namios-lock /etc/pam.d/namios-lock-finger | tr '\n' ' '
-  expect: "namios-lock:0 .*namios-lock-finger:1"
+"the lock screen: the password, which opens the keyring too; the finger beside it in its own (fprintd's, once one's enrolled)":
+  run: echo "$(grep -c pam_fprintd /etc/pam.d/namios-lock) $(grep -c '^auth optional .*pam_gnome_keyring' /etc/pam.d/namios-lock) $(grep -c '^auth requisite .*pam_unix' /etc/pam.d/namios-lock) $(grep -c pam_fprintd /etc/pam.d/namios-lock-finger)"
+  expect: "^0 1 1 1$"
 "in the desktop: the login screen's copy of the wallpaper, in your own state folder":
   run: f=~/.local/state/nami/login-wallpaper.png; [ "$(head -c 8 "$f" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] && p=png; echo "$p $(sed -n 1p ~/.local/state/nami/login-look)"
   expect: "^png (light|dark)$"

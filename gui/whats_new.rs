@@ -132,6 +132,8 @@ pub struct WhatsNew {
     sections: Vec<Section>,
     /// The notes come from `nami self-update --notes`, read off the UI thread.
     loading: bool,
+    /// The window's title has the version.
+    titled: bool,
     focus: FocusHandle,
 }
 
@@ -151,7 +153,7 @@ impl WhatsNew {
             });
         })
         .detach();
-        WhatsNew { version: String::new(), sections: Vec::new(), loading: true, focus: cx.focus_handle() }
+        WhatsNew { version: String::new(), sections: Vec::new(), loading: true, titled: false, focus: cx.focus_handle() }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -177,7 +179,12 @@ fn line(l: &Line) -> Div {
 }
 
 impl Render for WhatsNew {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The version comes with the notes, after the window opens: its title then too.
+        if !self.loading && !self.titled {
+            self.titled = true;
+            window.set_window_title(&self.title());
+        }
         let mut body = div().flex().flex_col().gap(px(20.)).px(px(36.)).pb(px(24.));
         if self.loading {
             body = body.child(crate::motion::looking("whats-new-looking", "Loading…"));

@@ -6,7 +6,11 @@ use std::sync::Arc;
 
 use gpui::RenderImage;
 
+/// Where none's picked. Never written to a person's file, so a change to it reaches everyone who
+/// hasn't picked one.
 pub const DEFAULT: &str = "/etc/backgrounds/endeavour.jpg";
+/// The default in Light (Sea Ice), as OWN_LIGHT is OWN's; also a choice of its own.
+pub const DEFAULT_LIGHT: &str = "/etc/backgrounds/sea-ice.jpg";
 /// Also the default when Endeavour isn't installed (namios-bare).
 pub const OWN: &str = "/etc/backgrounds/tray.svg";
 /// Not offered as a separate choice.
@@ -54,6 +58,9 @@ pub fn shown_for(picture: &str, dark: bool) -> &str {
 
 fn shown_of(picture: &str, dark: bool, here: impl Fn(&str) -> bool) -> &str {
     let picture = if picture == DEFAULT && !here(DEFAULT) { OWN } else { picture };
+    if picture == DEFAULT && !dark && here(DEFAULT_LIGHT) {
+        return DEFAULT_LIGHT;
+    }
     if picture == OWN && !dark && here(OWN_LIGHT) { OWN_LIGHT } else { picture }
 }
 
@@ -272,10 +279,15 @@ mod tests {
     }
 
     #[test]
-    fn endeavour_to_start_with_light_or_dark_and_namios_own_without_it() {
-        use super::{shown_of, DEFAULT, OWN, OWN_LIGHT};
+    fn endeavour_to_start_with_sea_ice_in_light_and_namios_own_without_it() {
+        use super::{shown_of, DEFAULT, DEFAULT_LIGHT, OWN, OWN_LIGHT};
         let all = |_: &str| true;
-        assert_eq!((shown_of(DEFAULT, true, all), shown_of(DEFAULT, false, all)), (DEFAULT, DEFAULT));
+        assert_eq!((DEFAULT, DEFAULT_LIGHT), ("/etc/backgrounds/endeavour.jpg", "/etc/backgrounds/sea-ice.jpg"));
+        assert_eq!((shown_of(DEFAULT, true, all), shown_of(DEFAULT, false, all)), (DEFAULT, DEFAULT_LIGHT));
+        // Sea Ice, picked: in Dark too.
+        assert_eq!(shown_of(DEFAULT_LIGHT, true, all), DEFAULT_LIGHT);
+        // Without Sea Ice: Endeavour in Light.
+        assert_eq!(shown_of(DEFAULT, false, |p: &str| p != DEFAULT_LIGHT), DEFAULT);
         assert_eq!((shown_of(OWN, true, all), shown_of(OWN, false, all)), (OWN, OWN_LIGHT));
         let bare = |p: &str| p != DEFAULT;
         assert_eq!((shown_of(DEFAULT, true, bare), shown_of(DEFAULT, false, bare)), (OWN, OWN_LIGHT));

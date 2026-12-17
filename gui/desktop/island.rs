@@ -1,4 +1,4 @@
-//! The island: the clock in the centre of the bar plus live activities beside it.
+//! The island: the clock in the centre of the bar plus live updates beside it.
 //! Brief moments replace the clock for a few seconds; a click opens a black card below it.
 //! Priority (`arrange`): newest moment, then ongoing activities; the next one sits in a bubble.
 //! Submodules: `compact` (surface), `card`, `faces`, `audio`, `colour`, `sources`, `shelf`, `skip`.
@@ -885,7 +885,7 @@ fn menu(at: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
         }
         list.push(Entry { separator: true, ..line("", 0) });
     }
-    list.push(line("Live Activities Settings…", 3));
+    list.push(line("Live Updates Settings…", 3));
     let anchor = Bounds::new(gpui::point(at.x, px(crate::bar::HEIGHT - 4.)), gpui::size(px(1.), px(1.)));
     crate::menu::open(window.window_handle(), anchor, crate::menu::Place::Below, list, Rc::new(|id, cx: &mut App| match id {
         1 => stop_timer(cx),

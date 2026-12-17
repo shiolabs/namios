@@ -92,13 +92,16 @@ fn screen_sharing_asks_a_real_password_and_opens_its_port_while_on() {
     }
 }
 
-/// The lock screen checks the password alone: the keyring (open since login) never sees what's
-/// typed there. The login screen has no X11, and no portal to start.
+/// The lock screen's right password opens the keyring again (locked by an app or a timeout); a
+/// wrong one stops at pam_unix, never tried on the keyring. The login screen has no X11, and no
+/// portal to start.
 #[test]
-fn the_lock_screen_leaves_the_keyring_alone() {
+fn the_lock_screen_opens_the_keyring_with_the_right_password_only() {
     let p = package("namios-look");
     let lock = p["login"]["namios-lock"].as_str().unwrap();
-    assert!(lock.contains("pam_unix.so") && !lock.contains("keyring") && lock.trim() != "password", "{lock}");
+    let unix = lock.find("auth requisite /run/current-system/sw/lib/security/pam_unix.so").expect(lock);
+    let keyring = lock.find("auth optional /run/current-system/sw/lib/security/pam_gnome_keyring.so").expect(lock);
+    assert!(unix < keyring, "{lock}");
     let greeter = package("namios-greeter");
     let start = greeter["files"]["/etc/namios/greeter/start.sh"].as_str().unwrap();
     assert!(start.contains("GPUI_NO_DESKTOP_PORTAL=1"), "{start}");

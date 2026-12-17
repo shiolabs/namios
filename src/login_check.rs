@@ -142,6 +142,7 @@ fn say_going_back(message: &str) {
     if plymouth(&["--ping"]) {
         plymouth(&["quit"]);
     }
+    text_console();
     let started = crate::services::systemctl().args(["start", "plymouth-reboot.service"]).status().is_ok_and(|s| s.success());
     if !(started && plymouth(&["--ping"])) {
         println!("no boot splash to say it on");
@@ -151,6 +152,19 @@ fn say_going_back(message: &str) {
     if plymouth(&["display-message", &format!("--text={message}")]) {
         println!("said: {message}");
         std::thread::sleep(Duration::from_secs(4));
+    }
+}
+
+/// Puts the console back in text mode. A splash that quit keeping its picture
+/// (namios-splash-go, when niri never came) leaves it in graphics mode, and there the kernel
+/// ignores the switch to the reboot splash's console (tty63): the screen stays black.
+fn text_console() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    const KDSETMODE: libc::c_ulong = 0x4B3A;
+    const KD_TEXT: libc::c_int = 0;
+    if let Ok(tty) = std::fs::OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOCTTY).open("/dev/tty0") {
+        unsafe { libc::ioctl(tty.as_raw_fd(), KDSETMODE as _, KD_TEXT) };
     }
 }
 

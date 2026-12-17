@@ -1,4 +1,4 @@
-//! AirPods: island announcements, the card, ear detection, noise control and Conversational Awareness.
+//! AirPods: island announcements, the card, ear detection, noise control and Lower Volume When You Speak.
 //!
 //! Parts: `hear` (BlueZ and AAP thread), `ads` (advertisements), `aap` (connected protocol),
 //! `bluez` (BlueZ calls), `card` (the card). Drawings live in `crate::pods_art`.

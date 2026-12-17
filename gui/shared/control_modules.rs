@@ -53,13 +53,13 @@ impl Module {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Module::AirPods => "Shows battery, noise control and Conversational Awareness when AirPods are connected.",
+            Module::AirPods => "Shows battery, noise control and Lower Volume When You Speak when AirPods are connected.",
             Module::KeepAwake => "Keeps the screen on and the computer awake until turned off.",
             Module::Power => "Turn the processor limit on or off, and choose a power mode.",
             Module::Capture => "Take a screenshot or record the screen.",
             Module::Screens => "Mirror or extend displays when more than one is connected.",
             Module::Vpn => "Shows when a VPN is set up in Network settings.",
-            Module::Timer => "Shows the timer when Live Activities timers are on.",
+            Module::Timer => "Shows the timer when Live Updates timers are on.",
             Module::Accessibility => "Quick access to Reduce Motion, Zoom and Larger Text.",
         }
     }

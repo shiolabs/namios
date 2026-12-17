@@ -86,7 +86,6 @@ const PAGES: &[(&str, &str, &str, &str)] = &[
     ("Startup Apps", "startup", "startup", "login autostart"),
     ("Default Apps", "default-apps", "default-apps", "browser mail open with"),
     ("Printers", "printer", "printers", "print"),
-    ("Desktop Widgets", "widgets", "widgets", "clock calendar"),
     ("Plugins", "plug", "plugins", "extensions"),
     ("Privacy & Security", "privacy", "privacy", "security firewall password lock encryption camera microphone location permissions"),
     ("Sharing", "screen-share", "sharing", "screen sharing vnc remote receiving airdrop localsend"),
@@ -466,7 +465,6 @@ pub struct Launcher {
     packages: Vec<Package>,
     flathub: Vec<Package>,
     aur: Vec<Package>,
-    following: bool,
     /// So only answers to the current query are applied.
     asked: u64,
     selected: usize,
@@ -568,7 +566,6 @@ pub fn toggle(cx: &mut App) {
                 packages: Vec::new(),
                 flathub: Vec::new(),
                 aur: Vec::new(),
-                following: false,
                 asked: 0,
                 selected: 0,
                 moved: false,
@@ -986,6 +983,8 @@ impl Launcher {
         let own: Vec<usize> = self.favourite_ids(cx).iter().filter_map(|id| self.all.iter().position(|e| e.id.eq_ignore_ascii_case(id))).collect();
         let chosen = !own.is_empty();
         let mut picks = if chosen { own } else { apps::recent(&self.all) };
+        // Nothing used yet (a fresh install): the Dock's apps, not called "Frequently Used".
+        let used = chosen || !picks.is_empty();
         if !chosen {
             for id in &self.pinned_ids(cx) {
                 if let Some(i) = self.all.iter().position(|e| e.id == *id) && !picks.contains(&i) {
@@ -996,7 +995,7 @@ impl Launcher {
         picks.truncate(FAVOURITES);
         let commands = vec![Row::Command(Cmd::Clipboard), Row::Command(Cmd::Layout), Row::Action(crate::power::ACTIONS[0].0, crate::power::ACTIONS[0].1, 0)];
         vec![
-            Section::under(if chosen { "Favourites" } else { "Frequently Used" }, picks.into_iter().map(Row::Tile).collect()),
+            Section::under(if chosen { "Favourites" } else if used { "Frequently Used" } else { "Apps" }, picks.into_iter().map(Row::Tile).collect()),
             Section::under("Recent Files", self.recent_files.iter().take(RECENT_FILES).cloned().map(Row::File).collect()),
             Section::under("Commands", commands),
         ]
@@ -1152,6 +1151,7 @@ impl Launcher {
             Row::More(..) => crate::niri::open_settings(&format!("find:{}", self.query(cx))),
             Row::Package(package) => {
                 let package = self.chosen(&package);
+                let mut asked = false;
                 match store::going(&package.attr) {
                     Some(Going::Done) => store::open(&package),
                     Some(Going::Waiting | Going::Installing) => {}
@@ -1159,11 +1159,12 @@ impl Launcher {
                     None | Some(Going::Failed(_)) if crate::online::offline() => return,
                     None | Some(Going::Failed(_)) => {
                         store::install(&package);
-                        self.follow(cx);
-                        cx.notify();
+                        asked = true;
                     }
                 }
-                if store::going(&package.attr) != Some(Going::Done) {
+                // Asked: Search closes, so the app's page (its Install, for the person to click)
+                // isn't left behind it.
+                if store::going(&package.attr) != Some(Going::Done) && !asked {
                     return;
                 }
             }
@@ -1439,40 +1440,6 @@ impl Launcher {
 
     fn group_step(&self, down: bool) -> Option<usize> {
         next_group(&self.rows, self.selected, down)
-    }
-
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.following, true) {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let mut looks = apps::looks();
-            let mut after = 0;
-            loop {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
-                let going = store::any_going();
-                let now = apps::looks();
-                let fresh = (now > looks).then(apps::known);
-                looks = now;
-                let gone = this
-                    .update(cx, |this, cx| {
-                        if let Some(all) = fresh {
-                            this.all = all;
-                            let query = this.query(cx);
-                            this.arrange(&query, cx);
-                        }
-                        cx.notify();
-                    })
-                    .is_err();
-                // One tick after the last install ends, the menus have been rescanned.
-                after = if going { 0 } else { after + 1 };
-                if gone || after > 12 {
-                    let _ = this.update(cx, |this, _| this.following = false);
-                    return;
-                }
-            }
-        })
-        .detach();
     }
 
     /// The favourites row counts as one row (Left/Right move within it).
@@ -1906,7 +1873,7 @@ impl Launcher {
         if picker.is_none() {
             facts.push(("Source", chosen.origin.name().to_string()));
         }
-        facts.push(("For", "You".into()));
+        facts.push(("For", "Just Me".into()));
         let facts = div().flex().flex_col().gap(px(7.)).text_size(px(text::CALLOUT)).children(facts.into_iter().map(|(label, value)| {
             div().flex().child(div().w(px(70.)).flex_none().text_color(rgb(quiet)).child(label)).child(div().flex_1().min_w_0().line_clamp(2).child(value))
         }));
@@ -2119,8 +2086,8 @@ fn toggle_label(toggle: Toggle, around: Around, cx: &App) -> (String, &'static s
         Toggle::Bluetooth if around.bluetooth == Some(true) => ("Turn Bluetooth Off".into(), "bluetooth", "Bluetooth"),
         Toggle::Bluetooth => ("Turn Bluetooth On".into(), "bluetooth", "Bluetooth"),
         Toggle::Trash => ("Empty Trash".into(), "trash", "Files asks first"),
-        Toggle::Quiet if dnd_on(cx) => ("Turn Off Do Not Disturb".into(), "moon", "Focus"),
-        Toggle::Quiet => ("Turn On Do Not Disturb".into(), "moon", "Focus"),
+        Toggle::Quiet if dnd_on(cx) => ("Turn Off Do Not Disturb".into(), "moon", "Notifications"),
+        Toggle::Quiet => ("Turn On Do Not Disturb".into(), "moon", "Notifications"),
         Toggle::Dark if color::DARK.load(std::sync::atomic::Ordering::Relaxed) => ("Switch to Light Mode".into(), "sun", "Appearance"),
         Toggle::Dark => ("Switch to Dark Mode".into(), "moon", "Appearance"),
     }
@@ -2216,7 +2183,8 @@ impl Render for Launcher {
             i += 1;
         }
         let typed = !query.trim().is_empty();
-        let only_beyond = typed && self.rows.iter().all(|r| matches!(r, Row::Web(..) | Row::More(..) | Row::Heading(_) | Row::Package(_)));
+        // Apps to install are results too: "No results" only when there's nothing but the web.
+        let only_beyond = typed && self.rows.iter().all(|r| matches!(r, Row::Web(..) | Row::More(..) | Row::Heading(_)));
         if only_beyond && !self.rows.is_empty() {
             lines.insert(
                 0,
@@ -2236,7 +2204,7 @@ impl Render for Launcher {
             .px(px(LIST_SIDE))
             .pb(px(LIST_BOTTOM))
             .children(lines)
-            .when(self.rows.is_empty(), |d| d.h(px(80.)).items_center().justify_center().text_color(rgb(color::muted())).child("Search for apps, files and settings"));
+            .when(self.rows.is_empty(), |d| d.h(px(80.)).items_center().justify_center().text_color(rgb(color::muted())).child("Search apps, files, settings and commands"));
         let least = self.menu.as_ref().map(|_| (FIELD + self.menu_height(cx) + FOOTER + 16.).min(tall));
         let menu = self.menu_view(cx);
         let footer = self.footer(cx);

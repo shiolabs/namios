@@ -845,7 +845,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
 fn developer_card(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
     let on = g.dev.on;
     let toggle = super::preferences::said_switch(switch("privacy-developer".into(), on), "Developer Mode", on).stop(cx).on_click(cx.listener(move |g, _, _, cx| g.set_dev(!on, cx)));
-    card("", vec![row("Developer Mode", "Shows the files behind Settings, and Terminal and Plugins, in the sidebar.", toggle.into_any_element(), true)])
+    card("", vec![row("Developer Mode", "Shows Terminal, Plugins and the files behind Settings in the sidebar.", toggle.into_any_element(), true)])
 }
 
 #[cfg(test)]

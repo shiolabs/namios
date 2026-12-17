@@ -188,7 +188,7 @@ mod tests {
         let binds = [
             b("Super+Shift+/", Some("Keyboard shortcuts"), KEYS),
             b("Super+D", None, LAUNCHER),
-            b("Super+Space", Some("Find apps, files, settings, sums"), LAUNCHER),
+            b("Super+Space", Some("Search apps, files, settings and commands"), LAUNCHER),
             b("Alt+Tab", Some("Go between apps"), SWITCHER),
             b("Super+Shift+Tab", None, BACK),
             b("Super+Tab", Some("Go between apps"), SWITCHER),
@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn linux_keys_by_how_windows_go() {
-        let common = [b("Super+Space", Some("Find"), LAUNCHER), b("Super+Tab", Some("Go between apps"), SWITCHER), b("Super+Shift+/", Some("Keyboard shortcuts"), KEYS)];
+        let common = [b("Super+Space", Some("Search"), LAUNCHER), b("Super+Tab", Some("Go between apps"), SWITCHER), b("Super+Shift+/", Some("Keyboard shortcuts"), KEYS)];
         let mut scrolling = common.to_vec();
         scrolling.push(b("Super+Q", Some("Close the window"), "CloseWindow"));
         scrolling.push(b("Super+W", None, "ToggleColumnTabbedDisplay"));
@@ -211,7 +211,7 @@ mod tests {
         floating.push(b("Super+Q", Some("Quit this app"), QUIT));
         assert_eq!(said(&rows(Some(&floating), false, true)), [("Search", "Super+Space"), ("Switch Apps", "Super+Tab"), ("Close Window", "Super+W"), ("Quit App", "Super+Q"), ("All Shortcuts", "Super+Shift+/")]);
         let mut moved = floating.clone();
-        moved[0] = b("Super+Alt+Space", Some("Find"), LAUNCHER);
+        moved[0] = b("Super+Alt+Space", Some("Search"), LAUNCHER);
         assert_eq!(rows(Some(&moved), false, true)[0].key, "Super+Alt+Space");
         let mut nordic = floating.clone();
         nordic[2] = b("Super+Shift+plus", Some("Keyboard shortcuts"), KEYS);

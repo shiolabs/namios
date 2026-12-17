@@ -16,6 +16,7 @@ use crate::index::Index;
 use crate::store::Store;
 
 mod image;
+mod devicetree;
 pub mod iso;
 pub mod drop_in;
 pub mod live;
@@ -34,6 +35,7 @@ pub mod history;
 pub(crate) mod cli;
 pub(crate) mod cmd;
 pub mod default_apps;
+pub mod drivers;
 mod plugin;
 #[cfg(test)]
 mod package_tests;
@@ -129,7 +131,7 @@ pub fn hint_is_fine(hint: &str) -> bool {
 /// Only while nobody is on it; the password goes to the apply that follows.
 pub fn first_person(file: &Path, p: &FirstPerson) -> Result<Vec<crate::config_edit::Op>> {
     let os = crate::config::load(file)?.os.unwrap_or_default();
-    ensure!(os.users.is_empty(), "this computer has people already ({}): an admin adds more", os.users.keys().cloned().collect::<Vec<_>>().join(", "));
+    ensure!(os.users.is_empty(), "this computer has people already ({}): an administrator adds more", os.users.keys().cloned().collect::<Vec<_>>().join(", "));
     ensure!(p.hint.as_deref().is_none_or(hint_is_fine), "hint: one line, 120 characters at most");
     ensure!(p.timezone_now.as_deref().is_none_or(timezone_ok), "timezone-now: {:?}", p.timezone_now);
     let ops = answers(p, None)?;
@@ -218,8 +220,10 @@ pub fn json_progress() {
 
 pub(crate) fn report(step: &str, percent: Option<u64>, message: &str) {
     if JSON.load(std::sync::atomic::Ordering::Relaxed) {
-        println!("{}", serde_json::json!({ "step": step, "percent": percent, "message": message }));
-        let _ = std::io::stdout().flush();
+        // A closed reader (nami-gui gone) mustn't stop an install halfway: errors are ignored.
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{}", serde_json::json!({ "step": step, "percent": percent, "message": message }));
+        let _ = out.flush();
     }
 }
 
@@ -259,6 +263,8 @@ pub struct Flags {
     /// For anyone: nobody on it (the first start asks), no secrets, no Secure Boot key of its own.
     pub for_anyone: bool,
     pub iso: bool,
+    /// The kind of computer it's for (`nami iso --arch aarch64`): this one's if not said.
+    pub arch: Option<String>,
 }
 
 pub(crate) use crate::machine::locate_computer as locate;
@@ -391,7 +397,7 @@ fn repo_of(arg: Option<&str>, file: &Path) -> Option<String> {
     (out.status.success() && !url.is_empty() && !crate::config::people(dir).is_empty()).then_some(url)
 }
 
-fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'a Path, people: Vec<system::Person>, generation: u64, index: &Index, secrets_key: PathBuf) -> Result<system::Spec<'a>> {
+fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'a Path, people: Vec<system::Person>, generation: u64, index: &Index, secrets_key: PathBuf, whole: bool) -> Result<system::Spec<'a>> {
     let mut extra = Vec::new();
     for p in os.packages.iter().chain(&config.packages) {
         if crate::config::is_set(p, index) {
@@ -433,7 +439,7 @@ fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'
         login_screen: login_screen(file, os),
         people,
         packages: for_kernel(&system::package_names(&extra, &os.without), &set),
-        built: recipes(store, index, config, base)?,
+        built: recipes(store, index, config, base, whole)?,
         replace: config.replace_plan(),
         settings: os.settings.as_ref(),
         files: crate::config::merge_files(os.files.clone(), config.files.clone())?,
@@ -508,7 +514,7 @@ fn without(names: &[String], left_out: &[String]) -> Vec<String> {
 }
 
 /// Recipes the file and its packages list (`./my-app`), built here.
-fn recipes(store: &Store, index: &Index, config: &Config, base: &Path) -> Result<Vec<(String, Vec<String>)>> {
+fn recipes(store: &Store, index: &Index, config: &Config, base: &Path, whole: bool) -> Result<Vec<(String, Vec<String>)>> {
     let os = config.os.as_ref().map(|o| o.packages.as_slice()).unwrap_or_default();
     let mut wanted: Vec<(String, PathBuf)> = Vec::new();
     for p in config.packages.iter().chain(os).filter(|p| crate::build::Builder::is_recipe(p)) {
@@ -520,9 +526,10 @@ fn recipes(store: &Store, index: &Index, config: &Config, base: &Path) -> Result
     let mut out = Vec::new();
     for (name, dir) in wanted {
         crate::say!("building {name}");
-        // Left out loudly rather than holding up the rest.
+        // Left out loudly rather than holding up the rest; an update waits out a network blink.
         let built = match builder.build(&dir) {
             Ok(b) => b,
+            Err(e) if whole && system::unreachable(&e) => return Err(e.context(format!("building {name} for the system"))),
             Err(e) => {
                 eprintln!("leaving out {name}: building it for the system failed: {e:#}");
                 continue;
@@ -578,16 +585,32 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
     let file = locate(root, arg)?;
     let mut config = crate::config::load(&file)?;
     let mut os = os_of(&file, &config)?;
-    let index = Index::load(store).map_err(|_| anyhow!("no package catalog yet; run `nami update` first"))?;
+    // `tools`: this computer's catalog, for what runs here (the image's tools); `index`: the
+    // computer made's, another kind's with --arch (its catalog beside this one's).
+    let tools = Index::load(store).map_err(|_| anyhow!("no package catalog yet; run `nami update` first"))?;
+    let other = match flags.arch.as_deref() {
+        Some(arch) if crate::cross::system_of(arch)? != crate::index::SYSTEM => {
+            ensure!(flags.iso, "--arch {arch}: only an ISO is made for another kind of computer (nami iso --arch {arch})");
+            let system = crate::cross::system_of(arch)?;
+            let (index, json, from) = crate::bundle::arch_catalog(store, system.trim_end_matches("-linux"))?;
+            crate::cross::enable(store, &tools, system, (json, from))?;
+            Some(index)
+        }
+        _ => None,
+    };
+    let index = other.as_ref().unwrap_or(&tools);
     let nami = nami_binary()?;
+    let mut head = [0u8; 64];
+    std::fs::File::open(&nami)?.read_exact(&mut head)?;
+    ensure!(crate::bundle_format::elf_arch(&head) == Some(crate::cross::system().trim_end_matches("-linux")), "{} is nami for another kind of computer than {} (NAMI_USB_BINARY names the one that goes on it)", nami.display(), crate::cross::system());
     let host = os.hostname.clone().unwrap_or_else(|| "nami".into());
     let base = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     let mut flags = flags;
     if flags.iso {
         ensure!(flags.out.is_some() && flags.to.is_none(), "nami iso: --out <file.iso>");
         flags.for_anyone |= os.users.is_empty();
-        let tools: Vec<String> = ["xorriso", "squashfs-tools"].iter().map(|t| system::resolve(&index, t)).collect::<Result<Vec<_>>>()?.concat();
-        store.realise(&tools)?;
+        let paths: Vec<String> = ["xorriso", "squashfs-tools"].iter().map(|t| system::resolve(&tools, t)).collect::<Result<Vec<_>>>()?.concat();
+        store.realise(&paths)?;
     }
     if flags.for_anyone {
         // Not this computer's language, time zone and keyboard: the first start asks.
@@ -633,7 +656,7 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
     let repo = if flags.for_anyone { None } else { repo_of(Some(arg), &file) };
     let people = if flags.for_anyone { Vec::new() } else { people(&os, Passwords::Ask, &host, "")? };
     let shipped_key = (!flags.for_anyone).then_some(secrets_key.as_path());
-    let spec = spec(store, &file, &config, &os, &base, people, 1, &index, secrets_key.clone())?;
+    let spec = spec(store, &file, &config, &os, &base, people, 1, index, secrets_key.clone(), false)?;
     let tree = crate::config::used(&file)?;
     let work = work_dir().join(&host);
     std::fs::create_dir_all(&work)?;
@@ -642,19 +665,24 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
     crate::log::step(&format!("Making {host}: {what} · the first time takes a while"));
     report("build", None, &format!("making {host}: {what}"));
     let sys_dir = work.join("system-1");
-    let built = system::build(store, &index, &spec, &sys_dir)?;
+    let built = system::build(store, index, &spec, &sys_dir)?;
     for l in &built.left_out {
         eprintln!("leaving out {l}");
     }
     // No Secure Boot: a VM started from its kernel has no firmware to check it.
     if let Some(dir) = &flags.system_only {
-        image::write_vm(store, &index, &built, &sys_dir, &image::Extras { nami: &nami, config: Some(&tree), recipients: recipients.as_deref(), secure_boot: None, secrets_key: shipped_key, layers: &layers, repo: repo.as_deref() }, dir)?;
+        image::write_vm(store, &tools, &built, &sys_dir, &image::Extras { nami: &nami, config: Some(&tree), recipients: recipients.as_deref(), secure_boot: None, secrets_key: shipped_key, layers: &layers, repo: repo.as_deref() }, dir)?;
         crate::store::remove_tree(&sys_dir)?;
         crate::log::settle();
         eprintln!("{}", crate::style::err().line(&format!("✓ The system, for a VM · {} · kernel, initrd, root.raw, cmdline; the VM shares the store", dir.display())));
         return Ok(());
     }
     let secure_boot = match &os.secure_boot {
+        // shim's signed by Microsoft for x86_64 PCs; ARM computers start namiOS with Secure Boot off.
+        Some(_) if crate::cross::arm() => {
+            eprintln!("Secure Boot: not on ARM computers yet (turn it off in the firmware's settings to start namiOS)");
+            None
+        }
         Some(files) => {
             // Kept for this computer's next drive (its firmware knows it then). For anyone:
             // thrown away once the image is signed; each computer makes its own.
@@ -664,8 +692,8 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
             } else if dir.join("key.pem").is_file() {
                 eprintln!("the Secure Boot key: the one made for {host} last time (delete {} for a new one)", dir.display());
             }
-            let key = secureboot::Key::make(&dir, &host, &image::tool(store, &index, "openssl.bin", "openssl")?)?;
-            let signer = secureboot::Signer { sbsign: image::tool(store, &index, "sbsigntool", "sbsign")?, key };
+            let key = secureboot::Key::make(&dir, &host, &image::tool(store, &tools, "openssl.bin", "openssl")?)?;
+            let signer = secureboot::Signer { sbsign: image::tool(store, &tools, "sbsigntool", "sbsign")?, key };
             Some(secureboot::Boot::new(store, files, &work_dir().join("downloads"), signer, !flags.for_anyone)?)
         }
         None => None,
@@ -674,7 +702,7 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
         let out = flags.out.as_deref().unwrap_or(Path::new("namios.iso"));
         let volume = iso::volume_id(if flags.for_anyone { env!("CARGO_PKG_VERSION") } else { &host });
         let extras = image::Extras { nami: &nami, config: Some(&tree), recipients: recipients.as_deref(), secure_boot: secure_boot.as_ref(), secrets_key: shipped_key, layers: &layers, repo: repo.as_deref() };
-        let made = iso::write(store, &index, &built, &sys_dir, &extras, &work.join("iso"), out, &volume);
+        let made = iso::write(store, &tools, &built, &sys_dir, &extras, &work.join("iso"), out, &volume);
         crate::store::remove_tree(&sys_dir)?;
         if let Some(sb) = secure_boot.as_ref().filter(|_| flags.for_anyone) {
             crate::store::remove_tree(&sb.signer.key.dir)?;
@@ -684,7 +712,7 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
         return Ok(());
     }
     let image_path = work.join("nami-os.raw");
-    image::write(store, &index, &built, &sys_dir, &image::Extras { nami: &nami, config: Some(&tree), recipients: recipients.as_deref(), secure_boot: secure_boot.as_ref(), secrets_key: shipped_key, layers: &layers, repo: repo.as_deref() }, &work, &image_path)?;
+    image::write(store, &tools, &built, &sys_dir, &image::Extras { nami: &nami, config: Some(&tree), recipients: recipients.as_deref(), secure_boot: secure_boot.as_ref(), secrets_key: shipped_key, layers: &layers, repo: repo.as_deref() }, &work, &image_path)?;
     crate::store::remove_tree(&sys_dir)?;
     if flags.for_anyone
         && let Some(sb) = &secure_boot {
@@ -900,14 +928,49 @@ pub fn clean_up_systems(root: &Path, policy: &crate::cleanup::Policy, now: u64, 
     gone
 }
 
-/// One: a failed start falls back on its own.
-pub const UPDATE_TRIES: u32 = 1;
+/// Two: a start cut short (power off at the disk password) gets another; one that
+/// doesn't reach a login screen is given up at once (nami login-check zeroes it).
+pub const UPDATE_TRIES: u32 = 2;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum When {
     Now,
     /// At the next start, and only if it differs from the newest already made.
     NextStart,
+}
+
+/// In a system: the system file's text it was made from (root's alone: it may hold secrets).
+pub const MADE_FROM: &str = "made-from.nami.yaml";
+
+/// The system file has edits not applied yet: the newest system was made from other text.
+/// Those are an admin's, so the daily update waits. Unknown (an older system): false.
+pub(crate) fn not_applied(root: &Path, file: &Path) -> bool {
+    let entries: Vec<u64> = system::boot_menu::entries(&root.join("boot")).iter().map(|e| e.generation).collect();
+    let Some(g) = newest_made(&system::generations(root), &entries, root.join("boot/loader").is_dir()) else { return false };
+    match (std::fs::read(system::os_dir(root).join(format!("system-{g}")).join(MADE_FROM)), std::fs::read(file)) {
+        (Ok(made), Ok(now)) => !same_setup(&made, &now),
+        _ => false,
+    }
+}
+
+/// Same settings, whatever the comments and spacing.
+fn same_setup(a: &[u8], b: &[u8]) -> bool {
+    let parse = |t: &[u8]| serde_yaml::from_slice::<serde_yaml::Value>(t).ok();
+    a == b || matches!((parse(a), parse(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// The newest system an update can wait on: with a boot menu, the newest that has an entry.
+fn newest_made(gens: &[u64], entries: &[u64], has_menu: bool) -> Option<u64> {
+    gens.iter().rev().copied().find(|g| !has_menu || entries.contains(g))
+}
+
+/// An update nobody watches never drops a package because the network blinked: it keeps
+/// this system and tries again next time. (One gone from the catalog is still left out.)
+fn whole_update(when: When, missed: &[String]) -> Result<()> {
+    if when == When::NextStart && !missed.is_empty() {
+        bail!("the update couldn't reach a binary cache for {}, so this system stays as it is until the next try", missed.join(", "));
+    }
+    Ok(())
 }
 
 /// The newest couldn't start (out of tries) and an older one runs: that one.
@@ -943,16 +1006,27 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
             root.join(crate::migrate::TOP).display()
         );
     }
-    let spec = spec(store, file, config, &os, &base, people.clone(), next, &index, crate::secrets::computer_key_at(root))?;
+    let spec = spec(store, file, config, &os, &base, people.clone(), next, &index, crate::secrets::computer_key_at(root), when == When::NextStart)?;
     let os_dir = system::os_dir(root);
     let tmp = os_dir.join(format!(".system-{next}"));
     let built = system::build(store, &index, &spec, &tmp)?;
+    if let Err(e) = whole_update(when, &built.missed) {
+        let _ = crate::store::remove_tree(&tmp);
+        return Err(e);
+    }
     for l in &built.left_out {
         crate::say!("leaving out {l}");
     }
+    // The file as it was made from: the daily update leaves an admin's later edits alone.
+    if let Ok(text) = std::fs::read(file) {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(tmp.join(MADE_FROM)).and_then(|mut f| f.write_all(&text))?;
+    }
     let current = std::fs::read_link(root.join("run/current-system")).ok().map(|p| root.join(p.to_string_lossy().trim_start_matches('/')));
-    // An update compares with the newest made: it may already wait for the next start.
-    let newest = gens.last().map(|g| os_dir.join(format!("system-{g}")));
+    // An update compares with the newest made: it may already wait for the next start. Only
+    // one that got its boot entry: a version cut short before would make it "up to date" forever.
+    let entries: Vec<u64> = system::boot_menu::entries(&root.join("boot")).iter().map(|e| e.generation).collect();
+    let newest = newest_made(&gens, &entries, root.join("boot/loader").is_dir()).map(|g| os_dir.join(format!("system-{g}")));
     let against = if when == When::NextStart { newest.or(current.clone()) } else { current.clone() };
     let old: BTreeSet<String> = against.as_deref().map(system::roots_of).unwrap_or_default().into_iter().collect();
     let new: BTreeSet<String> = built.roots.iter().cloned().collect();
@@ -1022,7 +1096,7 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
             .into_iter()
             .filter_map(|g| Some((image::kernel_on(&esp, g), store.phys(&std::fs::read_link(os_dir.join(format!("system-{g}/kernel"))).ok()?.to_string_lossy()))))
             .collect();
-        let systemd_boot = store.phys(&std::fs::read_link(dir.join("systemd"))?.to_string_lossy()).join("lib/systemd/boot/efi/systemd-bootx64.efi");
+        let systemd_boot = store.phys(&std::fs::read_link(dir.join("systemd"))?.to_string_lossy()).join(crate::cross::systemd_boot());
         if sbsign.exists() && secureboot::own_key(root, &[esp.clone(), root.join("efi")], &systemd_boot, &kernels, &host, &dir.join("sw/bin/openssl"), &sbsign)?.is_some() {
             crate::say!("note: this computer has a Secure Boot key of its own now: at the next start, the firmware asks to learn it (Enroll key from disk, then nami-key.cer)");
         }
@@ -1033,8 +1107,7 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
             }
             None => None,
         };
-        // One try: a start that doesn't reach a login screen (nami login-check) falls back.
-        // More tries only meant more restarts into the same black screen.
+        // Counted tries: a start that doesn't reach a login screen (nami login-check) falls back.
         image::boot_files(&esp, next, &store.phys(&built.kernel), &dir.join("initrd"), &built.path, &booted_disk(), &built.kernel_options, Some(UPDATE_TRIES), signer.as_ref())?;
         // Menu settings are on the ESP: /efi when Windows has its own, else /boot.
         let menu = if root.join("efi/loader").is_dir() { root.join("efi") } else { esp.clone() };
@@ -1240,7 +1313,7 @@ fn add_people(root: &Path, people: &[system::Person]) -> Result<()> {
     crate::store::write_atomic_mode(&etc.join("passwd"), passwd.as_bytes(), 0o644)?;
     crate::store::write_atomic_mode(&etc.join("shadow"), shadow.as_bytes(), 0o600)?;
     for p in &new {
-        crate::say!("✓ Added {} · they log in once an admin gives them a password · sudo passwd {}", p.login, p.login);
+        crate::say!("✓ Added {} · they log in once an administrator gives them a password · sudo passwd {}", p.login, p.login);
     }
     Ok(())
 }
@@ -1517,17 +1590,51 @@ pub fn write_stick(image: &Path, dev: &Path, yes: bool) -> Result<()> {
     dst.sync_all()?;
     report("done", None, &format!("{} is ready: start a computer from it (F12, F9 or Esc as it starts)", dev.display()));
     eprintln!("\r\x1b[K{}", crate::style::err().line(&format!("✓ {} is ready · start a computer from it", dev.display())));
-    eprintln!("{}", crate::style::err().dim("  Plug it in, and pick it in the boot menu (F12, F9 or Esc as it starts). If it says Secure Boot, turn that off in its firmware settings."));
+    eprintln!("{}", crate::style::err().dim("  Plug it in, and pick it in the boot menu (F12, F9 or Esc as it starts). With Secure Boot on, it asks once to enroll a key: Enroll key from disk, then nami-key.cer."));
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    // The daily update keeps the running system when the network blinked; `nami apply` says it.
+    #[test]
+    fn an_update_never_stages_a_system_the_network_cut_short() {
+        use super::{newest_made, whole_update, When};
+        // Version 5 never got its boot entry: the update compares with 4, so it's made again.
+        assert_eq!(newest_made(&[3, 4, 5], &[3, 4], true), Some(4));
+        assert_eq!(newest_made(&[3, 4, 5], &[], false), Some(5), "a VM its host starts has no menu");
+        let missed = vec!["firefox".to_string()];
+        assert!(whole_update(When::NextStart, &missed).unwrap_err().to_string().contains("couldn't reach a binary cache for firefox"));
+        assert!(whole_update(When::Now, &missed).is_ok());
+        assert!(whole_update(When::NextStart, &[]).is_ok());
+    }
+
     #[test]
     fn a_time_zone_is_a_name_under_zoneinfo() {
         assert_eq!(super::timezone_in("hostname: a\ntimezone: Asia/Tokyo\n").as_deref(), Some("Asia/Tokyo"));
         assert_eq!(super::timezone_in("timezone: auto\n").as_deref(), Some("auto"));
         assert_eq!(super::timezone_in("packages: [git]\n"), None);
+    }
+
+    // An admin's edit not applied yet isn't staged by the daily update; comments don't count.
+    #[test]
+    fn the_daily_update_leaves_an_admins_edits_alone() {
+        let root = std::env::temp_dir().join(format!("nami-not-applied-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sys = super::system::os_dir(&root).join("system-2");
+        std::fs::create_dir_all(&sys).unwrap();
+        std::fs::create_dir_all(root.join("boot/loader/entries")).unwrap();
+        std::fs::write(root.join("boot/loader/entries/nami-2.conf"), "").unwrap();
+        let file = root.join("system.nami.yaml");
+        std::fs::write(&file, "packages: [git]\n").unwrap();
+        assert!(!super::not_applied(&root, &file), "an older system, made before: unknown");
+        std::fs::write(sys.join(super::MADE_FROM), "packages: [git]\n").unwrap();
+        assert!(!super::not_applied(&root, &file));
+        std::fs::write(&file, "# mine\npackages:\n  - git\n").unwrap();
+        assert!(!super::not_applied(&root, &file), "a comment");
+        std::fs::write(&file, "packages: [git, vim]\n").unwrap();
+        assert!(super::not_applied(&root, &file));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -1660,8 +1767,8 @@ mod tests {
         let entry = std::fs::read_to_string(esp.join("loader/entries/nami-3.conf")).unwrap();
         image::boot_files(&esp, 3, &f, &f, "/nami/os/system-3", "tray.root=UUID=0b2b8f5e-1c1d-4c1e-9a55-3a9d5d8f0e11", &["pcie_aspm=off".into()], Some(UPDATE_TRIES), None).unwrap();
         let names: Vec<String> = std::fs::read_dir(esp.join("loader/entries")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!(names, ["nami-3+1.conf"]);
-        assert!(std::fs::read_to_string(esp.join("loader/entries/nami-3+1.conf")).unwrap().contains("rd.udev.log_level=3 pcie_aspm=off\n"));
+        assert_eq!(names, ["nami-3+2.conf"]);
+        assert!(std::fs::read_to_string(esp.join("loader/entries/nami-3+2.conf")).unwrap().contains("rd.udev.log_level=3 pcie_aspm=off\n"));
         assert!(entry.contains("title namiOS (version 3)") && entry.contains("linux /nami/3/kernel") && entry.contains("tray.system=/nami/os/system-3") && entry.contains("tray.root=UUID=0b2b8f5e-1c1d-4c1e-9a55-3a9d5d8f0e11"));
         assert!(esp.join("nami/3/initrd").is_file() && !esp.join("tray").exists());
         assert_eq!(image::kernel_on(&esp, 3), esp.join("nami/3/kernel"));

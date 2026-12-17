@@ -21,6 +21,22 @@ pub fn login_is_fine(login: &str) -> bool {
     chars.next().is_some_and(|c| c.is_ascii_lowercase() || c == '_') && login.len() <= 32 && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-') && !["root", "nobody", "nami", "greeter"].contains(&login)
 }
 
+/// Why an account name can't be used, matching `login_is_fine`'s rules; `also_taken` are taken too.
+pub fn login_problem(login: &str, also_taken: &[&str]) -> Option<&'static str> {
+    let reserved = ["root", "nobody", "nami", "greeter"].contains(&login) || also_taken.contains(&login);
+    if login.is_empty() {
+        Some("Enter an account name.")
+    } else if reserved {
+        Some("That account name is reserved. Choose another.")
+    } else if login.len() > 32 {
+        Some("Account names can be up to 32 characters.")
+    } else if !login_is_fine(login) {
+        Some("Account names use lowercase letters, digits, hyphens and underscores, and start with a letter.")
+    } else {
+        None
+    }
+}
+
 #[allow(dead_code)]
 pub fn hostname_is_fine(name: &str) -> bool {
     !name.is_empty() && name.len() <= 63 && name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
@@ -167,6 +183,18 @@ pub fn zone_options(tab: &str, countries: &str) -> Vec<(String, String, String)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_an_account_name_cant_be_used() {
+        assert_eq!(login_problem("ada", &[]), None);
+        assert_eq!(login_problem("ada_l-2", &[]), None);
+        assert_eq!(login_problem("", &[]), Some("Enter an account name."));
+        assert_eq!(login_problem("root", &[]), Some("That account name is reserved. Choose another."));
+        assert_eq!(login_problem("namios", &["namios"]), Some("That account name is reserved. Choose another."));
+        assert!(login_problem("Ada", &[]).unwrap().starts_with("Account names use"));
+        assert!(login_problem("1ada", &[]).unwrap().starts_with("Account names use"));
+        assert_eq!(login_problem(&"a".repeat(33), &[]), Some("Account names can be up to 32 characters."));
+    }
 
     #[test]
     fn a_keyboard_for_a_language() {

@@ -63,6 +63,8 @@ pub struct Device {
     pub on: bool,
     pub strength: u32,
     pub locked: bool,
+    /// 802.1X: a name and password.
+    pub enterprise: bool,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -106,6 +108,11 @@ fn run(program: &str, args: &[&str]) -> String {
     crate::bounded::text(program, args, Duration::from_secs(2))
 }
 
+/// NetworkManager's made-up "Wired connection 1" is just Ethernet to a person.
+fn wired_name(name: &str) -> String {
+    if name.is_empty() || name.starts_with("Wired connection") { "Ethernet".into() } else { name.to_string() }
+}
+
 /// Debug builds with `NAMI_DESKTOP_DEMO`: shows a fictional computer for screenshots, changes nothing.
 pub(crate) fn demo() -> bool {
     cfg!(debug_assertions) && std::env::var_os("NAMI_DESKTOP_DEMO").is_some()
@@ -113,8 +120,8 @@ pub(crate) fn demo() -> bool {
 
 fn demo_now() -> Now {
     use crate::screen_light::{Level as Light, Output, Way};
-    let device = |name: &str, on: bool| Device { id: name.to_string(), name: name.to_string(), on, strength: 0, locked: false };
-    let network = |name: &str, on: bool, strength: u32, locked: bool| Device { id: name.to_string(), name: name.to_string(), on, strength, locked };
+    let device = |name: &str, on: bool| Device { id: name.to_string(), name: name.to_string(), on, strength: 0, locked: false, enterprise: false };
+    let network = |name: &str, on: bool, strength: u32, locked: bool| Device { id: name.to_string(), name: name.to_string(), on, strength, locked, enterprise: false };
     Now {
         sound: Level { percent: 45, muted: false },
         mic: Level { percent: 70, muted: false },
@@ -297,7 +304,7 @@ fn devices(status: &str, section: &str) -> Vec<Device> {
                 Some(screen) if name.contains("HDMI") || name.contains("DisplayPort") => screen.to_string(),
                 _ => name.trim_end_matches(" Analog Stereo").trim_end_matches(" Digital Stereo").to_string(),
             };
-            Some(Device { id: id.trim().to_string(), name, on, strength: 0, locked: false })
+            Some(Device { id: id.trim().to_string(), name, on, strength: 0, locked: false, enterprise: false })
         })
         .collect()
 }
@@ -455,7 +462,7 @@ fn vpns_in(said: &str) -> Vec<Device> {
         .filter_map(|line| {
             let f = wifi::fields(line);
             let [name, id, kind, active] = f.get(..4)? else { return None };
-            matches!(kind.as_str(), "vpn" | "wireguard").then(|| Device { id: id.clone(), name: name.clone(), on: active == "yes", strength: 0, locked: false })
+            matches!(kind.as_str(), "vpn" | "wireguard").then(|| Device { id: id.clone(), name: name.clone(), on: active == "yes", strength: 0, locked: false, enterprise: false })
         })
         .collect()
 }
@@ -469,7 +476,7 @@ fn slow(now: &mut Now) {
     now.receiving = receiving.there.then_some(receiving.mode);
     now.vpns = vpns_in(&run("nmcli", &["-t", "-f", "NAME,UUID,TYPE,ACTIVE", "connection", "show"]));
     if let Some(t) = crate::tailscale::read().filter(|t| t.signed_in()) {
-        now.vpns.push(Device { id: TAILSCALE.to_string(), name: "Tailscale".to_string(), on: t.running(), strength: 0, locked: false });
+        now.vpns.push(Device { id: TAILSCALE.to_string(), name: "Tailscale".to_string(), on: t.running(), strength: 0, locked: false, enterprise: false });
     }
     power_modes(now);
     now.limit = std::path::Path::new(LIMIT).exists().then(|| run(LIMIT, &["status"]).trim().parse().ok()).flatten();
@@ -481,7 +488,7 @@ fn slow(now: &mut Now) {
             // nmcli escapes colons in names.
             let f = wifi::fields(line);
             if f.len() >= 4 && !f[1].is_empty() && seen.insert(f[1].clone()) {
-                now.networks.push(Device { id: f[1].clone(), name: f[1].clone(), on: f[0] == "*", strength: f[2].parse().unwrap_or(0), locked: !f[3].is_empty() });
+                now.networks.push(Device { id: f[1].clone(), name: f[1].clone(), on: f[0] == "*", strength: f[2].parse().unwrap_or(0), locked: !f[3].is_empty(), enterprise: wifi::enterprise(&f[3]) });
             }
         }
         now.networks.sort_by_key(|n| (!n.on, 100 - n.strength.min(100)));
@@ -503,7 +510,7 @@ fn slow(now: &mut Now) {
                 let mut f = l.splitn(3, ' ');
                 f.next()?;
                 let id = f.next()?.to_string();
-                Some(Device { on: connected.contains(&id), id, name: f.next()?.to_string(), strength: 0, locked: false })
+                Some(Device { on: connected.contains(&id), id, name: f.next()?.to_string(), strength: 0, locked: false, enterprise: false })
             })
             .collect();
     }
@@ -647,11 +654,11 @@ impl Tile {
             Tile::Network => "Network",
             Tile::Bluetooth => "Bluetooth",
             Tile::Receiving => "Receiving",
-            Tile::Focus => "Focus",
+            Tile::Focus => "Do Not Disturb",
             Tile::Microphone => "Microphone",
             Tile::Brightness => "Display",
             Tile::Dark => "Dark",
-            Tile::Night => "Night",
+            Tile::Night => "Night Light",
             Tile::Windows => "Windows",
             Tile::Sound => "Sound",
             Tile::AirPods => "AirPods",
@@ -865,6 +872,10 @@ pub struct Controls {
     focus: FocusHandle,
     asking: Option<String>,
     password: Entity<TextInput>,
+    /// An 802.1X network asks a name too, and a domain to check its certificate.
+    asking_enterprise: bool,
+    identity: Entity<TextInput>,
+    domain: Entity<TextInput>,
     /// The network being joined, and the one that last failed.
     joining: Option<String>,
     failed: Option<String>,
@@ -1040,7 +1051,7 @@ fn open_as(menu: Menu, x: Option<f32>, arrive: bool, cx: &mut App) {
             note(&now, menu, &wanted);
             let mut grown = surface::Grown::new(arrive, cx);
             grown.outside = outside;
-            Controls { now, menu, grown, from_x: x, right, view: View::Main, focus, asking: None, password: cx.new(|cx| TextInput::new(cx, "Password", "", true)), joining: None, failed: None, wrong_password: false, dragging: None, shown: Vec::new(), frame: None, set_at: None, scrolled: 0., screen_width, night, warmth, quiet_power, wanted, timer: crate::island::timer_left(cx), main_scroll: gpui::ScrollHandle::new(), screen_height, a11y: Vec::new(), rows: gpui::ScrollHandle::new(), apps: Default::default(), who: who(), playing: demo_playing().or_else(|| crate::island::playing(cx)), measured: Rc::new(Cell::new(None)), tall: None, turn: crate::motion::Sprung::at(1.), forward: true, rings: crate::motion::Sprung::at(0.), rings_in: None, choosing: power::Choosing::default() }
+            Controls { now, menu, grown, from_x: x, right, view: View::Main, focus, asking: None, password: cx.new(|cx| TextInput::new(cx, "Password", "", true)), asking_enterprise: false, identity: cx.new(|cx| TextInput::new(cx, "Name", "", false)), domain: cx.new(|cx| TextInput::new(cx, "Domain (optional)", "", false)), joining: None, failed: None, wrong_password: false, dragging: None, shown: Vec::new(), frame: None, set_at: None, scrolled: 0., screen_width, night, warmth, quiet_power, wanted, timer: crate::island::timer_left(cx), main_scroll: gpui::ScrollHandle::new(), screen_height, a11y: Vec::new(), rows: gpui::ScrollHandle::new(), apps: Default::default(), who: who(), playing: demo_playing().or_else(|| crate::island::playing(cx)), measured: Rc::new(Cell::new(None)), tall: None, turn: crate::motion::Sprung::at(1.), forward: true, rings: crate::motion::Sprung::at(0.), rings_in: None, choosing: power::Choosing::default() }
         })
     });
     let opened = opened.ok();
@@ -1160,17 +1171,12 @@ impl Controls {
         if event.keystroke.key == "escape" && event.is_held {
             return;
         }
-        let typing = gpui::Focusable::focus_handle(self.password.read(cx), cx).is_focused(window);
+        let typing = [&self.password, &self.identity, &self.domain].iter().any(|f| gpui::Focusable::focus_handle(f.read(cx), cx).is_focused(window));
         let leave = self.view == View::Leave;
         match event.keystroke.key.as_str() {
             "escape" if leave && power::escape(&self.choosing) == power::Esc::Cancel => power::cancel(self, window, cx),
             "escape" => match escape(self.menu, self.view, self.asking.is_some()) {
-                Esc::Password => {
-                    self.asking = None;
-                    self.failed = None;
-                    window.focus(&self.focus, cx);
-                    cx.notify();
-                }
+                Esc::Password => self.cancel_asking(window, cx),
                 Esc::Back => self.back(window, cx),
                 Esc::Close => self.grown.leave(window, cx),
             },
@@ -1222,28 +1228,53 @@ impl Controls {
         cx.notify();
     }
 
+    fn cancel_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.asking = None;
+        self.failed = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     fn connect_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let password = self.password.read(cx).content.to_string();
-        if password.is_empty() {
+        let identity = self.identity.read(cx).content.trim().to_string();
+        if password.is_empty() || (self.asking_enterprise && identity.is_empty()) {
             return;
         }
         if let Some(network) = self.asking.take() {
             // So Escape still arrives here.
             window.focus(&self.focus, cx);
             self.password.update(cx, |p, cx| p.set(cx, ""));
-            self.join(network, Some(password), window, cx);
+            let sign_in = self.asking_enterprise.then(|| (identity, self.domain.read(cx).content.trim().to_string()));
+            self.join_with(network, Some(password), sign_in, window, cx);
         }
     }
 
     /// Asks again on a wrong password; notifies if the panel has closed meanwhile.
     fn join(&mut self, network: String, password: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.join_with(network, password, None, window, cx)
+    }
+
+    /// `sign_in`: an 802.1X network's name and domain.
+    fn join_with(&mut self, network: String, password: Option<String>, sign_in: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
         self.joining = Some(network.clone());
         self.failed = None;
         self.wrong_password = false;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let name = network.clone();
-            let joined = if demo() { Ok(()) } else { cx.background_executor().spawn(async move { wifi::join(&name, password.as_deref()) }).await };
+            let joined = if demo() {
+                Ok(())
+            } else {
+                cx.background_executor()
+                    .spawn(async move {
+                        match (&sign_in, &password) {
+                            (Some((identity, domain)), Some(password)) => wifi::join_enterprise(&name, &wifi::SignIn { identity, password, domain: Some(domain.as_str()) }),
+                            _ => wifi::join(&name, password.as_deref()),
+                        }
+                    })
+                    .await
+            };
             let shown = this.update_in(cx, |this, window, cx| {
                 this.joining = None;
                 if let Err(why) = joined {
@@ -1251,7 +1282,7 @@ impl Controls {
                     this.wrong_password = why == wifi::Refused::Password;
                     if this.wrong_password {
                         this.asking = Some(network.clone());
-                        let handle = gpui::Focusable::focus_handle(this.password.read(cx), cx);
+                        let handle = gpui::Focusable::focus_handle(if this.asking_enterprise && this.identity.read(cx).content.is_empty() { this.identity.read(cx) } else { this.password.read(cx) }, cx);
                         window.focus(&handle, cx);
                     }
                 }
@@ -1679,7 +1710,7 @@ impl Controls {
             Tile::Network => {
                 let said = match (&now.wired, &now.cable) {
                     _ if now.networking_off => "Networking Off".to_string(),
-                    (Some(name), _) => name.clone(),
+                    (Some(name), _) => wired_name(name),
                     (None, Some((_, false))) => "Cable Unplugged".to_string(),
                     _ => "Not Connected".to_string(),
                 };
@@ -1730,7 +1761,7 @@ impl Controls {
                     _ => "Off",
                 };
                 // Back on in its previous mode (`NIGHT_WAS`), so pressing doesn't lose a schedule.
-                self.line(tile, "sun-moon", "Night", said.to_string(), self.night != "off" || sleeping, Some(Box::new(|this, cx| {
+                self.line(tile, "sun-moon", "Night Light", said.to_string(), self.night != "off" || sleeping, Some(Box::new(|this, cx| {
                     let next = if this.night == "off" { was_on(&NIGHT_WAS, "always") } else { "off".to_string() };
                     this.set_night(&next, cx);
                 })), cx)
@@ -2096,7 +2127,7 @@ impl Controls {
         let tools: &[(&'static str, &'static str, &'static str, &'static str)] = if recording {
             &[("capture-stop", "stop", "Stop Recording", "stop")]
         } else {
-            &[("capture-screen", "camera", "Capture Entire Screen", "screen"), ("capture-area", "area", "Capture Selected Area", "area"), ("capture-record", "record-screen", "Record Entire Screen", "record")]
+            &[("capture-screen", "camera", "Screenshot of Entire Screen", "screen"), ("capture-area", "area", "Screenshot of Selected Area", "area"), ("capture-record", "record-screen", "Record Entire Screen", "record")]
         };
         let buttons = tools.iter().map(|&(id, icon, said, what)| {
             round_button(id, icon, said, recording, cx).on_click(cx.listener(move |_, _, window, cx| {
@@ -2252,7 +2283,29 @@ impl Controls {
 
     fn toggle_bluetooth(&mut self, cx: &mut Context<Self>) {
         self.now.bluetooth_on = !self.now.bluetooth_on;
-        go("bluetoothctl", &["power", if self.now.bluetooth_on { "on" } else { "off" }]);
+        let on = self.now.bluetooth_on;
+        if on && !demo() {
+            // Blocked by a radio switch (rfkill), it's unblocked first; a failure is said, not kept quiet.
+            cx.spawn(async move |this, cx| {
+                let done = cx
+                    .background_executor()
+                    .spawn(async {
+                        let _ = run("rfkill", &["unblock", "bluetooth"]);
+                        crate::bounded::text("bluetoothctl", &["power", "on"], Duration::from_secs(8)).contains("succeeded")
+                    })
+                    .await;
+                if !done {
+                    let _ = this.update(cx, |this, cx| {
+                        this.now.bluetooth_on = false;
+                        cx.notify();
+                    });
+                    go("notify-send", &["-a", "Bluetooth", "-i", "bluetooth", "--", "Bluetooth", "Bluetooth couldn't be turned on."]);
+                }
+            })
+            .detach();
+        } else {
+            go("bluetoothctl", &["power", if on { "on" } else { "off" }]);
+        }
         self.set_here(cx);
     }
 
@@ -2376,9 +2429,10 @@ impl Controls {
                     this.set_here(cx);
                 } else if network.locked && !known {
                     this.asking = Some(network.name.clone());
+                    this.asking_enterprise = network.enterprise;
                     this.failed = None;
                     this.wrong_password = false;
-                    let handle = gpui::Focusable::focus_handle(this.password.read(cx), cx);
+                    let handle = gpui::Focusable::focus_handle(if network.enterprise { this.identity.read(cx) } else { this.password.read(cx) }, cx);
                     window.focus(&handle, cx);
                     cx.notify();
                 } else {
@@ -2388,8 +2442,11 @@ impl Controls {
         }).collect()
     }
 
-    fn password_asked(&self) -> Option<gpui::Div> {
+    fn password_asked(&mut self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let network = self.asking.clone()?;
+        let enterprise = self.asking_enterprise;
+        let ask = if enterprise { format!("Enter your name and password for “{network}”.") } else { format!("Enter the password for “{network}”.") };
+        let unchecked = enterprise && self.domain.read(cx).content.trim().is_empty();
         Some(
             div()
                 .flex()
@@ -2398,9 +2455,20 @@ impl Controls {
                 .child(if self.wrong_password {
                     div().text_size(px(text::META)).text_color(rgb(color::bad())).child(format!("Incorrect password for “{network}”. Try again."))
                 } else {
-                    div().text_size(px(text::META)).text_color(rgb(color::muted())).child(format!("Enter the password for “{network}”."))
+                    div().text_size(px(text::META)).text_color(rgb(color::muted())).child(ask)
                 })
-                .child(self.password.clone()),
+                .when(enterprise, |d| d.child(self.identity.clone()))
+                .child(self.password.clone())
+                .when(enterprise, |d| d.child(self.domain.clone()))
+                .when(unchecked, |d| d.child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(wifi::UNCHECKED)))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap(px(6.))
+                        .child(crate::look::push_button("wifi-cancel", "Cancel", false, true).stop(cx).on_click(cx.listener(|this, _, window, cx| this.cancel_asking(window, cx))))
+                        .child(crate::look::push_button("wifi-join", "Join", true, true).stop(cx).on_click(cx.listener(|this, _, window, cx| this.connect_asked(window, cx)))),
+                ),
         )
     }
 
@@ -2428,7 +2496,7 @@ impl Controls {
             if now.wifi_there {
                 let on = now.wifi_on;
                 col = col.child(self.top("Wi-Fi", Some((on, Self::toggle_wifi)), false, cx));
-                col = col.children(self.password_asked());
+                col = col.children(self.password_asked(cx));
                 let rows = self.wifi_rows(cx);
                 col = col.child(self.list_of(rows, if on { "Searching for networks…" } else { "Wi-Fi Off" }, 56.));
             }
@@ -2439,7 +2507,7 @@ impl Controls {
                     (None, false) => div().child("Cable Unplugged"),
                     (None, true) => div().child("Connect"),
                 };
-                let row = self.device_row(500, "network", connected.clone().unwrap_or_else(|| "Ethernet".into()), connected.is_some(), right, move |this, _, cx| {
+                let row = self.device_row(500, "network", connected.as_deref().map_or_else(|| "Ethernet".into(), wired_name), connected.is_some(), right, move |this, _, cx| {
                     if connected.is_none() && plugged {
                         go("nmcli", &["device", "connect", &device]);
                         this.set_here(cx);
@@ -2656,7 +2724,7 @@ impl Controls {
         let on = self.now.wifi_on;
         let top = self.top("Wi-Fi", Some((on, Self::toggle_wifi)), true, cx);
         let rows = self.wifi_rows(cx);
-        let asking = self.password_asked();
+        let asking = self.password_asked(cx);
         let body = self.body_of(rows, if on { "Searching for networks…" } else { "Wi-Fi Off" }, ("Wi-Fi Settings", "network"), cx);
         div().flex().flex_col().gap(px(8.)).child(top).children(asking).child(body)
     }
@@ -2786,7 +2854,7 @@ impl Controls {
     fn focus_body(&mut self, back: bool, cx: &mut Context<Self>) -> gpui::Div {
         let hours = cx.global::<crate::notifications::Shared>().0.read(cx).focus.filter(|f| f.hours);
         let clock = cx.global::<crate::settings::Now>().0.read(cx).bar.clock.clone();
-        let top = self.top("Focus", None, back, cx);
+        let top = self.top("Do Not Disturb", None, back, cx);
         let rows = self.focus_rows(cx);
         div()
             .flex()
@@ -2795,7 +2863,7 @@ impl Controls {
             .child(top)
             .when_some(hours, |d, f| {
                 let until = f.until.map(|at| format!(" until {}", crate::focus::time_of(at, &clock))).unwrap_or_default();
-                d.child(aside(format!("Quiet hours are on{until}.")))
+                d.child(aside(format!("Do Not Disturb is scheduled{until}.")))
             })
             .child(div().flex().flex_col().gap(px(2.)).children(rows))
             .child(aside("Notifications arrive silently. Sleep also makes the screen warmer."))
@@ -2991,7 +3059,7 @@ impl Controls {
     }
 
     fn night_view(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        let top = self.top("Night", None, true, cx);
+        let top = self.top("Night Light", None, true, cx);
         let sleeping = cx.global::<crate::notifications::Shared>().0.read(cx).focus.is_some_and(|f| f.kind == crate::focus::Kind::Sleep);
         let now = self.night.clone();
         let rows: Vec<gpui::AnyElement> = [("off", "Off"), ("sunset", "Sunset to Sunrise"), ("always", "Always")]
@@ -3012,7 +3080,7 @@ impl Controls {
             .child(top)
             .child(div().flex().flex_col().gap(px(2.)).children(rows))
             .child(warmth)
-            .when(sleeping, |d| d.child(aside("During Sleep, Night stays on until morning.")))
+            .when(sleeping, |d| d.child(aside("During Sleep, Night Light stays on until morning.")))
             .child(to_settings(("Display Settings", "displays"), cx))
     }
 
@@ -3134,7 +3202,7 @@ impl Controls {
         };
         let said = match self.timer {
             Some(left) => format!("{} remaining. The countdown shows in the menu bar.", crate::island::clock_of(left)),
-            None => "Counts down in the island and plays a sound when done.".to_string(),
+            None => "Counts down next to the clock. Plays a sound when done.".to_string(),
         };
         div()
             .flex()
@@ -3242,7 +3310,7 @@ mod tests {
     }
 
     fn device(name: &str, on: bool) -> Device {
-        Device { id: name.to_string(), name: name.to_string(), on, strength: 0, locked: false }
+        Device { id: name.to_string(), name: name.to_string(), on, strength: 0, locked: false, enterprise: false }
     }
 
     fn screen(name: &str) -> Output {
@@ -3509,7 +3577,7 @@ mod tests {
     #[test]
     fn airpods_among_where_the_sound_plays() {
         use super::{Device, pods_of};
-        let out = |name: &str| Device { id: "1".into(), name: name.into(), on: true, strength: 0, locked: false };
+        let out = |name: &str| Device { id: "1".into(), name: name.into(), on: true, strength: 0, locked: false, enterprise: false };
         let pods = |name: &str| crate::pods::Pods { name: name.into(), connected: true, model: 0x2014, ..crate::pods::Pods::default() };
         let one = [pods("Ada's AirPods Pro")];
         assert_eq!(pods_of(&out("Ada's AirPods Pro"), &one).map(|p| p.name), Some("Ada's AirPods Pro".into()));

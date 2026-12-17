@@ -285,6 +285,10 @@ impl Index {
                     self.remove(i);
                 }
             } else if event.mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
+                // Hidden names stay out, as in the first scan (~/.cache made later, a .git).
+                if event.name.first() == Some(&b'.') {
+                    continue;
+                }
                 let name = OsStr::from_bytes(&event.name);
                 let path = self.path(parent).join(name);
                 let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };

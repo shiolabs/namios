@@ -12,6 +12,6 @@
   run: command -v zenity >/dev/null && echo there
   expect: "^there"
 "The second screen's chooser is in namiOS's desktop":
-  # Passes until the updated system is booted.
-  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); [ "$(readlink -f /run/current-system)" = "$(readlink -f "$n")" ] || { echo there; exit 0; }; grep -q 'nami-desktop screens' /etc/namios/screens && echo there )
+  # In the newest system: what starts next, even before the restart after an update.
+  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); cat "$n/etc/namios/screens" "$n/copy/namios/screens" 2>/dev/null | grep -q 'nami-desktop screens' && echo there )
   expect: "^there"

@@ -124,6 +124,9 @@ impl Os for Namios {
                     window.observe_window_appearance(|window, _| crate::follow_theme(window)).detach();
                     let w = cx.new(|cx| install_namios::InstallNamios::new(ask, cx));
                     w.update(cx, |w, cx| w.focus(window, cx));
+                    // Closing mid-install would leave the disk half written.
+                    let busy = w.downgrade();
+                    window.on_window_should_close(cx, move |_, cx| !busy.upgrade().is_some_and(|w| w.read(cx).installing()));
                     w
                 },
             )
@@ -192,6 +195,11 @@ impl Os for Namios {
                         w
                     });
                     w.update(cx, |w, cx| w.focus(window, cx));
+                    let closing = w.downgrade();
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let _ = closing.update(cx, |w, _| w.settle());
+                        true
+                    });
                     w
                 },
             )

@@ -40,7 +40,7 @@ impl Install {
             keep_windows: true,
             size: { let f = field(cx, "120", false); f.update(cx, |i, cx| i.set(cx, "120")); f },
             encrypt: false,
-            password: field(cx, "Password, 8 or more characters", true),
+            password: field(cx, "Disk password", true),
             again: field(cx, "Verify", true),
             confirming: false,
             step: None,
@@ -68,10 +68,10 @@ fn missing(g: &Shell, cx: &gpui::App) -> Option<String> {
     if i.encrypt {
         let (a, b) = (i.password.read(cx).content.to_string(), i.again.read(cx).content.to_string());
         if a.len() < 8 {
-            return Some("The password must have at least 8 characters.".into());
+            return Some("The disk password must have at least 8 characters.".into());
         }
         if a != b {
-            return Some("The passwords don't match.".into());
+            return Some("The disk passwords don't match.".into());
         }
     }
     None
@@ -223,7 +223,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 cx.notify();
             }))
             .child(tick("encrypt-tick".into(), g.os.install.encrypt))
-            .child("Encrypt the disk. You enter its password at every startup, and the disk can't be opened without it."),
+            .child("Encrypt the disk. The computer asks for the disk password each time it starts."),
     );
     if g.os.install.encrypt {
         page = page.child(div().flex().gap(px(8.)).w_full().max_w(px(420.)).child(div().flex_1().min_w_0().child(g.os.install.password.clone())).child(div().flex_1().min_w_0().child(g.os.install.again.clone())));

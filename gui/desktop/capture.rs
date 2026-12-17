@@ -169,8 +169,17 @@ fn begin(area: Option<Area>, cx: &mut App) {
     .detach();
 }
 
-/// Fails with its last error line if wf-recorder exits within 800 ms.
+/// Fails if wf-recorder exits within 800 ms: a plain sentence on screen, its own words in the journal.
 fn launch(area: Option<Area>) -> Result<Recording, String> {
+    launch_said(area).map_err(|raw| {
+        eprintln!("screen recording: {raw}");
+        if raw == NO_DISPLAY { raw } else { "The screen recording couldn't start.".to_string() }
+    })
+}
+
+const NO_DISPLAY: &str = "No display found to record.";
+
+fn launch_said(area: Option<Area>) -> Result<Recording, String> {
     let folder = recordings();
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let file = folder.join(format!("Screen Recording from {}.mp4", stamp()));
@@ -185,7 +194,7 @@ fn launch(area: Option<Area>) -> Result<Recording, String> {
             command.arg("-g").arg(format!("{},{} {w}x{h}", ox + x.round() as i32, oy + y.round() as i32));
         }
         None => {
-            let output = niri::focused_output_now().ok_or("No display found to record.")?;
+            let output = niri::focused_output_now().ok_or(NO_DISPLAY)?;
             command.arg("-o").arg(output);
         }
     }
@@ -541,7 +550,7 @@ impl Thumb {
         }
         let mut share = entry("Share", 0);
         share.children = vec![entry("Nearby\u{2026}", 6)];
-        entries.extend([entry("Show in Files", 2), entry("Copy", 3), share, line, entry("Delete", 4)]);
+        entries.extend([entry("Show in Files", 2), entry("Copy", 3), share, line, entry("Move to Trash", 4)]);
         let me = cx.entity().downgrade();
         let file = self.file.clone();
         let video = self.video.is_some();

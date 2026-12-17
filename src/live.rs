@@ -108,7 +108,7 @@ fn person(root: &Path) -> Result<()> {
         ("user.nami.yaml", "# namiOS from its ISO: nothing here stays.\nnamios:\n  dock:\n    pinned: [namios-install, nami-gui, nami-apps, firefox, org.gnome.Nautilus, com.mitchellh.ghostty]\n  power:\n    lock-with-screen: false\n    lock-on-sleep: false\n".to_string()),
         (".local/share/applications/namios-install.desktop", DESKTOP_FILE.to_string()),
         // The welcome's tour, ending in Try or Install; windows floating, as for new people.
-        (".config/systemd/user/namios-install.service", "[Unit]\nDescription=Welcome to namiOS: try it or install it\nAfter=graphical-session.target\nPartOf=graphical-session.target\n[Service]\nExecStartPre=-/etc/namios/windows floating\nExecStart=/run/current-system/sw/bin/nami-gui --welcome\n[Install]\nWantedBy=graphical-session.target\n".to_string()),
+        (".config/systemd/user/namios-install.service", "[Unit]\nDescription=Welcome to namiOS: try it or install it\nAfter=graphical-session.target\nPartOf=graphical-session.target\n[Service]\nExecStartPre=-/etc/namios/windows floating\nExecStart=/run/current-system/sw/bin/nami-gui --welcome\nKillMode=process\n[Install]\nWantedBy=graphical-session.target\n".to_string()),
         (".local/state/nami/welcomed", String::new()),
         // This version is the one they start with: no What's New.
         (".local/state/nami/whats-new-seen", format!("{}\n", env!("CARGO_PKG_VERSION"))),

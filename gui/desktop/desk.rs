@@ -407,6 +407,8 @@ pub struct Desk {
     typed_at: Option<Instant>,
     /// Keyed by (name, all lines, text scale bits).
     lines: RefCell<HashMap<(String, bool, u32), Vec<String>>>,
+    /// Mac keys: niri turns Super+BackSpace into Shift+Home, BackSpace; when that Shift+Home came.
+    super_backspace: Option<Instant>,
     me: WeakEntity<Desk>,
 }
 
@@ -478,6 +480,7 @@ impl Desk {
                 typed: String::new(),
                 typed_at: None,
                 lines: RefCell::new(HashMap::new()),
+                super_backspace: None,
                 me: cx.entity().downgrade(),
             }
         })
@@ -777,7 +780,7 @@ impl Desk {
                 self.rename_next = Some(name);
                 self.look(cx);
             }
-            Err(e) => crate::system::say("The folder couldn't be made", &e.to_string()),
+            Err(e) => crate::system::say("Couldn't Create Folder", &e.to_string()),
         }
     }
 
@@ -838,7 +841,7 @@ impl Desk {
         let Some(dir) = self.dir.clone() else { return };
         let to = dir.join(new);
         if to.symlink_metadata().is_ok() {
-            crate::system::say(&format!("The name “{new}” is already taken"), "Please choose a different name.");
+            crate::system::say(&format!("The name “{new}” is already taken"), "Choose a different name.");
             return;
         }
         match std::fs::rename(dir.join(&r.name), &to) {
@@ -978,8 +981,9 @@ impl Desk {
             }
             "o" | "down" if command => self.open_picked(),
             "delete" => self.trash_picked(cx),
-            // In Mac key mode niri may send Super+BackSpace as plain BackSpace.
-            "backspace" if command || (mac && !m.shift && !m.alt) => self.trash_picked(cx),
+            "home" if mac && m.shift && !command => self.super_backspace = Some(Instant::now()),
+            // A plain BackSpace trashes only as the tail of niri's Super+BackSpace, never alone.
+            "backspace" if command || (mac && !m.shift && !m.alt && self.super_backspace.take().is_some_and(|at| at.elapsed() < Duration::from_millis(250))) => self.trash_picked(cx),
             "a" if command => {
                 self.picked = self.files.iter().map(|f| f.name.clone()).collect();
                 cx.notify();
@@ -1001,7 +1005,8 @@ impl Desk {
                     None => (0..self.files.len()).min_by_key(|&i| self.cells.get(i).copied().unwrap_or((0, 0))),
                 };
                 if let Some(to) = to {
-                    let name = self.files[to].name.clone();
+                    // Cells can briefly outnumber files (a file just went), before they are placed again.
+                    let Some(name) = self.files.get(to).map(|f| f.name.clone()) else { return };
                     if m.shift {
                         self.picked.insert(name.clone());
                         self.lead = Some(name);
@@ -1198,13 +1203,17 @@ fn put_into(paths: &[PathBuf], folder: &Path, how: Way2) -> Vec<String> {
                     }
                 }
                 Err(e) => {
-                    crate::system::say(&format!("“{name}” couldn't be moved"), &e.to_string());
+                    eprintln!("desktop: moving {}: {e}", path.display());
                     false
                 }
             },
         };
         if done {
             names.push(free);
+        } else {
+            // Said, never silent: a full disk or a file that can't be read.
+            let verb = if how == Way2::Copy { "copied" } else { "moved" };
+            crate::system::say(&format!("“{name}” couldn't be {verb}"), "Check that there's enough space and that you can open it.");
         }
     }
     names

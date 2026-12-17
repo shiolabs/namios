@@ -54,7 +54,7 @@ fn refresh_own_packages(file: &std::path::Path) -> Option<new::Refreshed> {
     }
 }
 
-pub(crate) fn usb(root: &std::path::Path, config: Option<String>, to: Option<PathBuf>, out: Option<PathBuf>, yes: bool, system_only: Option<PathBuf>, json: bool, password_stdin: bool, for_anyone: bool, iso: bool) -> Result<()> {
+pub(crate) fn usb(root: &std::path::Path, config: Option<String>, to: Option<PathBuf>, out: Option<PathBuf>, yes: bool, system_only: Option<PathBuf>, json: bool, password_stdin: bool, for_anyone: bool, iso: bool, arch: Option<String>) -> Result<()> {
     if json {
         super::json_progress();
     }
@@ -62,7 +62,7 @@ pub(crate) fn usb(root: &std::path::Path, config: Option<String>, to: Option<Pat
         super::password_from_stdin()?;
     }
     let store = Store::open(&root)?;
-    super::usb(&store, &root, &config.unwrap_or_default(), super::Flags { to, out, yes, system_only, for_anyone, iso })
+    super::usb(&store, &root, &config.unwrap_or_default(), super::Flags { to, out, yes, system_only, for_anyone, iso, arch })
 }
 
 pub(crate) fn usb_write(image: PathBuf, device: PathBuf, yes: bool, json: bool) -> Result<()> {
@@ -95,7 +95,16 @@ pub(crate) fn os_update(store: &Store) -> Result<()> {
     anyhow::ensure!(profile::is_root() && crate::nami_os::here(), "nami os-update is for a computer nami usb made, as root (nami-update.timer runs it)");
     // Cleanup first, so a low disk has room for the update.
     say_clean_up(clean_up_everything(&store));
-    println!("{}", style::out().line(&format!("✓ Catalog · {} packages", tell::thousands(Index::refresh(&store)?))));
+    let packages = match Index::refresh(&store) {
+        Ok(n) => n,
+        // The daily timer, offline: tried again tomorrow, not a failed service each day.
+        Err(e) if std::env::var_os("INVOCATION_ID").is_some() && offline(&format!("{e:#}")) => {
+            println!("{}", style::out().line(&format!("No network, so no update today: {e:#}")));
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    println!("{}", style::out().line(&format!("✓ Catalog · {} packages", tell::thousands(packages))));
     // The command table (`, cowsay`), weekly; best effort.
     let table = run_once::system_table(&store.var_dir());
     if std::fs::metadata(&table).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|e| e > run_once::FRESH) {
@@ -107,6 +116,11 @@ pub(crate) fn os_update(store: &Store) -> Result<()> {
     let file = config::system_file();
     // On any trouble the packages go back as they were, for the next try.
     keep_system_file_private(store)?;
+    // An admin's edits are theirs to apply: the update doesn't stage them for the next start.
+    if super::not_applied(store.root(), &file) {
+        println!("{}", style::out().line(&format!("The system is unchanged: {} has changes not applied yet (sudo nami apply)", file.display())));
+        return Ok(());
+    }
     let refreshed = refresh_own_packages(&file);
     let switched = (|| -> Result<()> {
         let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
@@ -121,13 +135,24 @@ pub(crate) fn os_update(store: &Store) -> Result<()> {
     }
     // Apps namiOS added since: offered (Settings › Updates, a notification), never installed by themselves.
     let text = std::fs::read_to_string(&file).unwrap_or_default();
-    match super::default_apps::after_update(store.root(), &text, crate::selfupdate::CURRENT) {
+    // With what its own packages bring (./packages/mine listing an app): not offered again.
+    let also: Vec<String> = config::load(&file).map(|c| c.packages.iter().chain(c.os.iter().flat_map(|o| o.packages.iter())).cloned().collect()).unwrap_or_default();
+    match super::default_apps::after_update(store.root(), &text, &also, crate::selfupdate::CURRENT) {
         Ok(new) => {
             for name in new {
-                println!("{}", style::out().line(&format!("✓ {} Add it in Software Updates.", super::default_apps::offer_words(crate::selfupdate::CURRENT, &name))));
+                println!("{}", style::out().line(&format!("✓ {} Add it in Settings › Updates.", super::default_apps::offer_words(crate::selfupdate::CURRENT, &name))));
             }
         }
         Err(e) => eprintln!("namiOS's new apps: not now ({e:#})"),
+    }
+    // Drivers for this computer's hardware its file doesn't list: offered once.
+    match super::drivers::after_update(store.root(), &text, &also) {
+        Ok(found) => {
+            for device in found {
+                println!("{}", style::out().line(&format!("✓ {} Add it in Settings › Updates.", super::drivers::offer_words(&device))));
+            }
+        }
+        Err(e) => eprintln!("drivers for this computer: not now ({e:#})"),
     }
     // update-notify's state for the desktop; nami-update.service runs it after too.
     let state = std::path::Path::new("/etc/nami-os/update/state");
@@ -186,7 +211,7 @@ pub(crate) fn own_files(root: &std::path::Path) -> Result<()> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     if let Some(top) = config_top() {
         match tidy_first_login_copy(&home.join(".config/nami"), &top, &login, profile::is_admin()) {
-            Ok(gone) if !gone.is_empty() => eprintln!("{login}: took out of ~/.config/nami the copies of what's now an admin's or someone else's alone: {}", gone.join(", ")),
+            Ok(gone) if !gone.is_empty() => eprintln!("{login}: took out of ~/.config/nami the copies of what's now an administrator's or someone else's alone: {}", gone.join(", ")),
             Ok(_) => {}
             Err(e) => problems.push(format!("~/.config/nami: {e:#}")),
         }
@@ -382,7 +407,7 @@ pub(crate) fn os_users(root: &std::path::Path, system: PathBuf) -> Result<()> {
 /// Only on namiOS, and only while /etc/passwd has nobody (whatever system.nami.yaml says).
 fn may_add_first(root: &std::path::Path, on_namios: bool) -> Result<()> {
     anyhow::ensure!(on_namios, "this is namiOS's own setup: on namiOS alone");
-    anyhow::ensure!(super::seed::nobody_yet(root), "this computer has people already: an admin adds more");
+    anyhow::ensure!(super::seed::nobody_yet(root), "this computer has people already: an administrator adds more");
     Ok(())
 }
 
@@ -394,7 +419,21 @@ pub(crate) fn first_person(root: &std::path::Path, store: &Store, profiles: &Pro
     let person: super::FirstPerson = serde_json::from_str(&input).map_err(|e| anyhow::anyhow!("nami first-person: JSON on stdin: {e}"))?;
     let file = system_config();
     let ops = super::first_person(&file, &person)?;
-    edit_and_apply(&store, &profiles, &file, &ops, false)?;
+    // Drivers install-to wrote in (NVIDIA's: built from NVIDIA's download) need the internet:
+    // without it they come out again, for an update to offer once it's online.
+    let drivers = super::drivers::pending(root);
+    if let Err(e) = edit_and_apply(&store, &profiles, &file, &ops, false) {
+        if drivers.is_empty() {
+            return Err(e);
+        }
+        eprintln!("the drivers ({}) can't be added now: {e:#}", drivers.join(", "));
+        println!("adding the drivers later");
+        let mut without = ops.clone();
+        without.extend(drivers.iter().map(|d| crate::config_edit::Op::Remove { path: vec!["packages".into()], value: d.as_str().into() }));
+        edit_and_apply(&store, &profiles, &file, &without, false)?;
+        let _ = std::fs::remove_file(root.join(super::drivers::SEEN));
+    }
+    super::drivers::first_start_done(root);
     // Their own file (their look), applied at first login; a seed's computer finishes once
     // online. Runs before their folders are made theirs, below.
     match file.parent().map(|dir| super::seed::after_first_person(&root, dir, &person)) {
@@ -429,15 +468,10 @@ pub(crate) fn first_person(root: &std::path::Path, store: &Store, profiles: &Pro
     }
     their_account(&person);
     // The windows choice from the ISO's welcome, for the welcome to apply at first login.
-    if let Some(way) = person.look.windows() {
-        let f = std::path::Path::new(super::PICTURES).join(format!("{}.windows", person.login));
-        if !f.exists() {
-            let _ = std::fs::create_dir_all(super::PICTURES);
-            if let Err(e) = std::fs::write(&f, way) {
-                eprintln!("how their windows go: {e}");
-            }
+    if let Some(way) = person.look.windows()
+        && let Err(e) = windows_choice(std::path::Path::new(super::PICTURES), &person.login, way) {
+            eprintln!("how their windows go: {e:#}");
         }
-    }
     // Added last, so the computer's set up even offline; Settings › Accessibility adds it then.
     if person.look.screen_reader == Some(true) {
         println!("adding the screen reader");
@@ -509,9 +543,37 @@ fn their_account(person: &super::FirstPerson) {
     }
 }
 
+/// <login>.windows in the greeter's folder, which the greeter owns: written as a new file and
+/// renamed into place, so a link it left there is never followed (root writes it).
+fn windows_choice(dir: &std::path::Path, login: &str, way: &str) -> Result<()> {
+    let f = dir.join(format!("{login}.windows"));
+    if f.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    crate::store::write_atomic(&f, way.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Root never writes through a link the greeter's account put in its own folder.
+    #[test]
+    fn the_windows_choice_never_follows_a_link() {
+        let dir = std::env::temp_dir().join(format!("nami-greeter-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("shadow");
+        std::fs::write(&target, "root's\n").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("ada.windows")).unwrap();
+        windows_choice(&dir, "ada", "stage").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "root's\n");
+        windows_choice(&dir, "sam", "stage").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("sam.windows")).unwrap(), "stage");
+        assert!(!dir.join("sam.windows").symlink_metadata().unwrap().file_type().is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_first_person_only_on_namios_with_nobody_yet() {

@@ -115,7 +115,7 @@ pub fn ended(s: &Settings, now: i64) -> bool {
 pub fn said(focus: &Focus, clock: &str) -> (String, Option<String>) {
     let name = match (focus.kind, focus.hours) {
         (Kind::Sleep, _) => "Sleep",
-        (_, true) => "Quiet hours",
+        (_, true) => "Scheduled",
         _ => "Do Not Disturb",
     };
     let until = focus.until.map(|at| format!("Until {}", time_of(at, clock)));

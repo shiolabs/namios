@@ -363,6 +363,13 @@ impl Render for Sheet {
     }
 }
 
+/// However the sheet goes (a click outside removes its window), sending and looking stop.
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        self.stop_all();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

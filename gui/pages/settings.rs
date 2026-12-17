@@ -1,8 +1,8 @@
 //! Settings' shared form state and the General page.
 
 use crate::namios::OsPage;
+use crate::look::Stop;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use gpui::prelude::*;
 use crate::look::Press;
@@ -39,6 +39,11 @@ pub struct Form {
     pub previews: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
     pub asking: Option<String>,
     pub wifi_password: Entity<TextInput>,
+    /// An 802.1X network's name and domain (its certificate's check).
+    pub wifi_identity: Entity<TextInput>,
+    pub wifi_domain: Entity<TextInput>,
+    /// A plugin being fetched: Add waits.
+    pub plugin_adding: bool,
     pub wifi_joining: Option<String>,
     pub wifi_said: Option<String>,
     pub bluetooth_looking: bool,
@@ -153,7 +158,7 @@ fn in_effect(key: &str) -> String {
 impl Form {
     pub fn new(cx: &mut Context<Shell>) -> Self {
         let name = cx.new(|cx| TextInput::new(cx, "e.g. laptop", "", false));
-        cx.observe(&name, |g, _, cx| name_changed(g, cx)).detach();
+        cx.observe(&name, |_, _, cx| cx.notify()).detach();
         let lists: [(&'static str, &str, Vec<(String, String)>); 3] = [
             ("timezone", "Search for a city", zones()),
             ("language", "Search for a language", LANGUAGES.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect()),
@@ -189,13 +194,16 @@ impl Form {
             }
         })
         .detach();
+        let wifi_identity = cx.new(|cx| TextInput::new(cx, "Name", "", false));
+        let wifi_domain = cx.new(|cx| TextInput::new(cx, "Domain (optional), e.g. example.edu", "", false));
+        cx.observe(&wifi_domain, |_, _, cx| cx.notify()).detach();
         let port = cx.new(|cx| TextInput::new(cx, "e.g. 8080", "", false));
         cx.observe(&port, |_, _, cx| cx.notify()).detach();
         let zone = cx.new(|cx| Picker::new(cx, "Search for a city", zones(), ""));
         cx.subscribe(&zone, |g, _, Chosen(z): &Chosen, cx| super::datetime::set_zone(g, z, cx)).detach();
         let another_layout = cx.new(|cx| Picker::action(cx, "Add Layout…", "Search for a keyboard layout", keyboards_and_variants()));
         cx.subscribe(&another_layout, |g, _, Chosen(layout): &Chosen, cx| super::preferences::add_layout(g, layout, cx)).detach();
-        Form { zone, zone_seen: String::new(), tailscale_busy: false, another_layout, search, live: Default::default(), trying: None, screen_drag: None, storage_busy: None, battery_days: false, balance_dragged: None, listening: None, live_part: super::preferences::Part::Appearance, lives: Vec::new(), sliding: None, slid: None, glance: None, reading_ahead: Vec::new(), overview_picture: None, previews: Default::default(), asking: None, wifi_password, wifi_joining: None, wifi_said: None, bluetooth_looking: false, bluetooth_said: None, pods_pairing: None, airpods_name: cx.new(|cx| TextInput::new(cx, "Name", "", false)), capturing: None, capture: cx.focus_handle(), weather_place: cx.new(|cx| TextInput::new(cx, "City", "", false)), plugin_address: cx.new(|cx| TextInput::new(cx, "https://…", "", false)), port, port_udp: false, removing: None, name, pickers, known_name: String::new() }
+        Form { zone, zone_seen: String::new(), tailscale_busy: false, another_layout, search, live: Default::default(), trying: None, screen_drag: None, storage_busy: None, battery_days: false, balance_dragged: None, listening: None, live_part: super::preferences::Part::Appearance, lives: Vec::new(), sliding: None, slid: None, glance: None, reading_ahead: Vec::new(), overview_picture: None, previews: Default::default(), asking: None, wifi_password, wifi_identity, wifi_domain, plugin_adding: false, wifi_joining: None, wifi_said: None, bluetooth_looking: false, bluetooth_said: None, pods_pairing: None, airpods_name: cx.new(|cx| TextInput::new(cx, "Name", "", false)), capturing: None, capture: cx.focus_handle(), weather_place: cx.new(|cx| TextInput::new(cx, "City", "", false)), plugin_address: cx.new(|cx| TextInput::new(cx, "https://…", "", false)), port, port_udp: false, removing: None, name, pickers, known_name: String::new() }
     }
 }
 
@@ -241,22 +249,16 @@ fn bad_name(typed: &str) -> Option<&'static str> {
     }
 }
 
-fn name_changed(g: &mut Shell, cx: &mut Context<Shell>) {
+/// Saved on Enter, Tab or a click elsewhere, never while typing: each save renames the
+/// computer and may ask for a password.
+fn save_name(g: &mut Shell, cx: &mut Context<Shell>) {
     let typed = g.os.settings.name.read(cx).content.trim().to_string();
     let name = network_name(&typed);
     if name == g.os.settings.known_name || bad_name(&typed).is_some() {
-        return cx.notify();
+        return;
     }
-    cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(Duration::from_millis(700)).await;
-        let _ = this.update(cx, |g, cx| {
-            if g.os.settings.name.read(cx).content.trim() == typed && name != g.os.settings.known_name {
-                g.os.settings.known_name = name.clone();
-                g.edit_saying(true, json!({ "set": { "path": ["hostname"], "value": name } }), "This computer's name is changing.", cx);
-            }
-        });
-    })
-    .detach();
+    g.os.settings.known_name = name.clone();
+    g.edit_saying(true, json!({ "set": { "path": ["hostname"], "value": name } }), "This computer's name is changing.", cx);
 }
 
 #[derive(Clone, Copy)]
@@ -278,7 +280,7 @@ fn header(g: &Shell, cx: &mut Context<Shell>) -> Div {
         line.push(format!("{} available", super::home::gb(free)));
     }
     if let Some(h) = &g.os.header {
-        let twelve = g.user["namios"]["bar"]["clock"].as_str() == Some("12");
+        let twelve = super::datetime::twelve_hour(g.user["namios"]["bar"]["clock"].as_str());
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         line.push(super::home::backed_up(h, twelve, now));
     }
@@ -298,7 +300,7 @@ fn header(g: &Shell, cx: &mut Context<Shell>) -> Div {
         .hover(|s| s.bg(color::hover_pill()))
         .role(gpui::Role::Button)
         .aria_label(format!("{host}: About"))
-        .on_click(cx.listener(|g, _, window, cx| g.go(crate::Page::Os(OsPage::Computer), window, cx)))
+        .stop(cx).on_click(cx.listener(|g, _, window, cx| g.go(crate::Page::Os(OsPage::Computer), window, cx)))
         .child(picture)
         .child(
             div()
@@ -331,7 +333,7 @@ fn notes(g: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
             crate::ui::link_row(id, i + 1 == n)
                 .justify_start()
                 .role(gpui::Role::Button)
-                .on_click(cx.listener(move |g, _, window, cx| match to {
+                .stop(cx).on_click(cx.listener(move |g, _, window, cx| match to {
                     To::Page(page) => g.go(page, window, cx),
                     To::Part(part) => super::preferences::open(g, part, cx),
                     To::How => crate::namios::welcome::open_with(&["--welcome", "--how"]),
@@ -358,7 +360,7 @@ pub fn computer(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
         ("general-about", "cpu", "About", "Hardware, version and status".into(), To::Page(crate::Page::Os(OsPage::Computer)), true),
         ("general-updates", "updates", "Updates", updates_hint, To::Page(crate::Page::Updates), true),
         ("general-storage", "disk", "Storage", "See what uses disk space and free some up".into(), To::Part(Part::Storage), true),
-        ("general-backups", "backups", "Backups", "Back up your files every hour".into(), To::Page(crate::Page::Os(OsPage::Backups)), true),
+        ("general-backups", "backups", "Backups", if g.user["namios"]["backups"]["on"].as_bool() == Some(false) { "Backups are off".into() } else { "Back up your files every hour".into() }, To::Page(crate::Page::Os(OsPage::Backups)), true),
         ("general-history", "history", "History", history_hint, To::Page(crate::Page::History), true),
         ("general-transfer", "folder", "Transfer Your Files", "Copy your files from another computer's disk".into(), To::Page(crate::Page::Os(OsPage::Moving)), true),
         ("general-datetime", "clock", "Date & Time", "Time zone and menu bar clock".into(), To::Part(Part::DateTime), true),
@@ -379,7 +381,7 @@ pub fn computer(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .role(gpui::Role::Button)
                 .aria_label(label)
                 .when(may, |d| {
-                    d.on_click(cx.listener(move |g, _, window, cx| match to {
+                    d.stop(cx).on_click(cx.listener(move |g, _, window, cx| match to {
                         To::Page(page) => g.go(page, window, cx),
                         To::Part(part) => super::preferences::open(g, part, cx),
                         To::How => crate::namios::welcome::open_with(&["--welcome", "--how"]),
@@ -403,7 +405,17 @@ pub fn computer(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
     let typed = g.os.settings.name.read(cx).content.trim().to_string();
     let pick = |key: &str| g.os.settings.pickers.iter().find(|(k, _)| *k == key).map(|(_, p)| p.clone().into_any_element());
     let name_hint = bad_name(&typed).map(String::from).unwrap_or_else(|| format!("Other devices on the network see it as {}.local.", network_name(&typed)));
-    let mut rows: Vec<(&str, &str, gpui::AnyElement)> = vec![("Name", &name_hint, div().w(px(260.)).child(g.os.settings.name.clone()).into_any_element())];
+    let mut rows: Vec<(&str, &str, gpui::AnyElement)> = vec![("Name", &name_hint, div()
+        .id("computer-name")
+        .w(px(260.))
+        .on_key_down(cx.listener(|g, e: &gpui::KeyDownEvent, _, cx| {
+            if matches!(e.keystroke.key.as_str(), "enter" | "kp_enter" | "tab") {
+                save_name(g, cx);
+            }
+        }))
+        .on_mouse_down_out(cx.listener(|g, _, _, cx| save_name(g, cx)))
+        .child(g.os.settings.name.clone())
+        .into_any_element())];
     let zone_here = super::setup::windows_switch().is_none();
     for (key, label, about) in [
         ("timezone", "Time zone", "Used for the clock."),

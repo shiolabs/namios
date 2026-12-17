@@ -1,7 +1,7 @@
 # The apps namiOS starts with, one for each job.
 # Line-end comments are each app's shown name: namios/system.nami.yaml is generated from them.
 packages:
-  - firefox
+  - firefox             # Firefox: the desktop has it too; without: takes it out
   - gnome-text-editor   # Text Editor
   - folio               # Folio: notes
   - gnome-calculator    # Calculator

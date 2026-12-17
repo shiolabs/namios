@@ -218,6 +218,8 @@ pub struct GoBack {
     file: Option<PathBuf>,
     versions: Option<Result<Vec<Version>, String>>,
     snaps: Option<Result<Vec<Snap>, String>>,
+    /// Backups turned off (`nami backup status`): no backup is on its way.
+    off: bool,
     /// 0 is now; 1.. are backups, newest first.
     at: usize,
     /// 1 earlier, -1 later.
@@ -251,6 +253,7 @@ impl GoBack {
             file,
             versions: None,
             snaps: None,
+            off: false,
             at: 0,
             turn: 1.,
             lists: HashMap::new(),
@@ -271,15 +274,17 @@ impl GoBack {
     fn load(&mut self, cx: &mut Context<Self>) {
         let file = self.file.clone();
         cx.spawn(async move |this, cx| {
-            let (snaps, versions) = cx
+            let (snaps, versions, off) = cx
                 .background_executor()
                 .spawn(async move {
                     let snaps = json::<Vec<Snap>>(&["list".as_ref(), "--json".as_ref()]);
                     let versions = file.map(|f| json::<Vec<Version>>(&["versions".as_ref(), f.as_os_str(), "--json".as_ref()]));
-                    (snaps, versions)
+                    let off = snaps.as_ref().is_ok_and(|s| s.is_empty()) && json::<serde_json::Value>(&["status".as_ref(), "--json".as_ref()]).is_ok_and(|s| s["on"].as_bool() == Some(false) || s["state"]["problem"].as_str() == Some("off"));
+                    (snaps, versions, off)
                 })
                 .await;
             let _ = this.update(cx, |g, cx| {
+                g.off = off;
                 g.snaps = Some(snaps);
                 g.versions = versions;
                 // File no longer exists: start at the newest backup.
@@ -534,6 +539,9 @@ impl GoBack {
             "escape" => window.remove_window(),
             "up" if held => self.go(self.at + 1, cx),
             "down" if held => self.go(self.at.saturating_sub(1), cx),
+            // Mac keys: niri sends Super+Up and Super+Down as Ctrl+Home and Ctrl+End.
+            "home" if held => self.go(self.at + 1, cx),
+            "end" if held => self.go(self.at.saturating_sub(1), cx),
             "pageup" => self.go(self.at + 1, cx),
             "pagedown" => self.go(self.at.saturating_sub(1), cx),
             "up" => self.step(-1, m.shift, cx),
@@ -984,7 +992,7 @@ impl Render for GoBack {
                     .gap(px(10.))
                     .child(glyph("clock", 28., color::faint()))
                     .child(div().type_size(text::HEADLINE).font_weight(FontWeight::SEMIBOLD).child("No backups yet"))
-                    .child(div().max_w(px(440.)).text_center().text_size(px(text::BODY)).text_color(rgb(color::muted())).child("Your files are backed up every hour. The first backup is in progress."))
+                    .child(div().max_w(px(440.)).text_center().text_size(px(text::BODY)).text_color(rgb(color::muted())).child(if self.off { "Backups are off. Turn them on in Backups Settings." } else { "Your files are backed up every hour. The first backup is in progress." }))
                     .child(button("tl-settings", "Open Backups Settings", false, true).on_click(|_, _, _| {
                         // Settings reads this file to pick its page, at startup or while open.
                         if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {

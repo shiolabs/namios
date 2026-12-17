@@ -2,6 +2,7 @@
 //! picture and hint (AccountsService). Passwords go to `nami apply`, never into the file.
 
 use gpui::prelude::*;
+use crate::look::Stop;
 use crate::look::Press;
 use gpui::{Context, Div, ElementId, Entity, FontWeight, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div, rgb};
 use crate::look::px;
@@ -62,17 +63,17 @@ fn name_ok(s: &str) -> bool {
 fn check_new(g: &Shell, cx: &gpui::App) -> Result<(), String> {
     let login = g.text(&g.os.people.login, cx);
     if !name_ok(&login) {
-        return Err("Use lowercase letters, digits and hyphens".into());
+        return Err("Use lowercase letters, digits and hyphens.".into());
     }
     if g.system.get("users").and_then(|u| u.get(&login)).is_some() {
-        return Err(format!("{login} already exists"));
+        return Err(format!("{login} already exists."));
     }
     let (a, b) = (&g.os.people.password.read(cx).content, &g.os.people.again.read(cx).content);
     if a.is_empty() {
-        return Err(format!("Enter a password for {login}"));
+        return Err(format!("Enter a password for {login}."));
     }
     if a != b {
-        return Err("The passwords don't match".into());
+        return Err("The passwords don't match.".into());
     }
     Ok(())
 }
@@ -189,9 +190,9 @@ fn yours(g: &mut Shell, has_picture: bool, cx: &mut Context<Shell>) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .child(small("picture-choose", "Choose Picture…").on_click(cx.listener(|_, _, _, cx| choose_picture(cx))))
+                .child(small("picture-choose", "Choose Picture…").stop(cx).on_click(cx.listener(|_, _, _, cx| choose_picture(cx))))
                 .when(has_picture, |d| {
-                    d.child(small("picture-remove", "Remove Picture").on_click(cx.listener(|g, _, _, cx| {
+                    d.child(small("picture-remove", "Remove Picture").stop(cx).on_click(cx.listener(|g, _, _, cx| {
                         own_change(g, cx, || crate::accounts::set_picture(""), "Picture removed. Your initial is shown instead.", |g| g.os.people.picture = None);
                     })))
                 }),
@@ -202,9 +203,11 @@ fn yours(g: &mut Shell, has_picture: bool, cx: &mut Context<Shell>) -> Div {
                 .items_center()
                 .gap(px(10.))
                 .child(div().w(px(260.)).child(g.os.people.hint.clone()))
-                .child(button("hint-set", "Set Hint", false, true).on_click(cx.listener(|g, _, _, cx| {
+                .child(button("hint-set", "Set Hint", false, true).stop(cx).on_click(cx.listener(|g, _, _, cx| {
                     let hint = g.text(&g.os.people.hint, cx);
-                    own_change(g, cx, move || crate::accounts::set_hint(&hint), "Hint set. It appears after three incorrect passwords.", |_| {});
+                    // An empty hint takes the hint away; said so, not "Hint set."
+                    let said = if hint.trim().is_empty() { "Hint removed." } else { "Hint set. It appears after three incorrect passwords." };
+                    own_change(g, cx, move || crate::accounts::set_hint(&hint), said, |_| {});
                 }))),
         )
         .child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(g.os.people.said.clone().unwrap_or_else(|| "Your picture appears on the login and lock screens. Your hint appears after three incorrect passwords.".into())))
@@ -263,7 +266,7 @@ fn stepper(login: &str, end: bool, time: &str, cx: &mut Context<Shell>) -> Div {
             .hover(|s| s.border_color(rgb(color::text())))
             .active(|s| s.opacity(0.7))
             .child(if by < 0 { "−" } else { "+" })
-            .on_click(cx.listener(move |g, _, _, cx| {
+            .stop(cx).on_click(cx.listener(move |g, _, _, cx| {
                 let now = g.system.get("users").and_then(|u| u.get(&l)).and_then(|u| u.get("hours")).and_then(Value::as_str).unwrap_or(HOURS).to_string();
                 let (a, b) = split_hours(&now);
                 let next = if end { format!("{a}-{}", step(&b, by)) } else { format!("{}-{b}", step(&a, by)) };
@@ -336,7 +339,7 @@ fn child_limits(g: &mut Shell, login: &str, u: &Value, cx: &mut Context<Shell>) 
                 .gap(px(8.))
                 .text_size(px(text::CALLOUT))
                 .child(label("Hours"))
-                .child(tick(ElementId::Name(format!("hours-{login}").into()), limited).on_click(cx.listener(move |this, _, _, cx| {
+                .child(tick(ElementId::Name(format!("hours-{login}").into()), limited).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                     let op = if limited { json!({ "unset": { "path": ["users", l1, "hours"] } }) } else { json!({ "set": { "path": ["users", l1, "hours"], "value": HOURS } }) };
                     this.edit(true, op, cx);
                 })))
@@ -362,7 +365,7 @@ fn child_limits(g: &mut Shell, login: &str, u: &Value, cx: &mut Context<Shell>) 
                         .when(without.is_empty(), |d| d.child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child("None")))
                         .children(without.iter().enumerate().map(|(i, a)| {
                             let (l, v) = (l2.clone(), a.clone());
-                            blocked(ElementId::Name(format!("without-{login}-{i}").into()), a, &g.app_name(a)).on_click(cx.listener(move |this, _, _, cx| {
+                            blocked(ElementId::Name(format!("without-{login}-{i}").into()), a, &g.app_name(a)).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                                 this.edit(true, json!({ "remove": { "path": ["users", l, "without"], "value": v } }), cx);
                             }))
                         }))
@@ -448,7 +451,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                         .gap(px(8.))
                         .text_size(px(text::CALLOUT))
                         .child(tick(ElementId::NamedInteger("admin".into(), n as u64), admin).when(!(admin && admins == 1), |t| {
-                            t.on_click(cx.listener(move |this, _, _, cx| {
+                            t.stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                                 let op = if admin { json!({ "unset": { "path": ["users", l1, "admin"] } }) } else { json!({ "set": { "path": ["users", l1, "admin"], "value": true } }) };
                                 if !admin && child {
                                     for key in ["child", "hours", "without"] {
@@ -458,9 +461,9 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                                 this.edit(true, op, cx);
                             }))
                         }))
-                        .child("Admin")
+                        .child("Administrator")
                         .child(tick(ElementId::NamedInteger("child".into(), n as u64), child).when(login != me && !(admin && admins == 1), |t| {
-                            t.on_click(cx.listener(move |this, _, _, cx| {
+                            t.stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                                 if child {
                                     for key in ["child", "hours", "without"] {
                                         this.edit(true, json!({ "unset": { "path": ["users", lc, key] } }), cx);
@@ -481,7 +484,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                         .items_center()
                         .gap(px(8.))
                         .child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::bad())).child("They won't be able to log in. Their files are kept."))
-                        .child(crate::look::destructive_button("remove-yes", "Remove").on_click(cx.listener(move |this, _, _, cx| {
+                        .child(crate::look::destructive_button("remove-yes", "Remove").stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                             this.os.people.removing = None;
                             this.passwords.retain(|(l, _)| *l != l2);
                             // Undo restores the entry: the user was only locked out, files and password stay.
@@ -496,7 +499,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                             };
                             this.edit_with_undo(true, json!({ "unset": { "path": ["users", l2] } }), taking, cx);
                         })))
-                        .child(button("remove-no", "Cancel", false, true).on_click(cx.listener(|this, _, _, cx| {
+                        .child(button("remove-no", "Cancel", false, true).stop(cx).on_click(cx.listener(|this, _, _, cx| {
                             this.os.people.removing = None;
                             cx.notify();
                         })))
@@ -525,7 +528,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
         .flex()
         .flex_col()
         .gap(px(14.))
-        .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).mt(px(10.)).child("Add User"))
+        .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).mt(px(10.)).child("Add Person"))
         .child(if crate::fit::narrower(640.) {
             div()
                 .grid()
@@ -550,13 +553,13 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(tick("new-admin".into(), admin_new).on_click(cx.listener(|this, _, _, cx| {
+                .child(tick("new-admin".into(), admin_new).stop(cx).on_click(cx.listener(|this, _, _, cx| {
                     this.os.people.admin = !this.os.people.admin;
                     this.os.people.child &= !this.os.people.admin;
                     cx.notify();
                 })))
-                .child(div().text_size(px(text::CALLOUT)).child("Admin"))
-                .child(tick("new-child".into(), child_new).on_click(cx.listener(|this, _, _, cx| {
+                .child(div().text_size(px(text::CALLOUT)).child("Administrator"))
+                .child(tick("new-child".into(), child_new).stop(cx).on_click(cx.listener(|this, _, _, cx| {
                     this.os.people.child = !this.os.people.child;
                     this.os.people.admin &= !this.os.people.child;
                     cx.notify();
@@ -564,14 +567,14 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .child(div().text_size(px(text::CALLOUT)).child("Child"))
                 .child(div().flex_1())
                 .when_some(why.filter(|_| typed), |d, why| d.child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(why)))
-                .child(button("add-person", "Add", true, check_new(g, cx).is_ok()).on_click(cx.listener(|this, _, _, cx| add(this, cx)))),
+                .child(button("add-person", "Add", true, check_new(g, cx).is_ok()).stop(cx).on_click(cx.listener(|this, _, _, cx| add(this, cx)))),
         )
         .child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child("The password is set when the user is added. It's never saved in the configuration file."));
     div()
         .flex()
         .flex_col()
         .gap(px(14.))
-        .child(crate::ui::intro("The people who use this computer. Admins can change settings for everyone. Each person has their own files, and children have the limits you set."))
+        .child(crate::ui::intro("The people who use this computer. Administrators can change settings for everyone. Each person has their own files, and children have the limits you set."))
         .children(super::lock_row(g, "people-unlock", cx))
         .child(list)
         .child(super::locked(!may, adding))

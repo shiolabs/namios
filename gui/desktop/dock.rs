@@ -672,7 +672,11 @@ fn app_menu(item: &Item, position: Point<Pixels>, place: menu::Place, pinned_now
     if !entries.is_empty() {
         entries.push(menu::Entry { label: String::new(), enabled: false, separator: true, ticked: false, children: Vec::new(), keys: None, id: 0 });
     }
-    entries.push(plain(NEW, if item.windows.is_empty() { "Open".into() } else { "New Window".into() }));
+    if item.windows.is_empty() {
+        entries.push(plain(NEW, "Open".into()));
+    } else if !apps::single_window(&item.id) {
+        entries.push(plain(NEW, "New Window".into()));
+    }
     entries.push(plain(KEEP, if item.pinned { "Remove from Dock".into() } else { "Keep in Dock".into() }));
     if !item.windows.is_empty() {
         entries.push(menu::Entry::line());

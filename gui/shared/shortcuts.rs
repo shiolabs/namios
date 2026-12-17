@@ -14,7 +14,7 @@ const fn s(key: &'static str, label: &'static str, default: &'static str, mac: &
 }
 
 pub const ALL: &[Shortcut] = &[
-    s("launcher", "Search Apps", "Mod+Space", "Mod+Space", r#"spawn "/run/current-system/sw/bin/nami-desktop" "launcher";"#),
+    s("launcher", "Search", "Mod+Space", "Mod+Space", r#"spawn "/run/current-system/sw/bin/nami-desktop" "launcher";"#),
     s("all-apps", "All Apps", "Mod+Shift+A", "Mod+Alt+Space", r#"spawn "/run/current-system/sw/bin/nami-desktop" "all-apps";"#),
     s("clipboard", "Clipboard History", "Mod+V", "Mod+Alt+V", r#"spawn "/run/current-system/sw/bin/nami-desktop" "clipboard";"#),
     s("notifications", "Notifications", "Mod+N", "Mod+Alt+N", r#"spawn "/run/current-system/sw/bin/nami-desktop" "notifications";"#),
@@ -103,7 +103,7 @@ pub const IN_APPS: &[(&str, &str)] = &[
 
 /// From namios-look's `mac-keys`.
 pub const IN_FILES: &[(&str, &str)] = &[
-    ("Super+BackSpace", "Move to the Trash"),
+    ("Super+BackSpace", "Move to Trash"),
     ("Super+Shift+G", "Go to Folder"),
     ("Super+Up or Down", "Open Enclosing or Selected Folder"),
     ("Super+I", "Get Info"),
@@ -208,10 +208,10 @@ mod tests {
     #[test]
     fn grouped_with_a_macs_keys_in_apps() {
         let binds = [
-            b("Super+Space", Some("Find apps"), "Spawn([\"/run/current-system/sw/bin/nami-desktop\", \"launcher\"])"),
+            b("Super+Space", Some("Search"), "Spawn([\"/run/current-system/sw/bin/nami-desktop\", \"launcher\"])"),
             b("Super+Q", Some("Quit the app"), "Spawn([\"/etc/namios/windows\", \"quit\"])"),
-            b("Super+Shift+4", Some("Screenshot of an area"), "Screenshot(false, None)"),
-            b("Print", Some("Screenshot of an area"), "Screenshot(false, None)"),
+            b("Super+Shift+4", Some("Screenshot of selected area"), "Screenshot(false, None)"),
+            b("Print", Some("Screenshot of selected area"), "Screenshot(false, None)"),
             b("Super+Alt+T", Some("Open a terminal"), "Spawn([\"ghostty\"])"),
             b("Super+J", None, "FocusWindowDown"),
             b("Super+O", Some("See all windows"), "ToggleOverview"),
@@ -224,8 +224,8 @@ mod tests {
         assert!(apps.iter().any(|(k, w)| k == "Super+C" && w == "Copy"));
         assert!(apps.iter().any(|(k, w)| k == "Alt+Left or Right" && w == "Move One Word Back or Forward"));
         assert!(!apps.iter().any(|(k, _)| k == "Super+O"));
-        assert!(groups[1].1.iter().any(|(k, w)| k == "Super+BackSpace" && w == "Move to the Trash"));
-        assert_eq!(groups[5].1,[("Super+Shift+4 or Print".to_string(), "Screenshot of an area".to_string())]);
+        assert!(groups[1].1.iter().any(|(k, w)| k == "Super+BackSpace" && w == "Move to Trash"));
+        assert_eq!(groups[5].1,[("Super+Shift+4 or Print".to_string(), "Screenshot of selected area".to_string())]);
         assert!(!super::groups(&binds, false).iter().any(|(g, _)| *g == "In Apps"));
     }
 

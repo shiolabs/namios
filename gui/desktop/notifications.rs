@@ -58,6 +58,8 @@ pub struct Note {
     pub actions: Vec<(String, String)>,
     pub picture: Option<Picture>,
     pub critical: bool,
+    /// The `desktop-entry` hint: which app a click with no action opens.
+    entry: Option<String>,
     /// None: list only.
     until: Option<Instant>,
     transient: bool,
@@ -84,17 +86,25 @@ struct Server {
     heard: mpsc::UnboundedSender<Heard>,
 }
 
+/// The body markup the spec allows (b, i, u, a, img, br) is taken out; any other `<` is text,
+/// as in "a < b" from an app that sends plain text.
 fn plain(text: &str) -> String {
+    const TAGS: [&str; 6] = ["b", "i", "u", "a", "img", "br"];
     let mut out = String::new();
-    let mut inside = false;
-    for c in text.chars() {
-        match c {
-            '<' => inside = true,
-            '>' if inside => inside = false,
-            c if !inside => out.push(c),
-            _ => {}
+    let mut rest = text;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let name: String = after.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphabetic()).collect::<String>().to_ascii_lowercase();
+        match after.find('>') {
+            Some(close) if TAGS.contains(&name.as_str()) => rest = &after[close + 1..],
+            _ => {
+                out.push('<');
+                rest = after;
+            }
         }
     }
+    out.push_str(rest);
     out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
@@ -159,7 +169,7 @@ fn icon_named(name: &str) -> Option<Picture> {
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Server {
     fn get_capabilities(&self) -> Vec<&str> {
-        vec!["actions", "body", "icon-static", "persistence"]
+        vec!["actions", "body", "body-markup", "icon-static", "persistence"]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -184,11 +194,13 @@ impl Server {
         let note = Note {
             id,
             app: app_name.to_string(),
-            summary: plain(summary),
+            // The summary is never markup.
+            summary: summary.to_string(),
             body: plain(body).split_whitespace().collect::<Vec<_>>().join(" "),
             actions: actions.chunks_exact(2).map(|a| (a[0].clone(), a[1].clone())).collect(),
             picture,
             critical: urgency == 2,
+            entry: text("desktop-entry"),
             until: None,
             // Keep niri's transient screenshot notifications: the corner preview goes away.
             transient: !in_list_only && hints.get("transient").and_then(|v| bool::try_from(v).ok()).unwrap_or(false),
@@ -284,6 +296,7 @@ fn kept() -> Vec<Note> {
         actions: Vec::new(),
         picture: n["icon"].as_str().map(|p| Picture::File(p.into())),
         critical: false,
+        entry: None,
         until: None,
         transient: false,
         at: n["at"].as_i64().unwrap_or(0),
@@ -329,7 +342,7 @@ fn when(at: i64, now: i64, clock: &str) -> String {
         0 => crate::system::clock_of(&tm, clock, false),
         1 => "Yesterday".into(),
         2..=6 => crate::system::strftime(c"%A", &tm),
-        _ => crate::system::strftime(c"%-d %b", &tm),
+        _ => crate::system::strftime(crate::system::dated(c"%-d %b", c"%b %-d"), &tm),
     }
 }
 
@@ -358,7 +371,7 @@ pub fn post(app: &str, summary: String, body: String, picture: Option<PathBuf>, 
     if wanted.play_effects && wanted.sound_effects && crate::focus::current(&wanted).is_none() {
         crate::sounds::play_file(crate::sounds::Effect::Alert, wanted.alert.clone());
     }
-    let note = Note { id: NEXT.fetch_add(1, Ordering::Relaxed), app: app.to_string(), summary, body, actions: Vec::new(), picture: picture.map(Picture::File), critical: false, until: None, transient: false, at: seconds_now() };
+    let note = Note { id: NEXT.fetch_add(1, Ordering::Relaxed), app: app.to_string(), summary, body, actions: Vec::new(), picture: picture.map(Picture::File), critical: false, entry: None, until: None, transient: false, at: seconds_now() };
     let _ = ours.unbounded_send(Heard::Notify(Box::new(note), -1));
 }
 
@@ -504,6 +517,16 @@ impl Notes {
         cx.notify();
     }
 
+    /// A click on a notification with no default action opens its app (the Dock's way: its
+    /// window if there is one), then dismisses it.
+    fn open_app(&mut self, id: u32, cx: &mut Context<Self>) {
+        if let Some(note) = self.list.iter().find(|n| n.id == id) {
+            let (entry, app) = (note.entry.clone(), note.app.clone());
+            std::thread::spawn(move || open_app_of(entry.as_deref(), &app));
+        }
+        self.dismiss(id, cx);
+    }
+
     fn act(&mut self, id: u32, key: String, cx: &mut Context<Self>) {
         let _ = self.say.send(Say::Action(id, key));
         self.dismiss(id, cx);
@@ -511,6 +534,24 @@ impl Notes {
 
     fn showing(&self) -> Vec<&Note> {
         self.list.iter().filter(|n| n.until.is_some()).take(SHOWN).collect()
+    }
+}
+
+/// The app by its desktop entry, else by its name; off the UI thread (reads every .desktop file).
+fn open_app_of(entry: Option<&str>, app: &str) {
+    let entry = entry.map(|e| e.trim_end_matches(".desktop").to_string());
+    let all = crate::apps::all();
+    let found = all
+        .iter()
+        .find(|e| entry.as_deref().is_some_and(|d| e.id.trim_end_matches(".desktop").eq_ignore_ascii_case(d)))
+        .or_else(|| (!app.is_empty()).then(|| all.iter().find(|e| e.name.eq_ignore_ascii_case(app) || e.id.trim_end_matches(".desktop").eq_ignore_ascii_case(app))).flatten());
+    let Some(found) = found else { return };
+    let id = found.id.trim_end_matches(".desktop").to_lowercase();
+    let windows = crate::niri::windows();
+    let open = windows.as_array().into_iter().flatten().find(|w| w["app_id"].as_str().is_some_and(|a| a.to_lowercase() == id)).and_then(|w| w["id"].as_u64());
+    match open {
+        Some(w) => crate::niri::focus_window(w),
+        None => crate::apps::start(found),
     }
 }
 
@@ -780,6 +821,8 @@ fn card(note: &Note, notes: &Entity<Notes>, pressed: Pressed, more: usize, time:
                     cx.notify();
                 } else if has_default {
                     n.act(id, "default".into(), cx);
+                } else {
+                    n.open_app(id, cx);
                 }
             });
         })
@@ -834,6 +877,8 @@ fn card(note: &Note, notes: &Entity<Notes>, pressed: Pressed, more: usize, time:
             cx.notify();
         } else if has_default {
             n.act(id, "default".into(), cx);
+        } else {
+            n.open_app(id, cx);
         }
     }), cx)
     .on_key_down(move |e: &gpui::KeyDownEvent, window, cx| {
@@ -876,7 +921,7 @@ impl Corner {
         if !track.dragging() {
             if track.way.is_none() && !popup.thrown {
                 let has_default = popup.note.actions.iter().any(|(k, _)| k == "default");
-                self.notes.update(cx, |n, cx| if has_default { n.act(id, "default".into(), cx) } else { n.dismiss(id, cx) });
+                self.notes.update(cx, |n, cx| if has_default { n.act(id, "default".into(), cx) } else { n.open_app(id, cx) });
             }
             return;
         }
@@ -1272,6 +1317,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn markup_goes_and_other_text_stays() {
+        assert_eq!(super::plain("<b>Done</b> in <i>3 s</i>"), "Done in 3 s");
+        assert_eq!(super::plain("if a < b and c > d"), "if a < b and c > d");
+        assert_eq!(super::plain("<a href=\"x\">link</a> &amp; more<br/>"), "link & more");
+        assert_eq!(super::plain("x <3"), "x <3");
+    }
+
+    #[test]
     fn only_the_service_says_what_was_pressed() {
         let mut server = ServerName::default();
         assert!(!server.sent(None, || Some(":1.5".into())));
@@ -1298,7 +1351,7 @@ mod tests {
     }
 
     fn note(id: u32, app: &str) -> Note {
-        Note { id, app: app.into(), summary: String::new(), body: String::new(), actions: Vec::new(), picture: None, critical: false, until: None, transient: false, at: 0 }
+        Note { id, app: app.into(), summary: String::new(), body: String::new(), actions: Vec::new(), picture: None, critical: false, entry: None, until: None, transient: false, at: 0 }
     }
 
     fn ids(popups: &[Popup]) -> Vec<u32> {
@@ -1313,7 +1366,7 @@ mod tests {
         assert_eq!(when(now - 60, now, "24"), "1 min");
         assert_eq!(when(now - 3599, now, "24"), "59 min");
         assert_eq!(when(now - 86400, now, "24"), "Yesterday");
-        assert_eq!(when(now - 86400 * 30, now, "24"), crate::system::strftime(c"%-d %b", &crate::system::local(now - 86400 * 30)));
+        assert_eq!(when(now - 86400 * 30, now, "24"), crate::system::strftime(crate::system::dated(c"%-d %b", c"%b %-d"), &crate::system::local(now - 86400 * 30)));
     }
 
     #[test]

@@ -3,8 +3,8 @@
   run: niri validate -c /etc/niri/config.kdl 2>&1
   expect: "valid"
 "the lock screen and what it needs are there (nami-desktop's own: no Quickshell)":
-  # Passes until the next boot after an update.
-  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); [ "$(readlink -f /run/current-system)" = "$(readlink -f "$n")" ] || { echo there; exit 0; }; command -v nami-desktop swayidle wlsunset cliphist >/dev/null && ls /etc/pam.d/namios-lock >/dev/null && ! command -v quickshell >/dev/null && [ ! -e /etc/namios/lock ] && echo there )
+  # In the newest system: what starts next, even before the restart after an update.
+  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); for p in nami-desktop swayidle wlsunset cliphist; do [ -e "$n/sw/bin/$p" ] || exit 1; done; [ -e "$n/etc/pam.d/namios-lock" ] && [ ! -e "$n/sw/bin/quickshell" ] && [ ! -e "$n/etc/namios/lock" ] && [ ! -e "$n/copy/namios/lock" ] && echo there )
   expect: "^there"
 "nami's fonts: Geist and Geist Mono":
   run: "fc-list : family | grep -cE '^Geist( Mono)?(,|$)' | sed 's/^/N=/'"
@@ -33,8 +33,8 @@
   run: for i in $(seq 30); do [ -e ~/.local/state/nami/welcomed ] && break; sleep 2; done; ls ~/.local/state/nami/welcomed
   expect: "/welcomed$"
 "namiOS's own niri runs, not the catalog's":
-  # Passes until the next boot after an update.
-  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); [ "$(readlink -f /run/current-system)" = "$(readlink -f "$n")" ] || { echo there; exit 0; }; readlink -f "$(command -v niri)" | grep -q "niri-26.04-nami" && echo there )
+  # In the newest system: what starts next, even before the restart after an update.
+  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); readlink -f "$n/sw/bin/niri" | grep -q "niri-26.04-nami" && echo there )
   expect: "^there"
 "in the desktop: libadwaita's apps have nami's colours":
   run: grep -c namios/gtk-colors.css ~/.config/gtk-4.0/gtk.css
@@ -67,8 +67,8 @@
   run: ( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); [ "$(niri msg layers | grep -c '"nami-desktop:wallpaper"')" = "$(niri msg -j outputs | jq 'length')" ] && echo each )
   expect: "^each$"
 "in the desktop: it watches for being away, and keeps what's copied":
-  run: pgrep -u "$USER" -x swayidle >/dev/null && echo away; pgrep -u "$USER" -f '^wl-paste --watch cliphist' >/dev/null && echo copied
-  expect: "copied"
+  run: a=-; c=-; pgrep -u "$USER" -x swayidle >/dev/null && a=away; pgrep -u "$USER" -f '^wl-paste --watch cliphist' >/dev/null && c=copied; echo "$a $c"
+  expect: "^away copied$"
 "in the desktop: what's copied can be got back":
   run: export WAYLAND_DISPLAY=$(basename "$(ls /run/user/$(id -u)/wayland-* | grep -v lock | head -1)"); printf 'nami-check-%s' "$$" | wl-copy; sleep 2; cliphist list | head -1
   expect: "nami-check-"
@@ -79,7 +79,7 @@
   run: grep -c 'isInGroup("networkmanager") && action.id == "org.freedesktop.NetworkManager.settings.modify.system"' /etc/static/polkit-1/rules.d/20-desktop.rules | sed 's/^/rule=/'
   expect: "^rule=1$"
 "the shell before nami-desktop is gone":
-  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); [ "$(readlink -f /run/current-system)" = "$(readlink -f "$n")" ] || { echo there; exit 0; }; command -v dms || echo there )
+  run: ( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); [ -e "$n/sw/bin/dms" ] || echo there )
   expect: "^there"
 "in the desktop: nothing it started is left unfinished":
   run: ps -o stat= --ppid "$(pgrep -xo nami-desktop)" | grep -c '^Z' | sed 's/^/zombies=/'
@@ -104,7 +104,7 @@
   run: ( u=~/.config/nami/user.nami.yaml; [ -e $u ] || u=~/.config/nami/user.nami; cp $u /tmp/s.$$; printf '{"set":{"path":["namios","screenshots","folder"],"value":"Desktop"}}' | nami config json - --file $u >/dev/null 2>&1; sleep 3; a=$(grep -c 'screenshot-path "~/Desktop/' ~/.local/state/nami/desktop.kdl); niri validate -c /etc/niri/config.kdl >/dev/null 2>&1 && v=valid; cat /tmp/s.$$ > $u; rm -f /tmp/s.$$; sleep 3; echo "folder=$a $v" )
   expect: "^folder=1 valid$"
 "the lock screen: the password alone, the finger beside it in its own (fprintd's, once one's enrolled)":
-  run: grep -c pam_fprintd /etc/pam.d/namios-lock /etc/pam.d/namios-lock-finger | tr '\n' ' '
+  run: grep -c 'pam_fprintd\|pam_gnome_keyring' /etc/pam.d/namios-lock /etc/pam.d/namios-lock-finger | tr '\n' ' '
   expect: "namios-lock:0 .*namios-lock-finger:1"
 "in the desktop: the login screen's copy of the wallpaper, in your own state folder":
   run: f=~/.local/state/nami/login-wallpaper.png; [ "$(head -c 8 "$f" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] && p=png; echo "$p $(sed -n 1p ~/.local/state/nami/login-look)"

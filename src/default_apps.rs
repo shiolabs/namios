@@ -83,7 +83,7 @@ pub fn fresh_file(apps: &[App]) -> String {
 }
 
 /// Top-level names in `packages:` (`./packages/x` as `x`, versions stripped), and `without:`.
-fn listed(system: &str) -> (Vec<String>, Vec<String>) {
+pub(crate) fn listed(system: &str) -> (Vec<String>, Vec<String>) {
     let v: Value = serde_yaml::from_str(system).unwrap_or(Value::Null);
     fn names(list: Option<&Value>, out: &mut Vec<String>) {
         for item in list.and_then(Value::as_sequence).into_iter().flatten() {
@@ -121,12 +121,30 @@ pub fn lists_them_itself(system: &str) -> bool {
 }
 
 /// New in the list since `seen`, and not in the file or its `without:`.
-pub fn new_ones<'a>(seen: &[String], now: &'a [App], system: &str) -> Vec<&'a App> {
+/// `also`: what the computer has through its own packages (`./packages/mine` listing an app).
+pub fn new_ones<'a>(seen: &[String], now: &'a [App], system: &str, also: &[String]) -> Vec<&'a App> {
     if !lists_them_itself(system) {
         return Vec::new();
     }
     let (packages, without) = listed(system);
-    now.iter().filter(|a| !seen.contains(&a.name) && !packages.contains(&a.name) && !without.contains(&a.name)).collect()
+    now.iter().filter(|a| !was_seen(seen, &a.name) && !has(&packages, also, &without, &a.name)).collect()
+}
+
+/// A name without its version (`gnome-maps@46`).
+fn bare(name: &str) -> &str {
+    name.split('@').next().unwrap_or(name)
+}
+
+/// Seen before, or under the name it had (a package nixpkgs renamed).
+fn was_seen(seen: &[String], name: &str) -> bool {
+    let name = bare(name);
+    seen.iter().map(|s| bare(s)).any(|s| s == name || crate::oldnames::package(s) == Some(name))
+}
+
+/// Listed (by itself, at a version, through a package of the computer's own) or left out.
+fn has(packages: &[String], also: &[String], without: &[String], name: &str) -> bool {
+    let name = bare(name);
+    packages.iter().chain(also).chain(without).any(|p| bare(p) == name)
 }
 
 pub fn offer_words(version: &str, shown: &str) -> String {
@@ -145,11 +163,12 @@ pub fn read_offer(text: &str) -> Vec<(String, String, String)> {
 }
 
 /// Earlier offers still valid, plus what's new now.
-pub fn next_offer(before: &str, seen: &[String], now: &[App], system: &str, version: &str) -> String {
+pub fn next_offer(before: &str, seen: &[String], now: &[App], system: &str, also: &[String], version: &str) -> String {
     let (packages, without) = listed(system);
-    let still = |a: &str| lists_them_itself(system) && now.iter().any(|n| n.name == a) && !packages.iter().any(|p| p == a) && !without.iter().any(|w| w == a);
-    let mut out: Vec<(String, String, String)> = read_offer(before).into_iter().filter(|(a, _, _)| still(a)).collect();
-    for a in new_ones(seen, now, system) {
+    let still = |a: &str| lists_them_itself(system) && now.iter().any(|n| n.name == a) && !has(&packages, also, &without, a);
+    // A driver's offer is drivers.rs's to keep or take back.
+    let mut out: Vec<(String, String, String)> = read_offer(before).into_iter().filter(|(a, _, v)| v == super::drivers::OFFERED_AS || still(a)).collect();
+    for a in new_ones(seen, now, system, also) {
         if !out.iter().any(|(o, _, _)| *o == a.name) {
             out.push((a.name.clone(), a.shown(), version.to_string()));
         }
@@ -178,7 +197,7 @@ pub fn remember(root: &Path) -> Result<()> {
 }
 
 /// After `nami os-update`: the newly offered names. A computer with no list yet is offered nothing.
-pub fn after_update(root: &Path, system: &str, version: &str) -> Result<Vec<String>> {
+pub fn after_update(root: &Path, system: &str, also: &[String], version: &str) -> Result<Vec<String>> {
     let now = ours();
     if now.is_empty() {
         return Ok(Vec::new());
@@ -189,7 +208,7 @@ pub fn after_update(root: &Path, system: &str, version: &str) -> Result<Vec<Stri
     };
     let seen: Vec<String> = seen.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
     let before = std::fs::read_to_string(at(root, OFFER)).unwrap_or_default();
-    let offer = next_offer(&before, &seen, &now, system, version);
+    let offer = next_offer(&before, &seen, &now, system, also, version);
     if offer.is_empty() {
         let _ = std::fs::remove_file(at(root, OFFER));
     } else if offer != before {
@@ -295,18 +314,27 @@ mod tests {
         let now = [app("firefox", None), app("loupe", Some("Image Viewer")), app("gnome-maps", Some("Maps"))];
         let listed = "hostname: x\npackages:\n  - namios-base\n  - namios-desktop\n  - firefox\n  - namios-dev\n";
         // Loupe was taken out of this file: not offered again.
-        assert_eq!(new_ones(&seen, &now, listed).iter().map(|a| a.shown()).collect::<Vec<_>>(), ["Maps"]);
-        assert!(new_ones(&seen, &now[..2], listed).is_empty());
+        assert_eq!(new_ones(&seen, &now, listed, &[]).iter().map(|a| a.shown()).collect::<Vec<_>>(), ["Maps"]);
+        assert!(new_ones(&seen, &now[..2], listed, &[]).is_empty());
         // Removed from the list: nothing said.
-        assert!(new_ones(&seen, &now[..1], listed).is_empty());
-        assert!(new_ones(&seen, &now, &format!("{listed}  - gnome-maps@46\n")).is_empty());
-        assert!(new_ones(&seen, &now, "packages: [namios-base, namios-desktop, {nixpkgs: [gnome-maps]}]\n").is_empty());
-        assert!(new_ones(&seen, &now, "packages: [namios-base, namios-desktop]\nwithout: [gnome-maps]\n").is_empty());
+        assert!(new_ones(&seen, &now[..1], listed, &[]).is_empty());
+        assert!(new_ones(&seen, &now, &format!("{listed}  - gnome-maps@46\n"), &[]).is_empty());
+        assert!(new_ones(&seen, &now, "packages: [namios-base, namios-desktop, {nixpkgs: [gnome-maps]}]\n", &[]).is_empty());
+        assert!(new_ones(&seen, &now, "packages: [namios-base, namios-desktop]\nwithout: [gnome-maps]\n", &[]).is_empty());
         for part in ["namios", "namios-apps", "./packages/namios", "namios-bare", "trayos"] {
             let file = format!("packages:\n  - {part}\n");
-            assert!(!lists_them_itself(&file) && new_ones(&seen, &now, &file).is_empty(), "{part}");
+            assert!(!lists_them_itself(&file) && new_ones(&seen, &now, &file, &[]).is_empty(), "{part}");
         }
         assert!(lists_them_itself(listed));
+        // Already here at a version, through a package of the computer's own, or seen under
+        // its old name: not new.
+        let pinned = [app("gnome-maps@2", Some("Maps"))];
+        assert!(new_ones(&seen, &pinned, &format!("{listed}  - gnome-maps\n"), &[]).is_empty());
+        assert!(new_ones(&seen, &now, listed, &["gnome-maps".to_string()]).is_empty());
+        if let Some((old, new)) = crate::oldnames::PACKAGES.first() {
+            let renamed = [app(new, None)];
+            assert!(new_ones(&[old.to_string()], &renamed, listed, &[]).is_empty(), "{old} -> {new}");
+        }
     }
 
     #[test]
@@ -315,14 +343,14 @@ mod tests {
         let seen = vec!["firefox".to_string()];
         let now = [app("firefox", None), app("gnome-maps", Some("Maps")), app("gnome-weather", Some("Weather"))];
         let file = "packages: [namios-base, namios-desktop, firefox]\n";
-        let offer = next_offer("", &seen, &now, file, "0.27.0");
+        let offer = next_offer("", &seen, &now, file, &[], "0.27.0");
         assert_eq!(offer, "gnome-maps\tMaps\t0.27.0\ngnome-weather\tWeather\t0.27.0\n");
         assert_eq!(read_offer(&offer)[0], ("gnome-maps".into(), "Maps".into(), "0.27.0".into()));
         // Still offered keeps its version; what was added goes.
         let seen: Vec<String> = now.iter().map(|a| a.name.clone()).collect();
         let file = "packages: [namios-base, namios-desktop, firefox, gnome-weather]\n";
-        assert_eq!(next_offer(&offer, &seen, &now, file, "0.28.0"), "gnome-maps\tMaps\t0.27.0\n");
-        assert_eq!(next_offer(&offer, &seen, &now[..1], file, "0.28.0"), "");
+        assert_eq!(next_offer(&offer, &seen, &now, file, &[], "0.28.0"), "gnome-maps\tMaps\t0.27.0\n");
+        assert_eq!(next_offer(&offer, &seen, &now[..1], file, &[], "0.28.0"), "");
     }
 
     #[test]
@@ -334,15 +362,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let file = "packages: [namios-base, namios-desktop, firefox]\n";
         // No list yet: nothing offered.
-        assert!(after_update(&root, file, "0.27.0").unwrap().is_empty());
+        assert!(after_update(&root, file, &[], "0.27.0").unwrap().is_empty());
         assert!(std::fs::read_to_string(root.join(SEEN)).unwrap().contains("firefox\n"));
         assert!(!root.join(OFFER).exists());
         std::fs::write(root.join(SEEN), "firefox\n").unwrap();
-        let new = after_update(&root, file, "0.27.0").unwrap();
+        let new = after_update(&root, file, &[], "0.27.0").unwrap();
         assert!(new.contains(&"Text Editor".to_string()), "{new:?}");
         assert!(std::fs::read_to_string(root.join(OFFER)).unwrap().contains("gnome-text-editor\tText Editor\t0.27.0\n"));
         std::fs::write(root.join(SEEN), "firefox\n").unwrap();
-        assert!(after_update(&root, "packages: [namios]\n", "0.27.0").unwrap().is_empty());
+        assert!(after_update(&root, "packages: [namios]\n", &[], "0.27.0").unwrap().is_empty());
         assert!(!root.join(OFFER).exists());
         std::fs::remove_dir_all(&root).unwrap();
     }

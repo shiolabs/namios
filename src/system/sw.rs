@@ -112,7 +112,7 @@ impl Writer<'_> {
     /// bash's: every program of the system uses it.
     pub(super) fn glibc_loader(&self) -> Option<String> {
         let bash = self.pkg("bash").ok()?;
-        super::super::interpreter(&self.phys(&format!("{bash}/bin/bash"))).ok().flatten().filter(|l| l.ends_with("/ld-linux-x86-64.so.2"))
+        super::super::interpreter(&self.phys(&format!("{bash}/bin/bash"))).ok().flatten().filter(|l| l.rsplit('/').next() == crate::cross::loader().rsplit('/').next())
     }
 
     /// More than one package: merged, the first one's files win.

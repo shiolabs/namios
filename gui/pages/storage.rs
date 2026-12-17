@@ -21,6 +21,8 @@ pub struct Usage {
     /// `None` until known.
     pub cleanup: Option<Result<crate::nami::Cleanup, String>>,
     pub steps: usize,
+    /// Bundles that can clean up after themselves; found here, off the UI thread.
+    pub to_clean: Vec<(PathBuf, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,7 +47,7 @@ pub enum Kind {
 impl Kind {
     fn said(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Kind::Apps => ("Apps and system", "Apps for all users, Flathub apps and namiOS itself, including earlier versions you can go back to.", "apps"),
+            Kind::Apps => ("Apps and system", "Apps for everyone on this computer, Flathub apps and namiOS itself, including earlier versions you can go back to.", "apps"),
             Kind::Files => ("Your files", "Everything in your home folder not listed below.", "files"),
             Kind::Bundles => ("Bundles", "Shared files that apps installed from a single file use.", "bundles"),
             Kind::Machines => ("Virtual machines and containers", "From Boxes, Podman and Docker. Remove them in the app that created them.", "machines"),
@@ -149,7 +151,7 @@ pub fn read() -> Usage {
     let mut pieces: Vec<Piece> = [(Kind::Apps, apps), (Kind::Files, files), (Kind::Bundles, bundles), (Kind::Machines, machines), (Kind::Caches, caches), (Kind::Trash, trash)].into_iter().map(|(kind, bytes)| Piece { kind, bytes, elsewhere: kind == Kind::Apps && apps_elsewhere }).collect();
     let counted: u64 = pieces.iter().filter(|p| !p.elsewhere).map(|p| p.bytes).sum();
     pieces.push(Piece { kind: Kind::Other, bytes: used.saturating_sub(counted), elsewhere: false });
-    Usage { size, free, pieces, cleanup: Some(crate::nami::cleanup()), steps: steps_kept() }
+    Usage { size, free, pieces, cleanup: Some(crate::nami::cleanup()), steps: steps_kept(), to_clean: bundles_to_clean() }
 }
 
 /// For tests. Returns false for other args.
@@ -229,11 +231,12 @@ pub fn look_again(cx: &mut Context<Shell>) {
     cx.spawn(async move |this, cx| {
         let usage = cx.background_executor().spawn(async { read() }).await;
         let _ = this.update(cx, |g, cx| {
+            // Cleared even when Storage was left meanwhile, or its button stays "Cleaning Up…".
+            g.os.settings.storage_busy = None;
             if g.os.settings_part == super::preferences::Part::Storage {
                 g.os.settings.live.storage = Some(usage);
-                g.os.settings.storage_busy = None;
-                cx.notify();
             }
+            cx.notify();
         });
     })
     .detach();
@@ -376,9 +379,10 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
     let rows: Vec<Div> = usage.pieces.iter().enumerate().map(|(i, p)| {
         let (name, about, _) = p.kind.said();
         let about = if p.elsewhere { format!("{about} Stored on a separate disk.") } else { about.to_string() };
+        let about = if p.kind == Kind::Trash && g.os.settings.removing.as_deref() == Some("storage-trash") { "The items in the Trash are erased permanently. You can't undo this.".to_string() } else { about };
         let amount = div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(size(p.bytes));
         let action = match p.kind {
-            Kind::Bundles if p.bytes > 0 => Some(bundles_to_clean()).filter(|l| !l.is_empty()).map(|list| {
+            Kind::Bundles if p.bytes > 0 => Some(usage.to_clean.clone()).filter(|l| !l.is_empty()).map(|list| {
                 let label = if busy == Some("bundles") { "Cleaning Up…" } else { "Clean Up" };
                 pill("storage-bundles".into(), label, false).when(busy.is_none(), |b| b.stop(cx).on_click(cx.listener(move |g, _, _, cx| {
                     let list = list.clone();
@@ -387,11 +391,29 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
                             crate::bounded::output(std::process::Command::new(bundle).arg(flag), Duration::from_secs(300));
                         }
                     }, cx)
-                })))
+                }))).into_any_element()
             }),
+            // Emptying can't be undone: the first press asks.
+            Kind::Trash if p.bytes > 0 && busy.is_none() && g.os.settings.removing.as_deref() == Some("storage-trash") => Some(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(pill("storage-trash-cancel".into(), "Cancel", false).stop(cx).on_click(cx.listener(|g, _, _, cx| {
+                        g.os.settings.removing = None;
+                        cx.notify();
+                    })))
+                    .child(pill("storage-trash".into(), "Erase Permanently", true).stop(cx).on_click(cx.listener(|g, _, _, cx| {
+                        g.os.settings.removing = None;
+                        free(g, "trash", empty_trash, cx)
+                    })))
+                    .into_any_element(),
+            ),
             Kind::Trash if p.bytes > 0 => {
                 let label = if busy == Some("trash") { "Emptying…" } else { "Empty Trash" };
-                Some(pill("storage-trash".into(), label, false).when(busy.is_none(), |b| b.stop(cx).on_click(cx.listener(|g, _, _, cx| free(g, "trash", empty_trash, cx)))))
+                Some(pill("storage-trash".into(), label, false).when(busy.is_none(), |b| b.stop(cx).on_click(cx.listener(|g, _, _, cx| {
+                    g.os.settings.removing = Some("storage-trash".into());
+                    cx.notify();
+                }))).into_any_element())
             }
             _ => None,
         };
@@ -401,7 +423,7 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
     body.child(card("", vec![top]))
         .child(card("Old Versions", old))
         .child(card("Usage", rows))
-        .child(crate::look::footnote("Apps and system files are shared by all users, and many are shared between apps."))
+        .child(crate::look::footnote("Apps and system files are shared by everyone on this computer. Many are shared between apps."))
 }
 
 #[cfg(test)]

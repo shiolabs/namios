@@ -1,7 +1,7 @@
 # Hourly backups of each person's files with restic, kept hourly for a day, daily for a month,
 # then weekly; on this computer and optionally on a chosen drive.
 #
-# Set in Settings → Backups or user.nami.yaml:
+# Set in Settings › Backups or user.nami.yaml:
 #   namios: { backups: { on: true, to: disk:Backups, leave-out: [~/.cache, node_modules] } }
 # Each person's backup runs as them at idle priority; skipped under 20% battery or 10% free disk.
 packages:
@@ -80,7 +80,7 @@ files:
     [Desktop Entry]
     Type=Application
     Name=Go Back in Time
-    Comment=Your files as they were: restore what changed or went
+    Comment=Restore earlier versions of your files
     Keywords=backup;backups;restore;time machine;history;earlier version;undelete;
     Exec=nami-gui --go-back
     Icon=nami-go-back

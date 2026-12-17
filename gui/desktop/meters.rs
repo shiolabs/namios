@@ -658,7 +658,7 @@ impl Meters {
                 .child(icon)
                 .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).child(crate::tip::cut(said)))
                 .child(
-                    surface::small_button("force-quit", if sure { "Force Quit. Unsaved changes will be lost." } else { "Force Quit" }, cx)
+                    surface::small_button("force-quit", "Force Quit", cx)
                         .px(px(8.))
                         .text_size(px(text::META))
                         .font_weight(FontWeight::MEDIUM)

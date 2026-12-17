@@ -454,12 +454,40 @@ pub fn helper_said(out: &str) -> Helper {
     }
 }
 
+/// The helper waiting for the browser, so Cancel can stop it.
+static SIGNING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
 /// Waits up to an hour: the browser sign-in can take a while.
 fn sign_in(args: &[&str]) -> Helper {
-    let out = crate::bounded::output(std::process::Command::new(HELPER).args(args), Duration::from_secs(3600));
+    let Ok(child) = std::process::Command::new(HELPER).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else {
+        return Helper::Failed(String::new());
+    };
+    if let Ok(mut s) = SIGNING.lock() {
+        *s = Some(child.id());
+    }
+    let pid = child.id();
+    // An hour at most, then it's stopped.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3600));
+        if SIGNING.lock().is_ok_and(|s| *s == Some(pid)) {
+            stop_signing();
+        }
+    });
+    let out = child.wait_with_output();
+    if let Ok(mut s) = SIGNING.lock() {
+        *s = None;
+    }
     match out {
-        Some(o) => helper_said(&String::from_utf8_lossy(&o.stdout)),
-        None => Helper::Failed(String::new()),
+        Ok(o) if o.status.code().is_none() => Helper::Cancelled,
+        Ok(o) => helper_said(&String::from_utf8_lossy(&o.stdout)),
+        Err(_) => Helper::Failed(String::new()),
+    }
+}
+
+/// Cancel: the helper (by its PID) stops waiting for the browser.
+fn stop_signing() {
+    if let Some(pid) = SIGNING.lock().ok().and_then(|s| *s) {
+        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     }
 }
 
@@ -557,7 +585,12 @@ fn browser(g: &mut Shell, args: Vec<String>, what: String, cx: &mut Context<Shel
         let _ = this.update(cx, |g, cx| {
             g.os.accounts.signing = None;
             g.os.accounts.said = match said {
-                Helper::Failed(why) => Some(if why.is_empty() { "The sign-in didn't finish. Try again.".into() } else { format!("The sign-in didn't finish: {why}") }),
+                Helper::Failed(why) => {
+                    if !why.is_empty() {
+                        eprintln!("account sign-in: {why}");
+                    }
+                    Some("The sign-in didn't finish. Try again.".into())
+                }
                 _ => None,
             };
             cx.notify();
@@ -768,6 +801,7 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
             .when_some(signing, |d, what| {
                 d.child(crate::motion::spinner("accounts-signing", 14., color::muted(), true))
                     .child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(format!("Signing in to {what} in your browser…")))
+                    .child(crate::ui::pill("accounts-signing-cancel".into(), "Cancel", false).stop(cx).on_click(|_, _, _| stop_signing()))
             })
             .child(div().flex_1())
             .child(add),

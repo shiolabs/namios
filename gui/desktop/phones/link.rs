@@ -1119,7 +1119,7 @@ impl<W: World> Hub<W> {
                 let name = d.who.name.clone();
                 self.keep();
                 self.paired_now(id);
-                self.world.tell(&format!("Paired with {name}"), "Its notifications, clipboard and battery now come here.", None);
+                self.world.tell(&format!("Paired with {name}"), "Its notifications, clipboard and battery level appear on this computer.", None);
             }
             (false, Some((_, _, true))) => {}
             // A paired phone asking again has forgotten this computer: unpair and start over.
@@ -1138,7 +1138,7 @@ impl<W: World> Hub<W> {
                 d.pairing_cert = d.cert.clone();
                 let name = d.who.name.clone();
                 let code = self.code(&self.devices[id], timestamp);
-                self.world.tell(&format!("{name} wants to pair"), &format!("Open Settings > Phone to accept. The code is {code}."), None);
+                self.world.tell(&format!("{name} wants to pair"), &format!("Open Settings › Phone to accept. The code is {code}."), None);
             }
             (true, Some(_)) => {}
         }

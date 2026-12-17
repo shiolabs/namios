@@ -13,7 +13,7 @@ use gpui::{AnyElement, Context, DispatchPhase, Div, Entity, FocusHandle, FontWei
 use crate::input::TextInput;
 use crate::look::{Press as _, Stop as _, button, choice, color, destructive_button, px, text, Type as _};
 use crate::nami::{self, Event, InstallDisk, InstallDisks, Room};
-use crate::setup_words::{language_name, login_is_fine, login_of};
+use crate::setup_words::{language_name, login_of};
 
 /// live.rs's DROP_IN.
 const DROP_IN: &str = "/run/nami-live/drop-in";
@@ -81,6 +81,9 @@ pub struct InstallNamios {
     step: (String, Option<u64>),
     since: Instant,
     finished: Option<Result<(), String>>,
+    /// A failure's own words, under Show Details.
+    details: bool,
+    secure_boot: bool,
 }
 
 /// For `nami first-person`: `auto` plus `timezone-now`, or the zone picked.
@@ -200,8 +203,8 @@ impl InstallNamios {
             cx.observe(&f, |_, _, cx| cx.notify()).detach();
             f
         };
-        let name = field(cx, "Ada Lovelace", false);
-        let login = field(cx, "ada", false);
+        let name = field(cx, "Full Name", false);
+        let login = field(cx, "Account Name", false);
         cx.observe(&name, |this, name, cx| {
             let made = login_of(&name.read(cx).content);
             let now = this.login.read(cx).content.to_string();
@@ -250,6 +253,8 @@ impl InstallNamios {
             step: (String::new(), None),
             since: Instant::now(),
             finished: None,
+            details: false,
+            secure_boot: secure_boot_on(),
         };
         if s.page == Page::Where {
             s.look_at_disks(cx);
@@ -297,9 +302,15 @@ impl InstallNamios {
         self.picked = Some(d.device.clone());
         self.keep_windows = room(&d).is_some();
         if let Some(r) = room(&d) {
-            self.share = r.default.clamp(self.needs(), r.most);
+            let (least, most) = share_range(self.needs(), r.most);
+            self.share = r.default.clamp(least, most);
         }
         self.confirming = false;
+    }
+
+    /// Between Install and its end; the window won't close meanwhile.
+    pub fn installing(&self) -> bool {
+        self.page == Page::Install && self.finished.is_none()
     }
 
     fn needs(&self) -> u64 {
@@ -362,8 +373,8 @@ impl InstallNamios {
         let (name, login, password, again) = (text(&self.name).trim().to_string(), text(&self.login).trim().to_string(), text(&self.password), text(&self.again));
         if name.is_empty() {
             "Enter your name.".into()
-        } else if !login_is_fine(&login) || login == "namios" {
-            "Account names can use only lowercase letters and digits, and must start with a letter.".into()
+        } else if let Some(why) = crate::setup_words::login_problem(&login, &["namios"]) {
+            why.into()
         } else if password.is_empty() {
             "Enter a password.".into()
         } else if password != again {
@@ -388,13 +399,13 @@ impl InstallNamios {
         let (name, login, password, again) = (text(&self.name).trim().to_string(), text(&self.login).trim().to_string(), text(&self.password), text(&self.again));
         let (disk_password, disk_again) = (text(&self.disk_password), text(&self.disk_again));
         self.problem = if self.encrypt && disk_password.chars().count() < 8 {
-            "The disk password needs at least 8 characters.".into()
+            "The disk password must have at least 8 characters.".into()
         } else if self.encrypt && disk_password != disk_again {
             "The disk passwords don't match.".into()
         } else if name.is_empty() {
             "Enter your name.".into()
-        } else if !login_is_fine(&login) || login == "namios" {
-            "Account names can use only lowercase letters and digits, and must start with a letter.".into()
+        } else if let Some(why) = crate::setup_words::login_problem(&login, &["namios"]) {
+            why.into()
         } else if password.is_empty() {
             "Enter a password.".into()
         } else if password != again {
@@ -407,7 +418,10 @@ impl InstallNamios {
         if !self.problem.is_empty() {
             return;
         }
-        let mut person = serde_json::json!({ "login": login, "name": name, "password": password, "language": self.language, "keyboard": self.keyboard });
+        // Named after them ("ada-laptop"), as first-start setup names it, not "namios".
+        let laptop = std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("BAT"));
+        let hostname = crate::setup_words::computer_name(&login, laptop);
+        let mut person = serde_json::json!({ "login": login, "name": name, "password": password, "language": self.language, "keyboard": self.keyboard, "hostname": hostname });
         timezone_said(&mut person, self.zone_auto, &self.zone);
         let look = session_look(&crate::nami::yaml(&std::fs::read_to_string(crate::nami::user_file()).unwrap_or_default()).unwrap_or(serde_yaml::Value::Null), crate::look::windows_mode());
         if look.as_object().is_some_and(|l| !l.is_empty()) {
@@ -417,7 +431,10 @@ impl InstallNamios {
         if self.encrypt {
             person["disk-password"] = disk_password.into();
         }
-        let share = self.beside().then_some(self.share);
+        let share = self.beside().then(|| {
+            let (least, most) = self.picked_disk().as_ref().and_then(room).map_or((0, u64::MAX), |r| share_range(self.needs(), r.most));
+            self.share.clamp(least, most)
+        });
         let seed = self.drop_in.as_ref().map(|_| DROP_IN);
         self.page = Page::Install;
         self.step = ("partition".into(), None);
@@ -448,6 +465,52 @@ impl InstallNamios {
 /// Named for tests/lib/place.sh.
 fn at(b: gpui::Stateful<Div>, name: &'static str) -> gpui::Stateful<Div> {
     b.relative().child(crate::look::placed(name))
+}
+
+/// The share's range in whole MB: install-to gets `--size …M`, rounded up, and refuses less than
+/// it needs or more than the most.
+fn share_range(need: u64, most: u64) -> (u64, u64) {
+    const MB: u64 = 1_000_000;
+    let top = most / MB * MB;
+    (need.div_ceil(MB).saturating_mul(MB).min(top), top)
+}
+
+/// A failure in one plain sentence, and what became of Windows (next to it only); `step` is
+/// where it stopped. install-to's own words go under Show Details.
+fn failure(raw: &str, step: &str, beside: bool) -> (&'static str, Option<&'static str>) {
+    let has = |w: &str| raw.to_lowercase().contains(&w.to_lowercase());
+    let what = if has("dismissed") || has("not authorized") {
+        "Installing was cancelled."
+    } else if has("bitlocker") {
+        "Windows' disk is encrypted with BitLocker, so namiOS can't make room next to it."
+    } else if has("hibernated") || has("fast startup") || has("disk check") || has("can't be changed safely") {
+        "Windows didn't shut down fully. Start Windows, then hold Shift while you choose Shut Down."
+    } else if has("efi partition") && has("full") {
+        "Windows' startup partition is full."
+    } else if has("not enough room") || has("doesn't fit") || has("too small") {
+        "There isn't enough space on this disk."
+    } else if has("in use") {
+        "The disk is in use."
+    } else if has("copying") || has("input/output error") || has("i/o error") {
+        "Copying namiOS to the disk failed. The disk or the drive namiOS started from may be faulty."
+    } else {
+        "Something went wrong while installing."
+    };
+    let windows = beside.then(|| {
+        if has("nothing was changed") || step.is_empty() {
+            "Windows and its files weren't changed."
+        } else if step == "partition" {
+            "Windows' files weren't changed, but its part of the disk may have been made smaller."
+        } else {
+            "Windows' files weren't changed. Its part of the disk was made smaller."
+        }
+    });
+    (what, windows)
+}
+
+/// The firmware's SecureBoot variable: 4 bytes of attributes, then 1 when it's on.
+fn secure_boot_on() -> bool {
+    std::fs::read("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").is_ok_and(|b| b.get(4) == Some(&1))
 }
 
 fn room(d: &InstallDisk) -> Option<Room> {
@@ -505,12 +568,11 @@ impl InstallNamios {
 
     /// Windows' part and namiOS's, with a handle between.
     fn split(&self, d: &InstallDisk, r: &Room, cx: &mut Context<Self>) -> AnyElement {
-        let need = self.needs().min(r.most);
+        let (least, most) = share_range(self.needs(), r.most);
         let total = d.bytes.max(1);
-        let ours = self.share.clamp(need, r.most);
+        let ours = self.share.clamp(least, most);
         let part = (ours as f32 / total as f32).clamp(0.08, 0.92);
         let me = cx.entity();
-        let (least, most) = (need, r.most);
         let set = move |this: &mut InstallNamios, bounds: gpui::Bounds<gpui::Pixels>, x: gpui::Pixels| {
             let along = (f32::from(x - bounds.left()) / f32::from(bounds.size.width)).clamp(0., 1.);
             this.share = (((1. - along) as f64 * total as f64) as u64).clamp(least, most);
@@ -576,7 +638,7 @@ impl InstallNamios {
             .gap(px(8.))
             .pl(px(28.))
             .child(bar)
-            .child(muted(format!("Drag to choose how much space namiOS gets: from {} to {}. Windows keeps the rest. Your files in Windows don't change.", gb(need), gb(r.most))))
+            .child(muted(format!("Drag to choose how much space namiOS gets: from {} to {}. Windows keeps the rest. Your files in Windows don't change.", gb(least), gb(most))))
             .into_any_element()
     }
 
@@ -610,7 +672,7 @@ impl InstallNamios {
                     .shadow(crate::look::module_edge())
                     .child(crate::icons::glyph("disk", 28., color::text()))
                     .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child(format!("Erase “{}”?", if d.model.is_empty() { &d.device } else { &d.model })))
-                    .child(muted(format!("Everything on this disk ({}, {}) will be permanently erased, and namiOS installed on it.{windows}", d.device, gb(d.bytes))))
+                    .child(muted(format!("Everything on this disk ({}, {}) will be permanently erased. namiOS is installed on it.{windows}", d.device, gb(d.bytes))))
                     .child(
                         div()
                             .flex()
@@ -630,7 +692,7 @@ impl InstallNamios {
             for (i, d) in list.disks.iter().enumerate() {
                 let can = d.fits || room(d).is_some();
                 let about = match d.windows.as_str() {
-                    "windows" => format!("{} · {} · Windows is on it", d.device, gb(d.bytes)),
+                    "windows" | "old" => format!("{} · {} · Windows is on it", d.device, gb(d.bytes)),
                     _ if !d.fits => format!("{} · {} · Too small: namiOS needs {}", d.device, gb(d.bytes), gb(list.needs)),
                     _ => format!("{} · {}", d.device, gb(d.bytes)),
                 };
@@ -662,6 +724,10 @@ impl InstallNamios {
             if !d.fits {
                 body = body.child(problem(format!("This disk is too small: namiOS needs {}.", gb(list.needs))));
             }
+        }
+        // Windows the older way (MBR): only erasing works, and the person is told why.
+        if d.windows == "old" {
+            body = body.child(problem("Windows is on this disk, set up the older way (MBR). namiOS can be installed next to Windows only on newer (GPT) disks, so installing here erases Windows."));
         }
         let ready = self.beside() || d.fits;
         body.child(div().flex_1()).child(self.where_footer(ready, cx))
@@ -915,26 +981,40 @@ impl InstallNamios {
                     "Restart the computer, and remove the drive namiOS started from. Then log in with your password."
                 };
                 body = body
-                    .child(div().flex().items_center().gap(px(10.)).child(div().size(px(10.)).rounded_full().bg(rgb(color::good()))).child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child("namiOS is installed")))
                     .child(crate::motion::bar("installing", Some(1.), 8., color::accent_fill()))
                     .child(muted(line))
-                    .child(muted("If Secure Boot is on, a blue screen appears once to enroll namiOS's key. Choose Enroll key from disk, then nami-key.cer, Continue and Yes."))
+                    .when(self.secure_boot, |b| b.child(muted("If Secure Boot is on, a blue screen appears once to enroll namiOS's key. Choose Enroll key from disk, then nami-key.cer, Continue and Yes.")))
                     .child(div().flex_1())
                     .child(div().flex().justify_end().child(at(button("install-restart", "Restart", true, true), "install-restart").stop(cx).on_click(|_, _, _| {
                         let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
                     })));
             }
             Some(Err(why)) => {
+                let beside = self.beside();
+                let (what, windows) = failure(why, &step, beside);
+                let after = if beside { "You can try again, or keep trying namiOS." } else { "The disk may be partly written. You can try again, or keep trying namiOS." };
+                let shown = self.details;
                 body = body
-                    .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child("namiOS couldn't be installed"))
-                    .child(problem(why.clone()))
-                    .child(muted("The disk may be partly written. You can try again, or keep trying namiOS."))
+                    .child(problem(what))
+                    .children(windows.map(muted))
+                    .child(muted(after))
+                    .when(shown, |b| b.child(div().id("install-details").max_h(px(140.)).overflow_y_scroll().text_size(px(text::META)).text_color(rgb(color::muted())).font_family("Geist Mono").child(why.clone())))
                     .child(div().flex_1())
-                    .child(div().flex().justify_end().child(button("install-back", "Back", false, true).stop(cx).on_click(cx.listener(|this, _, window, cx| {
-                        this.finished = None;
-                        this.disks = None;
-                        this.go(Page::Where, window, cx);
-                    }))));
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .child(button("install-details-toggle", if shown { "Hide Details" } else { "Show Details" }, false, true).stop(cx).on_click(cx.listener(|this, _, _, cx| {
+                                this.details = !this.details;
+                                cx.notify();
+                            })))
+                            .child(button("install-back", "Back", false, true).stop(cx).on_click(cx.listener(|this, _, window, cx| {
+                                this.finished = None;
+                                this.details = false;
+                                this.disks = None;
+                                this.go(Page::Where, window, cx);
+                            }))),
+                    );
             }
             None => {
                 let (what, part) = match step.as_str() {
@@ -974,7 +1054,12 @@ impl Render for InstallNamios {
             Page::Where => ("Where do you want to install namiOS?", "Step 1 of 4"),
             Page::You => ("Create your account", "Step 2 of 4"),
             Page::Encrypt => ("Encrypt the disk?", "Step 3 of 4"),
-            Page::Install => ("Installing namiOS", "Step 4 of 4"),
+            // Once it ends, the heading says how it went.
+            Page::Install => match &self.finished {
+                Some(Ok(())) => ("namiOS is installed", ""),
+                Some(Err(_)) => ("namiOS couldn't be installed", ""),
+                None => ("Installing namiOS", "Step 4 of 4"),
+            },
         };
         let body = match self.page {
             Page::Ask => self.ask_page(cx),
@@ -989,8 +1074,16 @@ impl Render for InstallNamios {
             .on_action(|_: &crate::FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &crate::FocusPrev, window, cx| window.focus_prev(cx))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" {
-                    this.back(window, cx);
+                let plain = !e.keystroke.modifiers.modified();
+                match e.keystroke.key.as_str() {
+                    "escape" => this.back(window, cx),
+                    // Enter is Continue; never Erase or Install, which ask for a click.
+                    "enter" if plain && !this.confirming && this.changing.is_none() => match this.page {
+                        Page::Where if this.beside() || this.picked_disk().is_some_and(|d| d.fits) => this.where_done(window, cx),
+                        Page::You => this.you_done(window, cx),
+                        _ => {}
+                    },
+                    _ => {}
                 }
             }))
             .bg(rgb(color::panel()))
@@ -1009,7 +1102,28 @@ impl Render for InstallNamios {
 
 #[cfg(test)]
 mod tests {
-    use super::{session_look, timezone_said};
+    use super::{failure, session_look, share_range, timezone_said};
+
+    #[test]
+    fn a_failed_install_says_what_went_wrong_plainly() {
+        let (what, windows) = failure("Error: C: (/dev/nvme0n1p3) is encrypted with BitLocker, so nami can't make room on it. Nothing was changed.", "partition", true);
+        assert!(what.contains("BitLocker"));
+        assert_eq!(windows, Some("Windows and its files weren't changed."));
+        let (what, windows) = failure("rsync: write failed: Input/output error (5)\ncopying failed", "copy", true);
+        assert!(what.starts_with("Copying namiOS"));
+        assert_eq!(windows, Some("Windows' files weren't changed. Its part of the disk was made smaller."));
+        assert_eq!(failure("Error: Request dismissed", "partition", false), ("Installing was cancelled.", None));
+        assert_eq!(failure("odd", "copy", false).0, "Something went wrong while installing.");
+    }
+
+    #[test]
+    fn the_share_is_whole_megabytes_install_to_takes() {
+        // install-to needs 29_123_456_789 bytes: the least sent is 29_124M, never 29_123M.
+        assert_eq!(share_range(29_123_456_789, 80_000_999_999), (29_124_000_000, 80_000_000_000));
+        assert_eq!(share_range(5_000_000, 9_000_000), (5_000_000, 9_000_000));
+        // Within a MB of the most: never above it.
+        assert_eq!(share_range(9_999_999, 9_999_999), (9_000_000, 9_000_000));
+    }
 
     #[test]
     fn the_time_zone_is_found_by_itself_unless_one_is_picked() {

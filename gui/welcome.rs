@@ -145,10 +145,8 @@ fn pages_of(how: bool, chosen: bool, windows: bool, arranged: bool, tried: bool,
     if !tried {
         all.push(Page::TryKeys);
     }
-    all.push(Page::Finish);
-    if from_stick {
-        all.push(Page::Install);
-    }
+    // From the USB drive, Try It or Install It is the end: "You're All Set" before it would mislead.
+    all.push(if from_stick { Page::Install } else { Page::Finish });
     all
 }
 
@@ -172,10 +170,10 @@ impl Welcome {
             }
         }
         let chosen = chosen.is_some();
-        // New users default to Mac key mode.
+        // New users default to Mac key mode, also when setup chose only a layout or look.
         let mac = match file["namios"]["keyboard"]["keys"].as_str() {
             Some(keys) => keys == "mac",
-            None if first_login && !chosen => {
+            None if first_login => {
                 set_mine(&["namios", "keyboard", "keys"], "mac");
                 true
             }
@@ -227,6 +225,13 @@ impl Welcome {
         };
         w.read_dock(&file);
         w.make_previews(cx);
+        // Seen once it's up (nami-welcome.service checks), so a failed start shows it again.
+        if first_login {
+            if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+                let dir = std::path::Path::new(&home).join(".local/state/nami");
+                let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("welcomed"), ""));
+            }
+        }
         w
     }
 
@@ -259,7 +264,7 @@ impl Welcome {
         }
         let to = self.page as isize + by;
         if to >= self.pages().len() as isize {
-            window.remove_window();
+            self.close(window);
         } else if to >= 0 {
             self.go(to as usize, window, cx);
         }
@@ -267,6 +272,10 @@ impl Welcome {
     }
 
     fn go(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Jumping past Windows (page dots) applies the preselected layout, as Continue does.
+        if !self.mode_set && self.pages().iter().position(|p| *p == Page::Windows).is_some_and(|at| at >= self.page && to > at) {
+            self.set_mode(self.mode, cx);
+        }
         self.dir = if to > self.page { 1. } else { -1. };
         self.page = to;
         // Switching to Floating may have turned the Dock on.
@@ -281,15 +290,31 @@ impl Welcome {
     /// Before Install namiOS; applies the layout if not yet done.
     fn skip_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pages = self.pages();
-        match pages.iter().position(|p| *p == Page::Finish) {
+        match pages.iter().position(|p| matches!(p, Page::Finish | Page::Install)) {
             Some(finish) if !self.how => {
                 if !self.mode_set && pages.iter().position(|p| *p == Page::Windows).is_some_and(|at| at >= self.page) {
                     self.set_mode(self.mode, cx);
                 }
                 self.go(finish, window, cx);
             }
-            _ => window.remove_window(),
+            _ => self.close(window),
         }
+    }
+
+    /// Closed early (Esc, close button, Super+Q): the preselected layout still applies, or a new
+    /// computer stays in Scrolling with no Dock.
+    pub fn settle(&mut self) {
+        if !self.mode_set {
+            self.mode_set = true;
+            if let Some(script) = crate::namios::pages::setup::windows_switch() {
+                crate::namios::pages::setup::run_switch(&script, self.mode);
+            }
+        }
+    }
+
+    fn close(&mut self, window: &mut Window) {
+        self.settle();
+        window.remove_window();
     }
 
     fn read_dock(&mut self, file: &serde_yaml::Value) {
@@ -609,7 +634,7 @@ impl Welcome {
             .child(cap(beside, 62., self.mac && beside == "Super"))
             .child(cap("", 230., false))
             .child(cap("C", 46., true));
-        let said = if self.mac { "Super+C copies, like Command+C on a Mac" } else { "Ctrl+C copies" };
+        let said = if self.mac { "Super+C copies." } else { "Ctrl+C copies." };
         picture_ground().child(div().flex().flex_col().items_center().gap(px(16.)).child(row).child(aside(said)))
     }
 
@@ -897,19 +922,19 @@ impl Welcome {
                 // Tiling/Scrolling: no swipe-up count, it would collide with workspace swipes.
                 let up = self.swipes.overview_in(floating);
                 if let [n] = up[..] {
-                    rows.push(("Mission Control", format!("Swipe up with {} fingers", count(n))));
+                    rows.push(("All Windows", format!("Swipe up with {} fingers", count(n))));
                 } else if let [a, b] = up[..] {
-                    rows.push(("Mission Control", format!("Swipe up with {} or {} fingers", count(a), count(b))));
+                    rows.push(("All Windows", format!("Swipe up with {} or {} fingers", count(a), count(b))));
                 } else if self.swipes.overview.is_some() {
-                    rows.push(("Mission Control", format!("Press {overview}")));
+                    rows.push(("All Windows", format!("Press {overview}")));
                 }
                 rows
             }
-            Way::Mouse => vec![("Switch workspaces", "Hold Super and scroll".to_string()), ("Mission Control", format!("Press {overview}, then click a workspace"))],
+            Way::Mouse => vec![("Switch workspaces", "Hold Super and scroll".to_string()), ("All Windows", format!("Press {overview}, then click a workspace"))],
             Way::Keyboard => {
                 let (next, before) = self.workspace_keys();
                 let number = if self.mac { "Super+Ctrl+1, 2, 3…" } else { "Super+1, 2, 3…" };
-                vec![("Next or previous", format!("{} or {}", next.join("+"), before.last().cloned().unwrap_or_default())), ("Go to a workspace", number.to_string()), ("Mission Control", overview)]
+                vec![("Next or previous", format!("{} or {}", next.join("+"), before.last().cloned().unwrap_or_default())), ("Go to a workspace", number.to_string()), ("All Windows", overview)]
             }
         }
     }
@@ -1046,7 +1071,7 @@ impl Welcome {
         };
         match page {
             Page::Hello => {
-                let stick = if live() { "Running from the USB drive. Nothing here is kept unless you install namiOS." } else { "Running from a USB drive. Changes are saved on the drive." };
+                let stick = if live() { "Running without installing. Nothing here is kept unless you install namiOS." } else { "Running from a USB drive. Changes are saved on the drive." };
                 col.child(title("Welcome to namiOS"))
                     .child(line("Set up how it works and looks. It takes a minute."))
                     .when(self.from_stick, |d| d.child(div().mt(px(6.)).px(px(10.)).py(px(4.)).rounded(px(6.)).bg(rgb(color::soft())).text_size(px(text::META)).text_color(rgb(color::muted())).child(stick)))
@@ -1097,8 +1122,8 @@ impl Welcome {
                             .mt(px(4.))
                             .flex()
                             .gap(px(12.))
-                            .child(way("keys-mac", "Mac", "Super works like Command. Super+C copies.", self.mac).stop(cx).on_click(cx.listener(|this, _, _, cx| this.pick_keys(true, cx))))
-                            .child(way("keys-linux", "Linux", "Ctrl+C copies. Super is for the desktop.", !self.mac).stop(cx).on_click(cx.listener(|this, _, _, cx| this.pick_keys(false, cx)))),
+                            .child(way("keys-mac", "Mac Keys", "Super+C copies. Super+Q quits.", self.mac).stop(cx).on_click(cx.listener(|this, _, _, cx| this.pick_keys(true, cx))))
+                            .child(way("keys-linux", "Linux Keys", "Ctrl+C copies. Super controls the desktop.", !self.mac).stop(cx).on_click(cx.listener(|this, _, _, cx| this.pick_keys(false, cx)))),
                     )
                     .child(div().mt(px(4.)).child(swap))
             }
@@ -1170,7 +1195,7 @@ impl Welcome {
                 let done = !self.lessons.is_empty() && self.lessons.iter().all(|t| self.learned.contains(&t.lesson));
                 let way = if self.mode == "tiling" { "Tiling" } else { "Scrolling" };
                 col.child(title("Window Keys"))
-                    .child(line(if done { "You've tried them all. All window keys are in Settings › Keyboard Shortcuts.".to_string() } else { format!("Arrange windows in {way} with the keyboard. Press each key to try it.") }))
+                    .child(line(if done { "You've tried them all. All window keys are in Settings › Keyboard & Mouse › Shortcuts.".to_string() } else { format!("Arrange windows in {way} with the keyboard. Press each key to try it.") }))
                     .child(aside(self.window_keys_said()))
             }
             Page::TryKeys => {
@@ -1189,15 +1214,15 @@ impl Welcome {
             Page::Anywhere => col
                 .child(title("Take Your Setup Anywhere"))
                 .child(line("Because your setup is a file, another computer can be set up the same way: copy the file to it. Your documents are kept apart. Keep them safe with Backups."))
-                .child(aside("You can read this again in Settings → General.")),
-            Page::Finish => col.child(title("You're All Set")).child(line("Change any of this in Settings. Welcome is there too, in General.")),
+                .child(aside("You can read this again in Settings › General › About.")),
+            Page::Finish => col.child(title("You're All Set")).child(line("Change any of this in Settings. Welcome is there too, in General › About.")),
             Page::Install => col
                 .child(title("Try It or Install It"))
-                .child(line("Keep trying namiOS from the USB drive, or install it alongside Windows or on the whole disk. Nothing on this PC changes until you install."))
+                .child(line("Keep trying namiOS, or install it alongside Windows or on the whole disk. Nothing on this PC changes until you install."))
                 .child(aside("What you chose here comes with it."))
-                .child(div().mt(px(6.)).child(button("install", "Install namiOS…", true, true).stop(cx).on_click(cx.listener(|_, _, window, _| {
+                .child(div().mt(px(6.)).child(button("install", "Install namiOS…", true, true).relative().child(crate::look::placed("welcome-install")).stop(cx).on_click(cx.listener(|this, _, window, _| {
                     open("--install-namios");
-                    window.remove_window();
+                    this.close(window);
                 })))),
         }
     }
@@ -1312,9 +1337,17 @@ pub fn open(arg: &str) {
 }
 
 pub fn open_with(args: &[&str]) {
-    if let Ok(me) = std::env::current_exe() {
-        let _ = std::process::Command::new(me).args(args.iter().filter(|a| !a.is_empty())).spawn();
+    let Ok(me) = std::env::current_exe() else { return };
+    let args: Vec<&str> = args.iter().copied().filter(|a| !a.is_empty()).collect();
+    // Started by a unit (the ISO's namios-install.service), a child dies with the welcome's
+    // unit: a scope of its own outlives it.
+    if std::env::var_os("INVOCATION_ID").is_some() {
+        let scoped = std::process::Command::new("systemd-run").args(["--user", "--scope", "--collect", "--quiet", "--"]).arg(&me).args(&args).spawn();
+        if scoped.is_ok() {
+            return;
+        }
     }
+    let _ = std::process::Command::new(me).args(&args).spawn();
 }
 
 /// Stroke 0.42 * sqrt(size), as in the bar, wallpaper and boot screen.
@@ -1583,8 +1616,9 @@ impl Render for Welcome {
                     }),
             );
         }
-        let finish = pages.iter().position(|p| *p == Page::Finish).unwrap_or(pages.len());
-        let skippable = !last && self.page < finish && matches!(page, Page::Hello | Page::Workspaces | Page::WindowKeys | Page::TryKeys | Page::Files | Page::Undo | Page::Anywhere);
+        let finish = pages.iter().position(|p| matches!(p, Page::Finish | Page::Install)).unwrap_or(pages.len());
+        // Every page before Finish: skip_tour applies the layout if it isn't yet.
+        let skippable = !last && self.page < finish;
         let skip = div()
             .id("skip")
             .w(px(160.))
@@ -1653,7 +1687,7 @@ impl Render for Welcome {
                     "right" if plain => this.turn(1, window, cx),
                     "left" if plain => this.turn(-1, window, cx),
                     // Not on Try the Keys (Esc closes Search there), nor on key repeat.
-                    "escape" if !trying && !e.is_held => window.remove_window(),
+                    "escape" if !trying && !e.is_held => this.close(window),
                     _ => {}
                 }
             }))
@@ -1683,9 +1717,9 @@ mod tests {
     #[test]
     fn the_isos_tour_has_every_page_and_ends_with_installing() {
         let iso = pages_of(false, false, true, false, false, true);
-        assert_eq!(iso, [Page::Hello, Page::Windows, Page::Keys, Page::Workspaces, Page::Appearance, Page::Wallpaper, Page::Dock, Page::TryKeys, Page::Finish, Page::Install]);
-        // tests/iso.sh expects nine pages before Install.
-        assert_eq!(iso.len(), 10);
+        assert_eq!(iso, [Page::Hello, Page::Windows, Page::Keys, Page::Workspaces, Page::Appearance, Page::Wallpaper, Page::Dock, Page::TryKeys, Page::Install]);
+        // tests/iso.sh expects eight pages before Install.
+        assert_eq!(iso.len(), 9);
         assert_eq!(iso.iter().map(|p| p.word()).collect::<Vec<_>>().last(), Some(&"install"));
     }
 
@@ -1694,7 +1728,7 @@ mod tests {
         assert!(!pages_of(false, false, true, false, false, true).contains(&Page::WindowKeys));
         assert!(!pages_of(false, true, true, false, false, false).contains(&Page::WindowKeys));
         let picked = pages_of(false, false, true, true, false, true);
-        assert_eq!(picked, [Page::Hello, Page::Windows, Page::Keys, Page::Workspaces, Page::WindowKeys, Page::Appearance, Page::Wallpaper, Page::Dock, Page::TryKeys, Page::Finish, Page::Install]);
+        assert_eq!(picked, [Page::Hello, Page::Windows, Page::Keys, Page::Workspaces, Page::WindowKeys, Page::Appearance, Page::Wallpaper, Page::Dock, Page::TryKeys, Page::Install]);
         assert_eq!(pages_of(false, true, true, true, true, false), [Page::Hello, Page::Windows, Page::Workspaces, Page::WindowKeys, Page::Wallpaper, Page::Dock, Page::Finish]);
         assert_eq!(Page::WindowKeys.word(), "window-keys");
         assert_eq!(window_keys::Layout::of("tiling"), window_keys::Layout::Tiling);

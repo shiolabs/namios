@@ -110,7 +110,6 @@ files:
       border: none; border-radius: 50%; box-shadow: none; background: none; color: transparent;
     }
     windowcontrols.start > button:hover, windowcontrols.start > button:active, windowcontrols.start > button:backdrop { background: none; box-shadow: none; }
-    windowcontrols.start { border-spacing: 0; }
     windowcontrols.start > button { margin: 0 3px; }
     windowcontrols.start > button > image {
       min-width: 14px; min-height: 14px; padding: 0;
@@ -123,7 +122,6 @@ files:
     /* Marks (namios-icons). Hovering GTK 4's box shows all three; GTK 3 has no hover for the box. */
     /* 14px marks, for crispness. GTK 3's icon is always 16, so the button draws the mark as its
     background and hides the icon (margin -1 keeps it 14). */
-    windowcontrols.start > button > image { -gtk-icon-size: 14px; }
     headerbar .left button.titlebutton image, .titlebar .left button.titlebutton image { opacity: 0; margin: -1px; }
     headerbar .left button.titlebutton, .titlebar .left button.titlebutton { background-size: 14px 14px; background-position: center; background-repeat: no-repeat; }
     headerbar .left button.titlebutton.close, .titlebar .left button.titlebutton.close { background-image: -gtk-icontheme("window-close-symbolic"); }
@@ -138,15 +136,18 @@ files:
       border: none; border-radius: 50%; box-shadow: none; background: none; color: transparent;
     }
     windowcontrols:not(.start):not(.end) > button > image {
-      min-width: 12px; min-height: 12px; padding: 0; -gtk-icon-size: 14px;
+      min-width: 12px; min-height: 12px; padding: 0;
       border-radius: 50%; box-shadow: none; color: transparent;
       background-color: rgba(100, 112, 138, 0.55);
     }
     windowcontrols:not(.start):not(.end) > button:backdrop > image { background-color: rgba(100, 112, 138, 0.25); }
     windowcontrols:not(.start):not(.end) > button:hover > image { color: #f4f5f8; background-color: #45577a; }
-  # GTK 4 only: Chrome's header bar has GTK 3's class, which no GTK 4 app uses.
+  # GTK 4 only: Chrome's header bar has GTK 3's class, which no GTK 4 app uses. And what GTK 3
+  # can't read (it said so in the journal for each app): the box's spacing, the marks' size.
   /etc/namios/windows-buttons-gtk4.css: |
     headerbar.header-bar { padding-left: 10px; }
+    windowcontrols.start { border-spacing: 0; }
+    windowcontrols.start > button > image, windowcontrols:not(.start):not(.end) > button > image { -gtk-icon-size: 14px; }
   # Firefox: each profile's chrome/userChrome.css imports it (`windows setup`).
   /etc/namios/firefox-buttons.css: |
     /* namiOS window buttons, when they're on the left. */
@@ -546,6 +547,8 @@ files:
       # First in the file, once, replacing an older line of ours. One at a time, through its own temp
       # file: /etc/namios/first-login.sh edits these too.
       first() {
+        # A file linked from their home/ (dotfiles) is theirs: never written through.
+        [ ! -L "$2" ] || return 0
         grep -qxF "$1" "$2" 2>/dev/null && return
         (
           flock 9 2>/dev/null || true
@@ -610,7 +613,7 @@ files:
         if [ -e "$own" ] && ! grep -q 'nami/windows\.kdl' "$own"; then
           echo "$own doesn't include ~/.local/state/nami/windows.kdl: add this line to it:" >&2
           echo 'include optional=true "~/.local/state/nami/windows.kdl"' >&2
-          say "Windows stay as they are" "Your own niri config doesn't read this setting."
+          say "Window Layout Not Changed" "Your own niri config doesn't read this setting."
           exit 1
         fi
         # nami's niri (desktop/niri/16) remembers each window per mode and puts it back when the config
@@ -677,22 +680,22 @@ files:
             scrolling)
               apply tiling
               if mac; then
-                say "Tiling" "Windows share the screen. Super+Ctrl+arrows go between them, Super+Ctrl+Shift+arrows swap them."
+                say "Tiling" "Windows share the screen. Super+Ctrl+arrows go between them. Super+Ctrl+Shift+arrows swap them."
               else
-                say "Tiling" "Windows share the screen. Super+arrows go between them, Super+Shift+arrows swap them."
+                say "Tiling" "Windows share the screen. Super+arrows go between them. Super+Shift+arrows swap them."
               fi
               ;;
             tiling)
               apply floating
               if mac; then
-                say "Floating" "Windows float freely. Super+Alt+F zooms one, Super+Tab goes between apps."
+                say "Floating" "Windows float freely. Super+Alt+F zooms one. Super+Tab goes between apps."
               else
-                say "Floating" "Windows float freely. Super+F zooms one, Super+Tab goes between apps."
+                say "Floating" "Windows float freely. Super+F zooms one. Super+Tab goes between apps."
               fi
               ;;
             *)
               apply scrolling
-              say "Scrolling" "Side by side in a row, as they started."
+              say "Scrolling" "Windows sit side by side in a row."
               ;;
           esac
           ;;

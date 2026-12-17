@@ -43,7 +43,7 @@ impl Module {
             Module::AirPods => "AirPods",
             Module::KeepAwake => "Keep Awake",
             Module::Power => "Energy",
-            Module::Capture => "Screen Capture",
+            Module::Capture => "Screenshot",
             Module::Screens => "Screens",
             Module::Vpn => "VPN",
             Module::Timer => "Timer",
@@ -55,11 +55,11 @@ impl Module {
         match self {
             Module::AirPods => "Shows battery, noise control and Conversational Awareness when AirPods are connected.",
             Module::KeepAwake => "Keeps the screen on and the computer awake until turned off.",
-            Module::Power => "Turn the quiet hours processor limit on or off, and choose a power mode.",
+            Module::Power => "Turn the processor limit on or off, and choose a power mode.",
             Module::Capture => "Take a screenshot or record the screen.",
             Module::Screens => "Mirror or extend displays when more than one is connected.",
             Module::Vpn => "Shows when a VPN is set up in Network settings.",
-            Module::Timer => "Shows the island's timer when Live Activities timers are on.",
+            Module::Timer => "Shows the timer when Live Activities timers are on.",
             Module::Accessibility => "Quick access to Reduce Motion, Zoom and Larger Text.",
         }
     }

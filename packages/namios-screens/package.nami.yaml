@@ -174,10 +174,10 @@ files:
 
       say() {
         case $1 in
-          mirror) t="Mirror"; if [ "${of:-}" = external ]; then b="Both screens show the other one."; else b="Both screens show this one."; fi ;;
-          extend) t="Extend" b="The other screen is more room." ;;
-          external) t="Only the other screen" b="This screen is off." ;;
-          internal) t="Only this screen" b="The other screen is off." ;;
+          mirror) t="Mirror" b="Both displays show the same thing." ;;
+          extend) t="Extend" b="Both displays are one desktop." ;;
+          external) t="External Display Only" b="The built-in display is off." ;;
+          internal) t="Built-in Display Only" b="The external display is off." ;;
         esac
         notify-send -a Screens -i video-display -h string:x-canonical-private-synchronous:nami-screens "$t" "$b  Super+P for the next."
       }
@@ -188,12 +188,12 @@ files:
         nami-desktop screens "$1" 2>/dev/null && return 0
         p=$(cat "$run/asking" 2>/dev/null) && kill -0 "$p" 2>/dev/null && return 0
         echo $$ > "$run/asking"
-        a=$(zenity --question --switch --no-wrap --title="Second screen" --text="$1" --extra-button="Only this screen" \
-              --extra-button="Only the other screen" --extra-button="Extend" --extra-button="Mirror" 2>/dev/null)
+        a=$(zenity --question --switch --no-wrap --title="Second screen" --text="$1" --extra-button="Built-in Display Only" \
+              --extra-button="External Display Only" --extra-button="Extend" --extra-button="Mirror" 2>/dev/null)
         rm -f "$run/asking"
         case $a in
           Mirror) echo mirror ;; Extend) echo extend ;;
-          "Only the other screen") echo external ;; "Only this screen") echo internal ;;
+          "External Display Only") echo external ;; "Built-in Display Only") echo internal ;;
         esac
       }
 

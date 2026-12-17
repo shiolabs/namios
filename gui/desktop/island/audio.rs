@@ -92,7 +92,7 @@ pub fn level_of(db: f32, loudest: f32) -> f32 {
 fn listen() {
     let child = std::process::Command::new("pw-record")
         .args(["--raw", "--rate", "22050", "--channels", "1", "--format", "s16", "--latency", "30ms"])
-        .args(["-P", "{ stream.capture.sink = true node.name = \"nami-island-level\" application.name = \"namiOS\" media.name = \"The island's visualiser\" node.description = \"namiOS: the island's visualiser\" }", "-"])
+        .args(["-P", "{ stream.capture.sink = true node.name = \"nami-island-level\" application.name = \"namiOS\" media.name = \"Audio levels\" node.description = \"namiOS: audio levels\" }", "-"])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .spawn();

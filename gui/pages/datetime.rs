@@ -47,7 +47,7 @@ pub fn read() -> Status {
 
 pub fn set_zone(g: &mut Shell, zone: &str, cx: &mut Context<Shell>) {
     let city = zone.rsplit('/').next().unwrap_or(zone).replace('_', " ");
-    let about = if zone == "auto" { "This computer's time zone is going to follow where it is, for everyone on it.".to_string() } else { format!("This computer's time zone is changing to {city}'s, for everyone on it.") };
+    let about = if zone == "auto" { "This computer's time zone is changing to automatic, for everyone on it.".to_string() } else { format!("This computer's time zone is changing to {city}'s, for everyone on it.") };
     g.edit_saying(true, json!({ "set": { "path": ["timezone"], "value": zone } }), &about, cx);
     // nami applies the zone while writing the file, so poll briefly.
     cx.spawn(async move |this, cx| {
@@ -92,18 +92,18 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
     };
     rows.push(row("Set time zone automatically", "Uses your location on the internet, looked up with ipapi.co every few hours and when you connect.", toggle, false));
     if auto || !admin {
-        rows.push(row("Time zone", if auto { "Set automatically." } else { "Applies to all users." }, div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(shown_zone.clone()).into_any_element(), false));
+        rows.push(row("Time zone", if auto { "Set automatically." } else { "Applies to everyone on this computer." }, div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(shown_zone.clone()).into_any_element(), false));
     } else {
-        rows.push(row("Time zone", "Applies to all users. Requires an administrator password.", g.os.settings.zone.clone().into_any_element(), false));
+        rows.push(row("Time zone", "Applies to everyone on this computer. Requires an administrator password.", g.os.settings.zone.clone().into_any_element(), false));
     }
-    let twelve = g.user["namios"]["bar"]["clock"].as_str() == Some("12");
+    let twelve = twelve_hour(g.user["namios"]["bar"]["clock"].as_str());
     let (h24, h12, day) = &status.now;
     let now = if day.is_empty() { "—".to_string() } else { format!("{}, {day}", if twelve { h12 } else { h24 }) };
     rows.push(row("Now", "", div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(now).into_any_element(), true));
     let time = match status.ntp {
         Some(true) if status.synced => "Set automatically from the internet.",
         Some(true) => "Sets automatically when connected to the internet.",
-        Some(false) => "Uses this computer's clock. Not set from the internet.",
+        Some(false) => "Uses this computer's clock, not the internet.",
         None => "",
     };
     let clock = super::preferences::plain_rows(g, super::preferences::Part::DateTime, cx);
@@ -118,4 +118,21 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
 fn calendar_card(cx: &mut Context<Shell>) -> Div {
     let add = crate::ui::button("calendar-accounts", "Internet Accounts…", false, true).stop(cx).on_click(cx.listener(|this, _, _, cx| super::preferences::open(this, super::preferences::Part::Accounts, cx)));
     card("Calendar", vec![row("Calendar accounts", "Google, Microsoft, iCloud and CalDAV calendars appear in the menu bar and in widgets.", add.into_any_element(), true)])
+}
+
+/// The menu bar's clock: "12" or "24", else (Automatic) as the locale's time format says.
+pub fn twelve_hour(clock: Option<&str>) -> bool {
+    match clock {
+        Some("12") => true,
+        Some("24") => false,
+        _ => {
+            static LOCALE: std::sync::Once = std::sync::Once::new();
+            // Only LC_TIME: numbers keep their C format.
+            LOCALE.call_once(|| unsafe {
+                libc::setlocale(libc::LC_TIME, c"".as_ptr());
+            });
+            let format = unsafe { libc::nl_langinfo(libc::T_FMT) };
+            !format.is_null() && unsafe { std::ffi::CStr::from_ptr(format) }.to_str().is_ok_and(|f| ["%r", "%I", "%l", "%p"].iter().any(|p| f.contains(p)))
+        }
+    }
 }

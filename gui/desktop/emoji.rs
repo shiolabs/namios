@@ -218,8 +218,8 @@ impl Picker {
             }
             "left" if at > 0 => Some(at - 1),
             "right" if at + 1 < n => Some(at + 1),
-            "up" => Some(at.saturating_sub(COLUMNS)),
-            "down" | "tab" => Some((at + COLUMNS).min(n.saturating_sub(1))),
+            "up" => Some(vertical(&self.order, at, false)),
+            "down" | "tab" => Some(vertical(&self.order, at, true)),
             "left" | "right" => Some(at),
             _ => return,
         };
@@ -233,6 +233,18 @@ impl Picker {
         let line = self.order.get(self.selected)?.1;
         self.heads.iter().rev().find(|(_, at)| *at <= line).map(|(s, _)| *s)
     }
+}
+
+/// The item above or below `at` in the same column; a section's short last line makes it the
+/// nearest, never a jump by a fixed count across a section's break. `order`: (item, line).
+fn vertical(order: &[(usize, usize)], at: usize, down: bool) -> usize {
+    let Some(&(_, line)) = order.get(at) else { return at };
+    let column = at - order.iter().position(|(_, l)| *l == line).unwrap_or(at);
+    let next_line = if down { order.iter().map(|(_, l)| *l).filter(|l| *l > line).min() } else { order.iter().map(|(_, l)| *l).filter(|l| *l < line).max() };
+    let Some(next_line) = next_line else { return at };
+    let first = order.iter().position(|(_, l)| *l == next_line).unwrap_or(at);
+    let count = order.iter().filter(|(_, l)| *l == next_line).count();
+    first + column.min(count.saturating_sub(1))
 }
 
 impl Render for Picker {
@@ -367,6 +379,18 @@ impl Render for Picker {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn up_and_down_keep_the_column_across_sections() {
+        // Two items on line 1 (a short last line), a heading on line 2, then 3 on line 3.
+        let order = [(0, 0), (1, 0), (2, 0), (3, 1), (4, 1), (5, 3), (6, 3), (7, 3)];
+        assert_eq!(super::vertical(&order, 1, true), 4);
+        assert_eq!(super::vertical(&order, 2, true), 4);
+        assert_eq!(super::vertical(&order, 4, true), 6);
+        assert_eq!(super::vertical(&order, 7, false), 4);
+        assert_eq!(super::vertical(&order, 0, false), 0);
+        assert_eq!(super::vertical(&order, 6, true), 6);
+    }
     use super::*;
 
     #[test]

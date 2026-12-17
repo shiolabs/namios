@@ -110,7 +110,7 @@ fn changed(at: std::time::SystemTime) -> Option<String> {
     Some(match day(now) - day(at) {
         0 => format!("Today, {time}"),
         1 => format!("Yesterday, {time}"),
-        _ => crate::system::strftime(c"%-d %b %Y, %H:%M", &tm),
+        _ => crate::system::strftime(crate::system::dated(c"%-d %b %Y, %H:%M", c"%b %-d, %Y, %H:%M"), &tm),
     })
 }
 

@@ -77,7 +77,7 @@ impl Writer<'_> {
         self.put(&format!("{u}/nami-first-login.service"), 0o444, format!("[Unit]\nDescription=your nami setup: your user.nami.yaml in the folder the computer was made from\nConditionUser=!@system\nConditionPathExists=!%h/user.nami.yaml\nConditionPathExists=!%h/.config/nami/user.nami.yaml\n[Service]\nType=oneshot\nTimeoutStartSec=2h\nExecStart={}/first-login\n[Install]\nWantedBy=default.target\n", self.sys))?;
         let wants: Vec<(&str, Vec<&str>)> = vec![
             ("units/system/multi-user.target.wants", vec!["nscd.service", "dbus-broker.service", "nami-daemon.service", "systemd-resolved.service", "systemd-timesyncd.service"]),
-            ("units/system/getty.target.wants", vec!["getty@tty1.service", "serial-getty@ttyS0.service"]),
+            ("units/system/getty.target.wants", vec!["getty@tty1.service", if crate::cross::arm() { "serial-getty@ttyAMA0.service" } else { "serial-getty@ttyS0.service" }]),
             ("units/system/sysinit.target.wants", vec!["systemd-repart.service"]),
             ("units/user/default.target.wants", vec!["nami-first-login.service"]),
         ];
@@ -151,7 +151,9 @@ impl Writer<'_> {
         self.put("etc/systemd/user-preset/00-nami.preset", 0o444, "disable *\n")?;
         self.link("etc/systemd/system", "../../units/system")?;
         self.link("etc/systemd/user", "../../units/user")?;
-        let env = format!("[Manager]\nDefaultEnvironment=PATH=/run/wrappers/bin:{SW}/bin:{SW}/sbin\n");
+        // A service that won't stop (one stuck after a failed wake) holds a restart 20 seconds
+        // at most, not 90. Units that need longer say so.
+        let env = format!("[Manager]\nDefaultEnvironment=PATH=/run/wrappers/bin:{SW}/bin:{SW}/sbin\nDefaultTimeoutStopSec=20s\n");
         self.put("etc/systemd/system.conf", 0o444, &env)?;
         self.put("etc/systemd/user.conf", 0o444, &env)?;
         for d in ["sysusers.d", "tmpfiles.d", "sysctl.d", "binfmt.d", "modules-load.d"] {
@@ -184,7 +186,14 @@ impl Writer<'_> {
                     Some((b, rest)) if !rest.starts_with('.') => format!("{b}@.{}", rest.rsplit('.').next().unwrap_or("service")),
                     _ => name.clone(),
                 };
-                let text = self.unit_text(dir, &file).ok_or_else(|| anyhow!("{key}: {name}: none of the packages has this service"))?;
+                let Some(text) = self.unit_text(dir, &file) else {
+                    // A PC's own (thermald: Intel's) on ARM, whose catalog hasn't its package.
+                    if crate::cross::arm() {
+                        eprintln!("leaving out {key}: {name}: no package for ARM computers has it");
+                        continue;
+                    }
+                    bail!("{key}: {name}: none of the packages has this service");
+                };
                 let mut targets = Vec::new();
                 for line in text.lines().map(str::trim) {
                     if let Some(v) = line.strip_prefix("WantedBy=") {

@@ -2,6 +2,7 @@
 //! `nami import <disk> --home ~ --only ...`.
 
 use gpui::prelude::*;
+use crate::look::Stop;
 use crate::look::Press;
 use gpui::{Context, Div, ElementId, FontWeight, ParentElement, StatefulInteractiveElement, Styled, div, rgb};
 use crate::look::px;
@@ -87,7 +88,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child("No Disks Found"))
                 .child(muted("Connect your old computer's disk with a USB adapter, or a USB disk with your copied files. Windows on this computer also appears here.")),
         )
-        .child(div().flex().child(button("mv-again", "Search Again", false, true).on_click(cx.listener(|_, _, _, cx| look(cx)))));
+        .child(div().flex().child(button("mv-again", "Search Again", false, true).stop(cx).on_click(cx.listener(|_, _, _, cx| look(cx)))));
     }
     page = page.child(section("Source"));
     for (i, d) in disks.iter().enumerate() {
@@ -102,7 +103,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
                 .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child(crate::tip::cut(d.title())))
                 .child(muted(d.line())))
-            .child(div().id(ElementId::NamedInteger("mv-act".into(), i as u64)).child(action).on_click(cx.listener(move |g, _, _, cx| match &d2.root {
+            .child(div().id(ElementId::NamedInteger("mv-act".into(), i as u64)).child(action).stop(cx).on_click(cx.listener(move |g, _, _, cx| match &d2.root {
                 Some(root) => plan(g, root.clone(), None, cx),
                 None => {
                     g.os.moving.opening = Some(d2.device.clone());
@@ -125,7 +126,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
 }
 
 fn chosen(g: &mut Shell, page: Div, root: String, cx: &mut Context<Shell>) -> Div {
-    let back = div().flex().child(pill("mv-back".into(), "‹  Other Disks", false).h(px(28.)).text_size(px(text::META)).on_click(cx.listener(|g, _, _, cx| {
+    let back = div().flex().child(pill("mv-back".into(), "‹ Other Disks", false).h(px(28.)).text_size(px(text::META)).stop(cx).on_click(cx.listener(|g, _, _, cx| {
         g.os.moving.picked = None;
         g.os.moving.plan = None;
         cx.notify();
@@ -141,7 +142,7 @@ fn chosen(g: &mut Shell, page: Div, root: String, cx: &mut Context<Shell>) -> Di
         let who = p.person.clone();
         page = page.child(section("User")).child(div().flex().flex_wrap().gap(px(6.)).children(p.people.iter().enumerate().map(|(i, name)| {
             let (name2, root2) = (name.clone(), root.clone());
-            pill(ElementId::NamedInteger("mv-who".into(), i as u64), name.clone(), who.as_deref() == Some(name)).on_click(cx.listener(move |g, _, _, cx| plan(g, root2.clone(), Some(name2.clone()), cx)))
+            pill(ElementId::NamedInteger("mv-who".into(), i as u64), name.clone(), who.as_deref() == Some(name)).stop(cx).on_click(cx.listener(move |g, _, _, cx| plan(g, root2.clone(), Some(name2.clone()), cx)))
         })));
         if who.is_none() {
             return page;
@@ -162,7 +163,7 @@ fn chosen(g: &mut Shell, page: Div, root: String, cx: &mut Context<Shell>) -> Di
                     .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(item.label.clone()))
                     .children(item.about.clone().map(|a| div().text_size(px(text::META)).text_color(rgb(color::muted())).child(a))))
                 .child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(size(item.bytes)))
-                .on_click(cx.listener(move |g, _, _, cx| {
+                .stop(cx).on_click(cx.listener(move |g, _, _, cx| {
                     match g.os.moving.skipped.iter().position(|k| *k == key) {
                         Some(n) => {
                             g.os.moving.skipped.remove(n);
@@ -193,7 +194,7 @@ fn chosen(g: &mut Shell, page: Div, root: String, cx: &mut Context<Shell>) -> Di
         }))
         .child(div().flex().items_center().gap(px(12.)).child(button("mv-copy", format!("Copy to Home Folder ({})", size(total)), true, fits && !chosen.is_empty() && !busy).when(fits && !chosen.is_empty() && !busy, |b| {
             let who = p.person.clone();
-            b.on_click(cx.listener(move |g, _, _, cx| {
+            b.stop(cx).on_click(cx.listener(move |g, _, _, cx| {
                 let home = std::env::var("HOME").unwrap_or_else(|_| "~".into());
                 let mut args = vec!["import".to_string(), root.clone(), "--home".into(), home, "--only".into(), chosen.join(",")];
                 if let Some(w) = who.clone().filter(|_| p.kind != "copied") {

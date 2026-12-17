@@ -36,7 +36,7 @@ files:
     eval "$(starship init bash)"
     eval "$(zoxide init bash)"
     eval "$(fzf --bash)"
-    eval "$(nami hook bash)"
+    command -v nami >/dev/null && eval "$(nami hook bash)"
   /etc/starship.toml:
     add_newline: false
     format: $directory$git_branch$git_status$nodejs$python$rust$golang$java$nix_shell$cmd_duration$line_break$character

@@ -71,9 +71,13 @@ files:
     c=/var/lib/namios-greeter/niri.kdl
     layout=$(sed -n 's/.*"XkbLayout" *"\([^"]*\)".*/\1/p' /etc/X11/xorg.conf.d/00-keyboard.conf 2>/dev/null)
     { printf 'input {\n    keyboard {\n        xkb {\n            layout "%s"\n        }\n    }\n}\n' "${layout:-us}"; cat /etc/namios/greeter/niri.kdl; } > "$c"
+    # No portal here (it needs a graphical session): the login screen reads its look itself.
+    export GPUI_NO_DESKTOP_PORTAL=1
     exec systemd-cat -t namios-greeter niri -c "$c"
-  # Waits (max 20 s) for the boot_vga GPU's render node: niri can't draw on simpledrm, and
-  # AMD firmware loads late. Not a full udev settle: slow Wi-Fi/camera firmware would block it.
+  # Waits (max 20 s) for the boot_vga GPU's driver: niri draws on simpledrm only in software,
+  # and AMD firmware loads late. A driver without a render node (bochs, a VM's plain VGA) draws
+  # in software too: no wait for one. Not a full udev settle: slow Wi-Fi/camera firmware would
+  # block it.
   # Plymouth keeps its last frame until niri has drawn (namios-splash-go).
   /etc/systemd/system/greetd.service.d/namios.conf: |
     [Unit]
@@ -89,7 +93,7 @@ files:
     end=$(( $(date +%s) + 20 ))
     while [ "$(date +%s)" -lt $end ]; do
       nodes=$(ls -d "$gpu"/drm/card* "$gpu"/drm/renderD* 2>/dev/null)
-      case $nodes in *renderD*) udevadm wait -t 5 $(for n in $nodes; do echo "/dev/dri/${n##*/}"; done) 2>/dev/null && break ;; esac
+      case $nodes in *card*) udevadm wait -t 5 $(for n in $nodes; do echo "/dev/dri/${n##*/}"; done) 2>/dev/null && break ;; esac
       ls /dev/dri/renderD* >/dev/null 2>&1 && udevadm settle -t 0 2>/dev/null && break
       sleep 0.05
     done
@@ -143,6 +147,11 @@ files:
     }
     layout {
         background-color "#000000"
+    }
+    // No X11 apps on the login screen: without xwayland-satellite, nothing of it is left to
+    // crash as the session takes over the screen.
+    xwayland-satellite {
+        off
     }
     cursor {
         xcursor-theme "WhiteSur-cursors"

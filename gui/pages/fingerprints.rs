@@ -554,7 +554,7 @@ pub fn card(g: &mut Shell, cx: &mut Context<Shell>) -> Option<Div> {
             .child(crate::look::group_heading("Fingerprints"))
             .child(crate::look::group().children(rows))
             .when_some(said, |d, said| d.child(div().px(px(crate::look::shape::MODULE_INSET)).text_size(px(text::META)).text_color(rgb(color::bad())).child(said)))
-            .child(crate::look::footnote("Your fingerprint unlocks the screen and approves admin requests, including sudo in Terminal. After the computer starts, log in with your password.")),
+            .child(crate::look::footnote("Your fingerprint unlocks the screen and approves administrator requests, including sudo in Terminal. After the computer starts, log in with your password.")),
     )
 }
 

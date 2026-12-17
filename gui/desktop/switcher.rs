@@ -65,9 +65,11 @@ pub fn choices(state: &State) -> Vec<Choice> {
     let mut out: Vec<Choice> = Vec::new();
     for w in windows {
         let win = Win { id: w.id, title: w.title.clone(), minimized: w.minimized, pid: w.pid };
-        match out.iter_mut().find(|c| c.app_id == w.app_id) {
+        // Grouped as the Dock groups them: Settings' Apps window is Apps, Quick Look is Files.
+        let app = crate::apps::part_of(&w.app_id).unwrap_or_else(|| crate::apps::app_of_window(&w.app_id, &w.title)).to_string();
+        match out.iter_mut().find(|c| c.app_id == app) {
             Some(choice) => choice.windows.push(win),
-            None => out.push(Choice { app_id: w.app_id.clone(), windows: vec![win] }),
+            None => out.push(Choice { app_id: app, windows: vec![win] }),
         }
     }
     out

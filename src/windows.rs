@@ -13,7 +13,6 @@ use super::install::{run, run_with, tool, ESP_SIZE, MIB};
 pub const ESP_TYPE: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
 /// XBOOTLDR.
 pub const XBOOTLDR_TYPE: &str = "bc13c2ff-59e6-4262-a352-b275fd6f7172";
-pub const ROOT_TYPE: &str = "4f68bce3-e8cd-4db1-96e7-fbcaf984b709";
 const DATA_TYPE: &str = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
 const GB: u64 = 1_000_000_000;
 /// Room for Windows' updates and new files.
@@ -338,8 +337,8 @@ pub fn make_room(dev: &Path, w: &Windows, plan: &Plan) -> Result<(Part, Part)> {
     }
     let boot = ESP_SIZE;
     let layout = format!(
-        "start={}, size={}, type={XBOOTLDR_TYPE}, name=boot\nstart={}, size={}, type={ROOT_TYPE}, name=root\n",
-        sectors(plan.start), sectors(boot), sectors(plan.start + boot), sectors(plan.size - boot)
+        "start={}, size={}, type={XBOOTLDR_TYPE}, name=boot\nstart={}, size={}, type={}, name=root\n",
+        sectors(plan.start), sectors(boot), sectors(plan.start + boot), sectors(plan.size - boot), crate::cross::root_partition_type()
     );
     let mut add = tool("sfdisk");
     add.args(["-q", "--append"]).arg(dev);
@@ -368,13 +367,17 @@ pub fn make_room(dev: &Path, w: &Windows, plan: &Plan) -> Result<(Part, Part)> {
 pub fn boot_menu(efi: &Path, stick_boot: &Path, dev: &Path, esp: &Part) -> Result<()> {
     let from = stick_boot.join("EFI/BOOT");
     let shim = from.join("grubx64.efi").is_file();
-    let first = if shim { "shimx64.efi" } else { "systemd-bootx64.efi" };
-    let mut files = vec![("BOOTX64.EFI", first)];
+    // (An ARM computer's: BOOTAA64.EFI, systemd-bootaa64.efi; no shim on ARM.)
+    let fallback = crate::cross::fallback_loader();
+    let fallback = fallback.trim_start_matches("EFI/BOOT/");
+    let systemd_boot = format!("systemd-boot{}.efi", crate::cross::efi());
+    let first = if shim { "shimx64.efi" } else { systemd_boot.as_str() };
+    let mut files = vec![(fallback, first)];
     if shim {
         files.extend([("grubx64.efi", "grubx64.efi"), ("mmx64.efi", "mmx64.efi")]);
     }
     let mut dirs = vec![(efi.join("EFI/nami"), true)];
-    if !efi.join("EFI/BOOT/BOOTX64.EFI").exists() {
+    if !efi.join("EFI/BOOT").join(fallback).exists() {
         dirs.push((efi.join("EFI/BOOT"), false));
     }
     for (dir, ours) in dirs {

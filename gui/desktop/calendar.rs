@@ -54,6 +54,27 @@ fn days_in(year: i32, month: i32) -> i32 {
     }
 }
 
+/// The week's first day for a locale ("en_US.UTF-8"), Monday 0: Sunday (6) or Saturday (5)
+/// where CLDR says so for its country, else Monday.
+fn week_starts(locale: &str) -> i32 {
+    const SUNDAY: [&str; 50] = ["AG", "AS", "BD", "BR", "BS", "BT", "BW", "BZ", "CA", "CN", "CO", "DM", "DO", "ET", "GT", "GU", "HK", "HN", "ID", "IL", "IN", "JM", "JP", "KE", "KH", "KR", "LA", "MH", "MM", "MO", "MT", "MX", "MZ", "NI", "NP", "PA", "PE", "PH", "PK", "PR", "PT", "PY", "SA", "SG", "SV", "TH", "TT", "TW", "US", "ZA"];
+    const SATURDAY: [&str; 15] = ["AE", "AF", "BH", "DJ", "DZ", "EG", "IQ", "IR", "JO", "KW", "LY", "OM", "QA", "SD", "SY"];
+    let country = locale.split(['.', '@']).next().unwrap_or("").split_once('_').map_or("", |(_, c)| c);
+    if SUNDAY.contains(&country) {
+        6
+    } else if SATURDAY.contains(&country) {
+        5
+    } else {
+        0
+    }
+}
+
+/// From LC_ALL, LC_TIME or LANG, as the clock's format is.
+fn week_start() -> i32 {
+    let locale = ["LC_ALL", "LC_TIME", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
+    week_starts(&locale)
+}
+
 /// Monday is 0.
 fn first_weekday(year: i32, month: i32) -> i32 {
     // Sakamoto's algorithm.
@@ -88,11 +109,16 @@ fn dots(events: &[Event], day: (i64, i64)) -> Vec<Option<u32>> {
 }
 
 fn weeks(year: i32, month: i32) -> Vec<(i32, i32, i32)> {
+    weeks_from(year, month, week_start())
+}
+
+/// Six weeks from `start` (Monday 0) on or before the 1st.
+fn weeks_from(year: i32, month: i32, start: i32) -> Vec<(i32, i32, i32)> {
     let shifted = |by: i32| {
         let months = year * 12 + month + by;
         (months.div_euclid(12), months.rem_euclid(12))
     };
-    let blanks = first_weekday(year, month);
+    let blanks = (first_weekday(year, month) - start).rem_euclid(7);
     let (before_year, before) = shifted(-1);
     let (after_year, after) = shifted(1);
     let last_before = days_in(before_year, before);
@@ -200,7 +226,7 @@ impl Render for Calendar {
         let cell = || div().size(px(CELL)).flex().items_center().justify_center();
         let today_is = today();
         let elsewhere = (self.year, self.month) != (today_is.0, today_is.1);
-        let said = crate::system::strftime(c"%A %-d %B", &crate::system::local_now());
+        let said = crate::system::strftime(crate::system::dated(c"%A %-d %B", c"%A, %B %-d"), &crate::system::local_now());
         let symbol = if cx.global::<crate::settings::Now>().0.read(cx).weather_fahrenheit { "°F" } else { "°C" };
         let weather = cx.global::<crate::extras::Shared>().0.read(cx).weather.clone().map(|w| (w, symbol));
         let picked = self.picked;
@@ -346,7 +372,10 @@ impl Render for Calendar {
                                     .child(div().text_size(px(text::CALLOUT)).font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", MONTHS[self.month as usize], self.year)))
                                     .child(div().flex().child(arrow("before", "back", -1, cx)).child(arrow("after", "chevron", 1, cx))),
                             )
-                            .child(div().flex().text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).children(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map(|d| cell().h(px(22.)).child(d))))
+                            .child(div().flex().text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).children({
+                                let start = week_start() as usize;
+                                (0..7).map(move |i| ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"][(start + i) % 7]).map(|d| cell().h(px(22.)).child(d))
+                            }))
                             .child(div().flex().flex_wrap().children(days)),
                     )
                     .child(
@@ -386,7 +415,19 @@ fn note_shown(said: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Event, days_in, dots, on, weeks};
+    use super::{Event, days_in, dots, on, weeks_from};
+
+    #[test]
+    fn the_week_starts_as_the_locale_says() {
+        assert_eq!(super::week_starts("en_US.UTF-8"), 6);
+        assert_eq!(super::week_starts("da_DK.UTF-8"), 0);
+        assert_eq!(super::week_starts("en_GB.UTF-8"), 0);
+        assert_eq!(super::week_starts("ar_EG.UTF-8"), 5);
+        assert_eq!(super::week_starts("C"), 0);
+        // December 2026 starts on a Tuesday: from Sunday, two days of November first.
+        assert_eq!(super::weeks_from(2026, 11, 6)[0], (2026, 10, 29));
+        assert_eq!(super::week_starts(""), 0);
+    }
 
     fn event(starts: i64, ends: i64, colour: Option<u32>) -> Event {
         Event { starts, ends, all_day: false, when: String::new(), day: String::new(), what: "x".into(), colour, place: String::new(), link: None }
@@ -420,7 +461,7 @@ mod tests {
 
     #[test]
     fn six_weeks_from_monday_with_the_month_in_order() {
-        let days = weeks(2026, 10);
+        let days = weeks_from(2026, 10, 0);
         assert_eq!(days.len(), 42);
         assert_eq!(days[0], (2026, 9, 26));
         assert_eq!(days[6], (2026, 10, 1));
@@ -430,8 +471,8 @@ mod tests {
 
     #[test]
     fn across_the_year() {
-        assert_eq!(weeks(2027, 0)[0], (2026, 11, 28));
+        assert_eq!(weeks_from(2027, 0, 0)[0], (2026, 11, 28));
         assert_eq!(days_in(2024, 1), 29);
-        assert_eq!(weeks(2024, 1).iter().filter(|d| d.1 == 1).count(), 29);
+        assert_eq!(weeks_from(2024, 1, 0).iter().filter(|d| d.1 == 1).count(), 29);
     }
 }

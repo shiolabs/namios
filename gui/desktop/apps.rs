@@ -249,6 +249,8 @@ pub struct Apps {
     known: HashMap<String, Option<std::rc::Rc<App>>>,
     /// So a newly installed app is found instead of a cached miss.
     changed: Option<std::time::SystemTime>,
+    /// The index's rebuild this was found with.
+    built: u64,
 }
 
 fn menus_changed() -> Option<std::time::SystemTime> {
@@ -273,6 +275,12 @@ pub fn part_of(app_id: &str) -> Option<&'static str> {
 
 impl Apps {
     pub fn find(&mut self, app_id: &str) -> Option<std::rc::Rc<App>> {
+        // A rebuilt index may know what was missed before.
+        let built = BUILT.load(std::sync::atomic::Ordering::Relaxed);
+        if built != self.built {
+            self.built = built;
+            self.known.retain(|_, a| a.is_some());
+        }
         if let Some(found) = self.known.get(app_id) {
             if found.is_some() {
                 return found.clone();
@@ -293,10 +301,18 @@ impl Apps {
         let wanted = app_id.to_lowercase();
         let found = {
             let mut index = INDEX.lock().ok()?;
-            let mut known = index.get_or_insert_with(Index::read);
-            if known.find(&wanted).is_none() && known.folders != Index::folders() {
-                *known = Index::read();
-                known = index.as_mut()?;
+            let known = index.get_or_insert_with(Index::read);
+            // Reading every .desktop file takes long after an install: rebuilt on a thread while
+            // the Dock goes on with the old index (BUILT tells it to look again).
+            if known.find(&wanted).is_none() && known.folders != Index::folders() && !REBUILDING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                std::thread::spawn(|| {
+                    let fresh = Index::read();
+                    if let Ok(mut index) = INDEX.lock() {
+                        *index = Some(fresh);
+                    }
+                    BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    REBUILDING.store(false, std::sync::atomic::Ordering::Relaxed);
+                });
             }
             known.find(&wanted).cloned()
         }?;
@@ -326,6 +342,8 @@ struct Index {
 }
 
 static INDEX: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
+static REBUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Index {
     fn folders() -> Vec<Option<std::time::SystemTime>> {
@@ -391,6 +409,8 @@ pub struct Entry {
     pub flatpak: bool,
     /// Determine its All Apps kind.
     pub categories: Vec<String>,
+    /// PrefersNonDefaultGPU: a game's, Blender's. Started on the other GPU where there's one.
+    other_gpu: bool,
 }
 
 fn usage_file() -> Option<PathBuf> {
@@ -540,6 +560,7 @@ pub fn all() -> Vec<Entry> {
                 icon: entry_field(&text, "Icon").and_then(|i| icon_file(&i)),
                 flatpak: path.to_string_lossy().contains("/flatpak/exports/"),
                 categories: entry_field(&text, "Categories").unwrap_or_default().split(';').map(str::trim).filter(|c| !c.is_empty()).map(String::from).collect(),
+                other_gpu: is("PrefersNonDefaultGPU"),
             });
         }
     }
@@ -632,6 +653,11 @@ fn exec_line(exec: &str) -> String {
         }
     }
     out.trim().to_string()
+}
+
+/// `SingleMainWindow=true` (desktop entry spec 1.5): it has no New Window.
+pub fn single_window(id: &str) -> bool {
+    entry_text(id).and_then(|t| entry_field(&t, "SingleMainWindow")).is_some_and(|v| v.trim() == "true")
 }
 
 pub fn entry_text(id: &str) -> Option<String> {
@@ -765,11 +791,32 @@ pub fn start_with(entry: &Entry, files: &[PathBuf]) {
     if filter().keeps_off(&entry.exec) {
         return;
     }
+    let offload = if entry.other_gpu { offload_env(Path::new("/sys")) } else { Vec::new() };
     for run in exec_runs(&entry.exec, files) {
         let run = if entry.terminal { std::iter::once("xdg-terminal-exec".to_string()).chain(run).collect() } else { run };
+        let run = if offload.is_empty() { run } else { std::iter::once("env".to_string()).chain(offload.iter().map(|(k, v)| format!("{k}={v}"))).chain(run).collect() };
         crate::niri::spawn_program(&run);
     }
     note_used(&entry.id);
+}
+
+/// What starts an app on the GPU that isn't drawing the desktop (a laptop's NVIDIA or AMD card
+/// beside its Intel graphics: PRIME offload), as GNOME does for PrefersNonDefaultGPU. Nothing
+/// without a second GPU with a driver.
+pub fn offload_env(sys: &Path) -> Vec<(&'static str, String)> {
+    let read = |p: PathBuf| std::fs::read_to_string(p).map(|s| s.trim().to_string()).unwrap_or_default();
+    let mut gpus: Vec<PathBuf> = std::fs::read_dir(sys.join("bus/pci/devices")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| read(p.join("class")).starts_with("0x03")).collect();
+    gpus.sort();
+    if gpus.len() < 2 {
+        return Vec::new();
+    }
+    let Some(other) = gpus.iter().find(|p| read(p.join("boot_vga")) != "1" && p.join("driver").exists()) else { return Vec::new() };
+    let driver = std::fs::read_link(other.join("driver")).ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+    if driver == "nvidia" {
+        return vec![("__NV_PRIME_RENDER_OFFLOAD", "1".into()), ("__GLX_VENDOR_LIBRARY_NAME", "nvidia".into()), ("__VK_LAYER_NV_optimus", "NVIDIA_only".into())];
+    }
+    let addr = other.file_name().map(|n| n.to_string_lossy().replace([':', '.'], "_")).unwrap_or_default();
+    vec![("DRI_PRIME", format!("pci-{addr}"))]
 }
 
 pub fn open_with_id(id: &str, files: Vec<PathBuf>) {
@@ -825,12 +872,47 @@ pub fn start_id(id: &str) {
 
 #[cfg(test)]
 pub fn test_entry(name: &str, keywords: &str) -> Entry {
-    Entry { id: name.to_lowercase(), name: name.to_string(), about: String::new(), keywords: keywords.to_string(), exec: String::new(), terminal: false, icon: None, flatpak: false, categories: Vec::new() }
+    Entry { id: name.to_lowercase(), name: name.to_string(), about: String::new(), keywords: keywords.to_string(), exec: String::new(), terminal: false, icon: None, flatpak: false, categories: Vec::new(), other_gpu: false }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GPUs as /sys has them: (address, boot_vga, driver).
+    fn gpus(name: &str, list: &[(&str, bool, Option<&str>)]) -> PathBuf {
+        let sys = std::env::temp_dir().join(format!("namios-offload-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sys);
+        for (addr, boot, driver) in list {
+            let d = sys.join("bus/pci/devices").join(addr);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("class"), "0x030000\n").unwrap();
+            std::fs::write(d.join("boot_vga"), if *boot { "1\n" } else { "0\n" }).unwrap();
+            if let Some(drv) = driver {
+                let to = sys.join("bus/pci/drivers").join(drv);
+                std::fs::create_dir_all(&to).unwrap();
+                std::os::unix::fs::symlink(&to, d.join("driver")).unwrap();
+            }
+        }
+        sys
+    }
+
+    #[test]
+    fn a_game_starts_on_the_other_gpu() {
+        let env = |list: &[(&str, bool, Option<&str>)]| {
+            let sys = gpus("x", list);
+            let e = offload_env(&sys);
+            std::fs::remove_dir_all(&sys).unwrap();
+            e.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>()
+        };
+        // Intel drawing the desktop, NVIDIA's driver on the other.
+        assert_eq!(env(&[("0000:00:02.0", true, Some("i915")), ("0000:01:00.0", false, Some("nvidia"))]), ["__NV_PRIME_RENDER_OFFLOAD=1", "__GLX_VENDOR_LIBRARY_NAME=nvidia", "__VK_LAYER_NV_optimus=NVIDIA_only"]);
+        // Mesa's on both (AMD, or nouveau): DRI_PRIME names it.
+        assert_eq!(env(&[("0000:00:02.0", true, Some("i915")), ("0000:03:00.0", false, Some("amdgpu"))]), ["DRI_PRIME=pci-0000_03_00_0"]);
+        // One GPU, or the other without a driver: as it is.
+        assert!(env(&[("0000:00:02.0", true, Some("i915"))]).is_empty());
+        assert!(env(&[("0000:00:02.0", true, Some("i915")), ("0000:01:00.0", false, None)]).is_empty());
+    }
 
     #[test]
     fn settings_showing_apps_is_apps_window() {

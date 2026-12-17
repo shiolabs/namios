@@ -93,7 +93,7 @@ pub fn backdrop(wall: Option<&Wall>, soft: f32, tone: Tone, dim: f32) -> Div {
 
 pub fn clock(tone: Tone) -> Div {
     let tm = crate::system::local_now();
-    let date = crate::system::strftime(c"%A %-d %B", &tm);
+    let date = crate::system::strftime(crate::system::dated(c"%A %-d %B", c"%A, %B %-d"), &tm);
     let time = crate::system::clock_of(&tm, "", false).replace(' ', "\u{202f}");
     div()
         .flex()

@@ -49,7 +49,13 @@ impl Writer<'_> {
         for w in &spec.wrappers {
             let (mode, rel) = w.split_once(' ').ok_or_else(|| anyhow!("os.wrappers: {w}: \"MODE path\", like \"4755 bin/sudo\""))?;
             ensure!(mode.len() == 4 && u32::from_str_radix(mode, 8).is_ok(), "os.wrappers: {w}: the mode is 4 octal digits, like 4755");
-            wrappers.push(format!("{mode} {}", self.wrapper_path(rel)?));
+            match self.wrapper_path(rel) {
+                Ok(p) => wrappers.push(format!("{mode} {p}")),
+                // FUSE 2's fusermount (other-linuxes-desktop): ARM's catalog has no history to
+                // find that version in.
+                Err(e) if crate::cross::arm() && !rel.contains(':') => eprintln!("leaving out {e}"),
+                Err(e) => return Err(e),
+            }
         }
         let mut wrappers = one_of_each(wrappers)?;
         // nixpkgs starts some programs (gnome-keyring's D-Bus services, autostart) from
@@ -78,7 +84,8 @@ exec {sys}/systemd/lib/systemd/systemd
         // Foreign binaries ask for their loader here: nix-ld, or else the system's own
         // (which finds only glibc).
         let loader = self.nix_ld().or_else(|| self.glibc_loader());
-        let mut loader = loader.map(|l| format!("mkdir -p /lib64\nswap {l} /lib64/ld-linux-x86-64.so.2\n")).unwrap_or_default();
+        let at = crate::cross::loader();
+        let mut loader = loader.map(|l| format!("mkdir -p {}\nswap {l} {at}\n", at.rsplit_once('/').map_or("/", |(d, _)| d))).unwrap_or_default();
         // Their scripts' `#!/bin/bash`; the image has /bin/sh and /usr/bin/env.
         loader += &format!("[ -e /bin/bash ] || {{ mkdir -p /bin && ln -sfn {SW}/bin/bash /bin/bash; }}\n");
         self.put("activate", 0o555, format!(r#"#!{bash}/bin/bash

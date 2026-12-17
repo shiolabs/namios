@@ -247,10 +247,12 @@ pub struct Built {
     pub path: String,
     /// The store paths it uses (with the kernel's).
     pub roots: Vec<String>,
-    /// The kernel image (bzImage), a store file.
+    /// The kernel image (bzImage, ARM's Image), a store file.
     pub kernel: String,
     /// What the packages couldn't be (missing from the catalog, ...), said once.
     pub left_out: Vec<String>,
+    /// Of those, the ones left out because a binary cache couldn't be asked (the network).
+    pub missed: Vec<String>,
     /// More of the kernel's command line, for its boot entries.
     pub kernel_options: Vec<String>,
 }
@@ -261,6 +263,7 @@ pub struct Built {
 pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Built> {
     let path = format!("{OS_DIR}/system-{}", spec.generation);
     let mut left_out = Vec::new();
+    let mut missed = Vec::new();
     let builder = {
         let mut b = crate::build::Builder::new(store, index);
         b.allow_unfree = spec.unfree;
@@ -272,7 +275,12 @@ pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Bu
         for name in names {
             match paths_of(store, index, &builder, name) {
                 Ok(paths) => out.push((name.clone(), paths)),
-                Err(e) => left_out.push(format!("{name}: {e:#}")),
+                Err(e) => {
+                    if unreachable(&e) {
+                        missed.push(name.clone());
+                    }
+                    left_out.push(format!("{name}: {e:#}"));
+                }
             }
         }
         out
@@ -290,11 +298,19 @@ pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Bu
             None => new_firmware.push(name.clone()),
         }
     }
+    // Firmware, graphics and kernel modules are never left out: without them a
+    // computer can start with no Wi-Fi or screen and still pass the login check.
+    // (On ARM, a PC's own that ARM's catalog hasn't at all, Intel's media driver or 32-bit
+    // graphics, is left out: it was never for this computer.)
+    let absent: Vec<String> = spec.graphics.iter().chain(&spec.graphics_32bit).chain(&spec.kernel_modules).chain(&new_firmware).filter(|n| crate::cross::arm() && resolve(index, n).is_err()).cloned().collect();
+    let must = |names: &[String]| -> Result<Vec<(String, Vec<String>)>> {
+        names.iter().filter(|n| !absent.contains(n)).map(|name| paths_of(store, index, &builder, name).map(|p| (name.clone(), p)).map_err(|e| needed(name, e))).collect()
+    };
+    let firmware_pkgs = must(&new_firmware)?;
+    let graphics = must(&spec.graphics)?;
+    let graphics_32bit = must(&spec.graphics_32bit)?;
+    let kernel_modules = must(&spec.kernel_modules)?;
     let mut pkgs = get(&spec.packages);
-    let firmware_pkgs = get(&new_firmware);
-    let graphics = get(&spec.graphics);
-    let graphics_32bit = get(&spec.graphics_32bit);
-    let kernel_modules = get(&spec.kernel_modules);
     // A library package's lib output too, where nixpkgs splits its libraries out (krb5.lib).
     let library_names: Vec<String> = spec
         .libraries
@@ -305,6 +321,7 @@ pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Bu
         })
         .collect();
     let libraries = get(&library_names);
+    left_out.extend(absent.iter().map(|n| format!("{n}: not for ARM computers")));
     pkgs.extend(spec.built.iter().cloned());
     let packages = pkgs.iter_mut().map(|(n, p)| (n.as_str(), p)).collect();
     crate::replace::apply(&builder, index, spec.base, &spec.replace, packages)?;
@@ -342,7 +359,7 @@ pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Bu
                     .map(|e| e.file_name().to_string_lossy().into_owned())
                     .collect();
                 let theirs = if theirs.is_empty() { "none".to_string() } else { theirs.join(", ") };
-                left_out.push(format!("{name}: its modules are for kernel {theirs}, and the system's is {version} (the one for {}.kernel fits)", spec.kernel));
+                return Err(needed(&name, anyhow!("its modules are for kernel {theirs}, and the system's is {version} (the one for {}.kernel fits)", spec.kernel)));
             }
         }
     }
@@ -372,7 +389,27 @@ pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Bu
         }
     }
     std::fs::write(dir.join("packages"), roots.join("\n") + "\n")?;
-    Ok(Built { path, roots, kernel: format!("{kernel_out}/bzImage"), left_out, kernel_options: spec.kernel_options.clone() })
+    Ok(Built { path, roots, kernel: format!("{kernel_out}/{}", crate::cross::kernel_file()), left_out, missed, kernel_options: spec.kernel_options.clone() })
+}
+
+/// A binary cache couldn't be asked about a package (no network, a server down).
+#[derive(Debug)]
+pub struct Unreachable;
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a binary cache couldn't be reached")
+    }
+}
+
+/// Whether `e` came from the network rather than from the package: trying later may work.
+pub fn unreachable(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Unreachable>().is_some() || e.chain().any(|c| c.downcast_ref::<crate::net::Error>().is_some())
+}
+
+/// A package the computer can't do without couldn't be had: the build stops.
+fn needed(name: &str, e: anyhow::Error) -> anyhow::Error {
+    e.context(format!("{name} is needed to start this computer and couldn't be had; nothing was changed (to go on without it, add it to without: in the system file)"))
 }
 
 /// Package `name`'s store paths. Software that isn't free isn't in the
@@ -403,7 +440,7 @@ fn paths_of(store: &Store, index: &Index, builder: &crate::build::Builder, name:
 /// answers badly signed (not "no cache has it").
 fn all_had(store: &Store, paths: &[String]) -> Result<bool> {
     for p in paths {
-        if !store.is_valid(crate::store::base_name(p)) && !store.in_a_cache(crate::store::base_name(p))? {
+        if !store.is_valid(crate::store::base_name(p)) && !store.in_a_cache(crate::store::base_name(p)).context(Unreachable)? {
             return Ok(false);
         }
     }
@@ -532,7 +569,7 @@ impl Writer<'_> {
         let graphical = !spec.desktops.is_empty();
         self.sw()?;
         self.other_linuxes()?;
-        self.link("kernel", &format!("{kernel}/bzImage"))?;
+        self.link("kernel", &format!("{kernel}/{}", crate::cross::kernel_file()))?;
         self.kernel_modules(modules)?;
         self.link("systemd", self.pkg("systemd")?)?;
         // Firmware, and the graphics drivers (where programs look for them:
@@ -545,6 +582,10 @@ impl Writer<'_> {
         for rel in &spec.early_boot {
             let rel = rel.trim_start_matches('/');
             let found = self.all().map(|p| self.phys(&format!("{p}/{rel}"))).find(|f| f.is_file());
+            // Intel's and AMD's microcode (base's boot.microcode): an ARM computer has neither.
+            if found.is_none() && crate::cross::arm() && rel.ends_with("-ucode.img") {
+                continue;
+            }
             let found = found.ok_or_else(|| anyhow!("os.early-boot: {rel}: none of the packages has it"))?;
             initrd.extend(std::fs::read(found)?);
         }
@@ -553,6 +594,10 @@ impl Writer<'_> {
             let rel = rel.trim_start_matches('/');
             let p = self.all().find(|p| self.phys(&format!("{p}/{rel}")).is_file());
             programs.push(p.map(|p| (p.to_string(), rel.to_string())).ok_or_else(|| anyhow!("os.initrd-programs: {rel}: none of the packages has it"))?);
+        }
+        // e2fsck: the root is checked before it's mounted (busybox has none).
+        if let Ok(e2fsprogs) = self.pkg("e2fsprogs.bin") {
+            programs.push((e2fsprogs.to_string(), "bin/e2fsck".to_string()));
         }
         initrd.extend(super::initrd::build(self.store, modules, self.pkg("busybox")?, &programs, &spec.initrd_modules)?);
         self.put("initrd", 0o444, initrd)?;
@@ -850,6 +895,28 @@ mod tests {
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
+    // An owner nobody on the computer is: said as it's built, not at the next start.
+    #[test]
+    fn a_files_owner_is_someone() {
+        let tmp = std::env::temp_dir().join(format!("nami-owner-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let store = Store::open_direct_readonly(&tmp).unwrap();
+        let w = Writer { store: &store, dir: tmp.join("sys"), sys: "/nami/os/system-1".into(), pkgs: Vec::new(), tools: Vec::new(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), modules: Vec::new(), libraries: Vec::new(), restart_on: Default::default() };
+        let spec = |files: &str| Spec {
+            generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
+            desktops: Vec::new(), login_screen: None, packages: Vec::new(),
+            people: vec![Person { login: "ada".into(), name: "Ada".into(), uid: 1000, admin: true, password: "$6$x$y".into(), groups: Vec::new(), child: false, hours: None, without: Vec::new() }],
+            settings: None, files: serde_yaml::from_str(files).unwrap(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
+        };
+        let e = w.own_files(&spec("/run/x.conf: { content: 'a', owner: grace }\n")).unwrap_err().to_string();
+        assert!(e.contains("files./run/x.conf: owner: no user grace"), "{e}");
+        w.own_files(&spec("/run/x.conf: { content: 'a', owner: ada }\n")).unwrap();
+        w.own_files(&spec("/etc/sysusers.d/caddy.conf: 'u caddy - \"Caddy\"'\n/run/x.conf: { content: 'a', owner: caddy }\n")).unwrap();
+        w.own_files(&spec("/run/x.conf: { content: 'a', owner: '1000' }\n")).unwrap();
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
     #[test]
     fn files_with_secrets_go_to_run() {
         let tmp = std::env::temp_dir().join(format!("nami-secret-files-test-{}", std::process::id()));
@@ -918,6 +985,41 @@ mod tests {
         crate::secrets::make_age_key(&other, "test").unwrap();
         let e = w.own_files(&spec(serde_yaml::from_str(&format!("/run/x: '{token}'")).unwrap(), other)).unwrap_err().to_string();
         assert!(e.contains("files./run/x: this computer (t) can't open its secret") && e.contains("nami secret allow t age1"), "{e}");
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    // No network: firmware, graphics and kernel modules stop the build (never a computer
+    // without Wi-Fi or a screen); other packages are marked as missed, which an update refuses.
+    #[test]
+    fn what_the_computer_needs_is_never_left_out() {
+        let tmp = std::env::temp_dir().join(format!("nami-needed-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let store = Store::open_direct(&tmp, false).unwrap();
+        // A cache that can't be read: what a network that's down looks like here.
+        std::fs::write(tmp.join("not-a-dir"), "").unwrap();
+        std::fs::write(crate::layout::nixos_mirror(&store.var_dir()), format!("file://{}/not-a-dir", tmp.display())).unwrap();
+        store.reload_caches().unwrap();
+        let catalog = serde_json::json!({
+            "linux-firmware": {"name": "linux-firmware-1", "outputs": {"out": "/nix/store/00000000000000000000000000000000-linux-firmware-1"}},
+            "mesa": {"name": "mesa-1", "outputs": {"out": "/nix/store/11111111111111111111111111111111-mesa-1"}},
+        });
+        let index = Index::from_json(&store, catalog.to_string().as_bytes()).unwrap();
+        let spec = |firmware: Vec<String>, graphics: Vec<String>| Spec {
+            generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
+            desktops: Vec::new(), login_screen: None, people: Vec::new(), packages: Vec::new(),
+            settings: None, files: serde_yaml::Mapping::new(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware, graphics, graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: false, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
+        };
+        let dir = tmp.join("os/system-1");
+        let e = build(&store, &index, &spec(vec!["linux-firmware".into()], Vec::new()), &dir).err().expect("no firmware, no system");
+        assert!(format!("{e:#}").contains("linux-firmware is needed to start this computer"), "{e:#}");
+        assert!(unreachable(&e), "{e:#}");
+        let e = build(&store, &index, &spec(Vec::new(), vec!["mesa".into()]), &dir).err().expect("no graphics, no system");
+        assert!(format!("{e:#}").contains("mesa is needed"), "{e:#}");
+        // An ordinary package: the lookup's error says it was the network.
+        let e = all_had(&store, &["/nix/store/11111111111111111111111111111111-mesa-1".to_string()]).unwrap_err();
+        assert!(unreachable(&e));
+        assert!(!unreachable(&anyhow!("no package mesa in the catalog")));
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 

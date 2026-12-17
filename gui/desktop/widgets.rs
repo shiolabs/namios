@@ -346,7 +346,7 @@ impl Widgets {
             second: tm.tm_sec as u32,
             time: crate::system::clock_of(&tm, &settings.bar.clock, false),
             weekday: crate::system::strftime(c"%A", &tm),
-            date: crate::system::strftime(c"%-d %B", &tm),
+            date: crate::system::strftime(crate::system::dated(c"%-d %B", c"%B %-d"), &tm),
             here: here(),
             year: tm.tm_year + 1900,
             month: tm.tm_mon as u32,

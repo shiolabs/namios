@@ -44,7 +44,8 @@ fn sys_read(dir: &Path, f: &str) -> String {
 /// From the ISO: the ISO's disk (live.rs).
 fn root_disk() -> Result<String> {
     if super::live::is_live(Path::new("/")) {
-        return Ok(super::live::medium_disk(Path::new("/")).unwrap_or_default());
+        // Not knowing it would offer the USB drive it runs from as a disk to erase.
+        return super::live::medium_disk(Path::new("/")).ok_or_else(|| anyhow!("can't tell which drive namiOS started from; start it from the USB drive again"));
     }
     let mounts = std::fs::read_to_string("/proc/mounts")?;
     let dev = mounts
@@ -72,13 +73,20 @@ impl Disk {
     }
 }
 
+/// A disk one could install on: not a loop, RAM, CD, floppy, network (nbd) or mapped one, nor
+/// an SD card's or eMMC's boot and replay areas (mmcblk0boot0, mmcblk0rpmb).
+fn installable(name: &str) -> bool {
+    let mmc_part = name.starts_with("mmcblk") && (name.contains("boot") || name.contains("rpmb"));
+    !mmc_part && !["loop", "ram", "zram", "sr", "fd", "dm-", "md", "nbd"].iter().any(|p| name.starts_with(p))
+}
+
 /// Whole disks, not the running one, CD drives or RAM disks.
 fn candidates() -> Result<Vec<Disk>> {
     let running = root_disk()?;
     let mut out = Vec::new();
     for e in std::fs::read_dir("/sys/block")?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name == running || ["loop", "ram", "zram", "sr", "fd", "dm-", "md"].iter().any(|p| name.starts_with(p)) {
+        if name == running || !installable(&name) {
             continue;
         }
         let dir = e.path();
@@ -234,8 +242,9 @@ pub fn install(disk: Option<&Path>, yes: bool, encrypt: bool, choice: Choice, si
     let target = PathBuf::from("/run/nami-install");
     let _ = run({ let mut c = tool("umount"); c.arg("-R").arg(&target); c }, "umount");
     let mounts = std::fs::read_to_string("/proc/mounts")?;
-    let mounted: Vec<&str> = mounts.lines().filter_map(|l| l.split_whitespace().next()).filter(|d| d.strip_prefix("/dev/").is_some_and(|d| d.starts_with(&disk.name))).collect();
-    ensure!(mounted.is_empty(), "{} is in use ({} mounted): unmount it first", disk.describe(), mounted.join(", "));
+    let swaps = std::fs::read_to_string("/proc/swaps").unwrap_or_default();
+    let busy = in_use(&disk.name, Path::new("/sys/block"), &mounts, &swaps);
+    ensure!(busy.is_empty(), "{} is in use ({}): stop using it first; nothing was changed", disk.describe(), busy.join(", "));
     let dev = PathBuf::from("/dev").join(&disk.name);
     let need = needs(used);
     let ask = |q: &str| -> Result<String> {
@@ -334,6 +343,19 @@ pub fn install(disk: Option<&Path>, yes: bool, encrypt: bool, choice: Choice, si
         std::fs::create_dir_all(&target)?;
         run({ let mut c = tool("mount"); c.arg(&fs).arg(&target); c }, "mount")?;
         let result = copy(&target, &boot, &disk_args).and_then(|_| first_start(&target, person.as_ref(), first.seed.as_deref()));
+        // Drivers Linux doesn't have, for this computer's cards (NVIDIA's, Broadcom's Wi-Fi):
+        // in its file, for its first start to add.
+        if result.is_ok() {
+            match super::drivers::at_install(&target) {
+                Ok(found) => {
+                    for d in found {
+                        super::report("driver", None, &d.package);
+                        eprintln!("{}", crate::style::err().line(&format!("✓ {} · in its system.nami.yaml", super::drivers::said(&d))));
+                    }
+                }
+                Err(e) => eprintln!("{}", crate::style::err().line(&format!("note: this computer's drivers weren't added ({e:#}): an update offers them"))),
+            }
+        }
         let _ = run({ let mut c = tool("umount"); c.arg("-R").arg(&target); c }, "umount");
         result
     })();
@@ -355,6 +377,24 @@ pub fn install(disk: Option<&Path>, yes: bool, encrypt: bool, choice: Choice, si
     Ok(())
 }
 
+/// What holds disk `name`: its partitions mounted or swapped on, or taken by LVM, RAID or
+/// encryption (their holders in /sys/block), which erasing it would pull from under them.
+fn in_use(name: &str, sys_block: &Path, mounts: &str, swaps: &str) -> Vec<String> {
+    let ours = |dev: &str| dev.strip_prefix("/dev/").is_some_and(|d| d.starts_with(name));
+    let mut out: Vec<String> = mounts.lines().filter_map(|l| l.split_whitespace().next()).filter(|d| ours(d)).map(|d| format!("{d} mounted")).collect();
+    out.extend(swaps.lines().skip(1).filter_map(|l| l.split_whitespace().next()).filter(|d| ours(d)).map(|d| format!("{d} is swap")));
+    let dir = sys_block.join(name);
+    let parts = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(name)).map(|e| e.path());
+    for d in std::iter::once(dir.clone()).chain(parts) {
+        for h in std::fs::read_dir(d.join("holders")).into_iter().flatten().flatten() {
+            let holder = h.file_name().to_string_lossy().into_owned();
+            let what = std::fs::read_to_string(sys_block.join(&holder).join("dm/name")).map(|n| n.trim().to_string()).unwrap_or(holder);
+            out.push(format!("{what} uses /dev/{}", d.file_name().unwrap_or_default().to_string_lossy()));
+        }
+    }
+    out
+}
+
 enum Boot {
     Own(PathBuf),
     /// Kernels on nami's boot partition; systemd-boot on Windows' EFI partition.
@@ -364,27 +404,35 @@ enum Boot {
 fn whole_disk(disk: &Disk, dev: &Path) -> Result<(PathBuf, PathBuf)> {
     crate::log::step(&format!("Partitioning {}", disk.describe()));
     super::report("partition", None, "");
-    let _ = run({ let mut c = tool("wipefs"); c.arg("-a").arg(&dev); c }, "wipefs");
+    // A disk something still holds can't be wiped: said, nothing more done to it.
+    run({ let mut c = tool("wipefs"); c.arg("-a").arg(&dev); c }, "wipefs").with_context(|| format!("{} is in use", disk.describe()))?;
     let mut c = tool("sfdisk");
     c.args(["-q", "--wipe", "always", "--wipe-partitions", "always"]).arg(&dev).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = c.spawn().context("running sfdisk")?;
-    child.stdin.take().unwrap().write_all(format!("label: gpt\nsize={}, type={ESP_TYPE}, name=ESP\ntype=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root\n", ESP_SIZE / 512).as_bytes())?;
+    child.stdin.take().unwrap().write_all(format!("label: gpt\nsize={}, type={ESP_TYPE}, name=ESP\ntype={}, name=root\n", ESP_SIZE / 512, crate::cross::root_partition_type()).as_bytes())?;
     let out = child.wait_with_output()?;
     ensure!(out.status.success(), "sfdisk failed: {}", String::from_utf8_lossy(&out.stderr).trim());
     let _ = run({ let mut c = tool("udevadm"); c.arg("settle"); c }, "udevadm");
     let mut parts = Vec::new();
     for _ in 0..50 {
         parts = partitions(&disk.name)?;
-        if parts.len() >= 2 && parts.iter().all(|(_, p)| p.exists()) {
+        if new_table(&parts, Path::new("/sys/class/block")) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    ensure!(parts.len() >= 2, "{}: the new partitions didn't show up", dev.display());
+    // Never the old table's partitions, which the kernel may still show.
+    ensure!(new_table(&parts, Path::new("/sys/class/block")), "{}: the new partitions didn't show up; nothing was copied", dev.display());
     let (esp, root) = (parts[0].1.clone(), parts[1].1.clone());
     crate::log::step("Formatting");
     run({ let mut c = tool("mkfs.vfat"); c.args(["-F", "32", "-n", "ESP"]).arg(&esp); c }, "mkfs.vfat")?;
     Ok((esp, root))
+}
+
+/// The partitions are sfdisk's new ones: two, the first the boot partition's size.
+fn new_table(parts: &[(u32, PathBuf)], sys_class_block: &Path) -> bool {
+    let sectors = |p: &Path| p.file_name().and_then(|n| std::fs::read_to_string(sys_class_block.join(n).join("size")).ok()).and_then(|s| s.trim().parse::<u64>().ok());
+    parts.len() == 2 && parts.iter().all(|(_, p)| p.exists()) && sectors(&parts[0].1) == Some(ESP_SIZE / 512)
 }
 
 /// Mapper name while it's filled.
@@ -506,13 +554,55 @@ fn copy(target: &Path, boot_to: &Boot, disk_args: &str) -> Result<()> {
             .collect();
         crate::store::write_atomic(&e.path(), fixed.as_bytes())?;
     }
+    // An ARM laptop started from the ISO's entry with its device tree keeps starting with it.
+    if crate::cross::arm() {
+        laptop_tree(&boot)?;
+    }
+    own_secure_boot_key(target)?;
     let _ = run({ let mut c = tool("sync"); c.arg("-f").arg(&boot); c }, "sync");
     // First firmware entry, with the USB's loader (shim or systemd-boot) at the fallback path.
     // Next to Windows, windows::boot_menu does this.
     if let Boot::Own(esp) = boot_to
-        && let Err(e) = disk_of(esp).and_then(|(disk, n)| boot_entry(&disk, &n, "\\EFI\\BOOT\\BOOTX64.EFI")) {
-            eprintln!("{}", crate::style::err().line(&format!("note: the firmware's boot menu wasn't changed ({e}): the disk still starts from its default path")));
+        && let Err(e) = disk_of(esp).and_then(|(disk, n)| boot_entry(&disk, &n, &format!("\\{}", crate::cross::fallback_loader().replace('/', "\\")))) {
+            let _ = writeln!(std::io::stderr(), "{}", crate::style::err().line(&format!("note: the firmware's boot menu wasn't changed ({e}): the disk still starts from its default path")));
         }
+    Ok(())
+}
+
+/// The device tree this live session started with (devicetree.rs), for the installed entries.
+fn laptop_tree(boot: &Path) -> Result<()> {
+    let kernel = std::fs::canonicalize("/run/current-system/kernel")?;
+    let Some(rel) = kernel.parent().and_then(super::devicetree::running) else { return Ok(()) };
+    crate::store::write_atomic(&boot.join(super::devicetree::FILE), format!("{rel}\n").as_bytes())?;
+    for e in std::fs::read_dir(boot.join("loader/entries"))?.flatten() {
+        let text = std::fs::read_to_string(e.path())?;
+        let generation = text.lines().find_map(|l| l.strip_prefix(&format!("linux /{}/", super::image::BOOT_DIR))?.strip_suffix("/kernel")?.parse::<u64>().ok());
+        if let Some(g) = generation.filter(|_| !text.contains("\ndevicetree "))
+            && let Some(line) = super::devicetree::entry_line(boot, g, &kernel)? {
+                crate::store::write_atomic(&e.path(), (text + &line).as_bytes())?;
+            }
+    }
+    Ok(())
+}
+
+/// The installed computer's own Secure Boot key, made now: the firmware asks to learn it once,
+/// at the restart the installer describes, not again after its first update.
+fn own_secure_boot_key(target: &Path) -> Result<()> {
+    let sw = Path::new("/run/current-system/sw/bin");
+    let (sbsign, openssl) = (sw.join("sbsign"), sw.join("openssl"));
+    if !sbsign.exists() || !openssl.exists() {
+        return Ok(());
+    }
+    let os_dir = super::system::os_dir(target);
+    let phys = |link: &Path| std::fs::read_link(link).ok().map(|p| target.join(p.to_string_lossy().trim_start_matches('/')));
+    let gens = super::system::generations(target);
+    let Some(newest) = gens.last() else { return Ok(()) };
+    let Some(efi) = phys(&os_dir.join(format!("system-{newest}/systemd"))).map(|s| s.join("lib/systemd/boot/efi")) else { return Ok(()) };
+    let Some(systemd_boot) = ["systemd-bootx64.efi", "systemd-bootaa64.efi"].iter().map(|f| efi.join(f)).find(|f| f.is_file()) else { return Ok(()) };
+    let esp = target.join("boot");
+    let kernels: Vec<(PathBuf, PathBuf)> = gens.iter().filter_map(|g| Some((super::image::kernel_on(&esp, *g), phys(&os_dir.join(format!("system-{g}/kernel")))?))).collect();
+    let host = std::fs::read_to_string(target.join("etc/hostname")).map(|h| h.trim().to_string()).ok().filter(|h| !h.is_empty()).unwrap_or_else(|| "nami".into());
+    super::secureboot::own_key(target, &[esp, target.join("efi")], &systemd_boot, &kernels, &host, &openssl, &sbsign)?;
     Ok(())
 }
 
@@ -580,25 +670,90 @@ fn disk_of(part: &Path) -> Result<(String, String)> {
     Ok((format!("/dev/{}", disk.file_name().unwrap_or_default().to_string_lossy()), n.trim().to_string()))
 }
 
-/// `loader` like \\EFI\\BOOT\\BOOTX64.EFI. Removes entries from earlier installs.
+/// `loader` like \\EFI\\BOOT\\BOOTX64.EFI. Removes entries from earlier installs here: on this
+/// partition, or on one that's gone. Another disk's namiOS keeps its own.
 pub(super) fn boot_entry(disk: &str, part: &str, loader: &str) -> Result<()> {
     let list = run(tool("efibootmgr"), "efibootmgr")?;
-    for l in list.lines() {
-        // Boot0003* nami	HD(1,GPT,...)/\EFI\BOOT\BOOTX64.EFI
-        let Some(rest) = l.strip_prefix("Boot") else { continue };
-        let (num, label) = rest.split_at(4.min(rest.len()));
-        let label = label.trim_start_matches('*').split('\t').next().unwrap_or("").trim();
-        if num.chars().all(|c| c.is_ascii_hexdigit()) && ["tray", "nami", "namiOS"].contains(&label) {
-            run({ let mut c = tool("efibootmgr"); c.args(["-q", "-b", num, "-B"]); c }, "efibootmgr")?;
+    let mut present = Vec::new();
+    let mut ours = None;
+    let disk_name = Path::new(disk).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    for e in std::fs::read_dir("/dev/disk/by-partuuid").into_iter().flatten().flatten() {
+        let uuid = e.file_name().to_string_lossy().to_ascii_lowercase();
+        let dev = std::fs::canonicalize(e.path()).ok().and_then(|d| Some(d.file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
+        let parent = std::fs::canonicalize(format!("/sys/class/block/{dev}/..")).ok().and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()));
+        if parent.as_deref() == Some(disk_name.as_str()) && sys_read(Path::new(&format!("/sys/class/block/{dev}")), "partition") == part {
+            ours = Some(uuid.clone());
         }
+        present.push(uuid);
+    }
+    for num in stale_entries(&list, &present, ours.as_deref()) {
+        run({ let mut c = tool("efibootmgr"); c.args(["-q", "-b", &num, "-B"]); c }, "efibootmgr")?;
     }
     run({ let mut c = tool("efibootmgr"); c.args(["-q", "-c", "-d", disk, "-p", part, "-L", "namiOS", "-l", loader]); c }, "efibootmgr")?;
     Ok(())
 }
 
+/// Our entries (`Boot0003* namiOS	HD(1,GPT,<partuuid>,...)/\EFI\BOOT\BOOTX64.EFI`) on partition
+/// `ours` or one not `present` any more. One whose partition can't be read stays.
+fn stale_entries(list: &str, present: &[String], ours: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in list.lines() {
+        let Some(rest) = l.strip_prefix("Boot") else { continue };
+        let (num, label) = rest.split_at(4.min(rest.len()));
+        let mut fields = label.trim_start_matches('*').splitn(2, '\t');
+        let label = fields.next().unwrap_or("").trim();
+        let Some(uuid) = fields.next().and_then(|p| p.split("GPT,").nth(1)).and_then(|p| p.split(',').next()).map(str::to_ascii_lowercase) else { continue };
+        if num.chars().all(|c| c.is_ascii_hexdigit()) && ["tray", "nami", "namiOS"].contains(&label) && (Some(uuid.as_str()) == ours || !present.contains(&uuid)) {
+            out.push(num.to_string());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Another disk's namiOS keeps its firmware entry; this partition's and gone ones' go.
+    #[test]
+    fn only_this_installs_firmware_entries_are_replaced() {
+        let list = "BootCurrent: 0001\nBootOrder: 0003,0004,0005,0000\nBoot0000* Windows Boot Manager\tHD(1,GPT,aaaa,0x800,0x32000)/\\EFI\\Microsoft\\Boot\\bootmgfw.efi\nBoot0003* namiOS\tHD(1,GPT,BBBB-1,0x800,0x200000)/\\EFI\\BOOT\\BOOTX64.EFI\nBoot0004* namiOS\tHD(1,GPT,cccc-2,0x800,0x200000)/\\EFI\\BOOT\\BOOTX64.EFI\nBoot0005* nami\tHD(1,GPT,dddd-3,0x800,0x200000)/\\EFI\\BOOT\\BOOTX64.EFI\nBoot0006* namiOS\n";
+        let present = ["aaaa".to_string(), "bbbb-1".to_string(), "cccc-2".to_string()];
+        assert_eq!(stale_entries(list, &present, Some("bbbb-1")), ["0003", "0005"]);
+        assert_eq!(stale_entries(list, &present, None), ["0005"]);
+        assert!(installable("nvme0n1") && installable("mmcblk0") && installable("sda"));
+        assert!(!installable("mmcblk0boot0") && !installable("mmcblk0rpmb") && !installable("nbd0") && !installable("zram0"));
+    }
+
+    // A disk LVM, encryption or swap holds is never erased; nor copied onto the old table.
+    #[test]
+    fn a_disk_in_use_is_left_alone() {
+        let tmp = std::env::temp_dir().join(format!("nami-in-use-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let block = tmp.join("block");
+        std::fs::create_dir_all(block.join("sdb/sdb1/holders/dm-0")).unwrap();
+        std::fs::create_dir_all(block.join("sdb/holders")).unwrap();
+        std::fs::create_dir_all(block.join("dm-0/dm")).unwrap();
+        std::fs::write(block.join("dm-0/dm/name"), "vg-home\n").unwrap();
+        let swaps = "Filename\tType\tSize\tUsed\tPriority\n/dev/sdb2 partition 8388604 0 -2\n";
+        let used = in_use("sdb", &block, "/dev/sda1 / ext4 rw 0 0\n", swaps);
+        assert_eq!(used, ["/dev/sdb2 is swap", "vg-home uses /dev/sdb1"]);
+        assert_eq!(in_use("sdb", &block, "/dev/sdb3 /mnt ext4 rw 0 0\n", "Filename\n")[0], "/dev/sdb3 mounted");
+        std::fs::create_dir_all(block.join("sdc")).unwrap();
+        assert!(in_use("sdc", &block, "", "Filename\n").is_empty());
+        // The kernel still showing the old table's first partition: not the new one yet.
+        let (p1, p2) = (tmp.join("sdc1"), tmp.join("sdc2"));
+        std::fs::write(&p1, "").unwrap();
+        std::fs::write(&p2, "").unwrap();
+        std::fs::create_dir_all(block.join("sdc1")).unwrap();
+        std::fs::write(block.join("sdc1/size"), "409600\n").unwrap();
+        let parts = [(1, p1.clone()), (2, p2.clone())];
+        assert!(!new_table(&parts, &block));
+        std::fs::write(block.join("sdc1/size"), format!("{}\n", ESP_SIZE / 512)).unwrap();
+        assert!(new_table(&parts, &block));
+        assert!(!new_table(&parts[..1], &block));
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
 
     #[test]
     fn the_disks_password_is_taken_off_who_is_first() {

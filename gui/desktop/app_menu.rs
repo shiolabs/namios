@@ -387,8 +387,8 @@ impl Render for About {
             .gap(px(6.))
             .child(div().pb(px(6.)).child(icon))
             .child(div().type_size(text::HEADLINE).font_weight(FontWeight::SEMIBOLD).child(self.front.name.clone()))
-            .when_some(self.version.clone(), |d, v| d.child(div().text_color(rgb(color::muted())).child(format!("Version {v}"))))
-            .child(div().pt(px(4.)).text_size(px(text::META)).text_color(rgb(color::faint())).child(self.front.app_id.clone()));
+            // Name and version only: the app id is for programs, not people.
+            .when_some(self.version.clone(), |d, v| d.child(div().text_color(rgb(color::muted())).child(format!("Version {v}"))));
         div()
             .size_full()
             .flex()

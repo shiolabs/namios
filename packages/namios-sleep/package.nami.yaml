@@ -27,6 +27,8 @@ files:
     [Service]
     Type=oneshot
     ExecStart=/etc/namios/sleep again
+    # With the lid open it waits a minute for someone to use it first.
+    TimeoutStartSec=150
     SyslogIdentifier=namios-sleep
   /etc/namios/sleep:
     mode: "0755"
@@ -42,6 +44,8 @@ files:
       proc=${NAMI_SLEEP_PROC:-/proc}
       run=${NAMI_SLEEP_RUN:-/run/namios/sleep}
       dry=${NAMI_SLEEP_DRY:-}
+      dev=${NAMI_SLEEP_DEV:-/dev}
+      udev=${NAMI_SLEEP_UDEV:-/run/udev/data}
       now=${NAMI_SLEEP_NOW:-$(date +%s)}
       # Percent kept for a clean shutdown.
       floor=2
@@ -220,13 +224,28 @@ files:
         then=
         if [ "$alarm" = 1 ] && [ "$ac1" = 0 ] && [ "$pct1" != - ] && [ "$pct1" -le "$floor" ]; then
           then="low $pct1"
-        elif [ "$alarm" = 1 ] && [ "$l1" != open ]; then
+        elif [ "$alarm" = 1 ]; then
           then=sleep
         fi
         if [ -n "$then" ]; then
           echo "$then" > "$run/then"
           act systemctl --no-block start namios-sleep-again.service
         fi
+      }
+
+      # A key, the touchpad or a mouse used within $1 seconds (udev's keyboards and pointers only:
+      # never the lid switch or a sensor).
+      used_within() {
+        rm -f "$run/used"
+        for e in "$sys"/class/input/event*; do
+          [ -e "$e" ] || continue
+          n=${e##*/event}
+          grep -qsE '^E:ID_INPUT_(KEYBOARD|MOUSE|TOUCHPAD|TOUCHSCREEN)=1' "$udev/c13:$((64 + n))" || continue
+          # (evdev reads whole events: 24 bytes.)
+          ( [ -n "$(timeout "$1" dd if="$dev/input/event$n" bs=24 count=1 2>/dev/null | od -An -tx1)" ] && : > "$run/used" ) &
+        done
+        wait
+        [ -e "$run/used" ] && rm -f "$run/used"
       }
 
       again() {
@@ -244,8 +263,12 @@ files:
           sleep)
             # Give logind a moment to finish resuming.
             [ -n "$dry" ] || sleep 2
+            # Lid open (asleep on a desk, or in a bag that way): awake only if someone uses it.
+            if [ "$(lid)" = open ] && used_within 60; then
+              said "woken to look at the battery, and someone's using it: staying awake"
+              exit 0
+            fi
             for _ in 1 2 3; do
-              [ "$(lid)" != open ] || { said "the lid's open: staying awake"; exit 0; }
               said "woken to look at the battery ($(power | cut -d' ' -f1)%): back to sleep"
               act systemctl suspend && exit 0
               sleep 3

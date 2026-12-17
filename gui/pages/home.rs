@@ -12,10 +12,15 @@ pub fn space() -> Option<(u64, u64)> {
     let root = std::env::var_os("NAMI_ROOT").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into());
     let nix = root.join("nix");
     let at = if nix.is_dir() { nix } else { root };
-    let out = std::process::Command::new("df").args(["-B1", "--output=avail,size"]).arg(&at).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut n = text.lines().nth(1)?.split_whitespace().map(|x| x.parse::<u64>().ok());
-    Some((n.next()??, n.next()??))
+    // statvfs, not a `df` run: it's asked on the UI thread after each change.
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let block = s.f_frsize as u64;
+    Some((s.f_bavail as u64 * block, s.f_blocks as u64 * block))
 }
 
 #[derive(Clone, Default)]

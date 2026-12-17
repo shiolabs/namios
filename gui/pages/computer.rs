@@ -1,6 +1,7 @@
 //! About This Computer: hardware summary, hardware packages, and `nami doctor`'s checks by topic.
 
 use gpui::prelude::*;
+use crate::look::Stop;
 use crate::look::Press;
 use gpui::{Context, Div, ElementId, FontWeight, ParentElement, StatefulInteractiveElement, Styled, div, rgb};
 use crate::look::px;
@@ -219,7 +220,9 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
     let title = if name.is_empty() { "This computer".to_string() } else { name };
     let mut line = vec![{
         let mut k = kind.clone();
-        k[..1].make_ascii_uppercase();
+        if let Some(first) = k.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
         k
     }];
     line.push(format!("nami {}", a["nami"].as_str().unwrap_or("")));
@@ -355,7 +358,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                             .when_some(c.saw.clone().filter(|_| !c.ok), |d, saw| d.child(div().text_size(px(text::CAPTION)).font_family("Geist Mono").text_color(rgb(color::muted())).child(saw)))
                     })))
                 })
-                .on_click(cx.listener(move |g, _, _, cx| {
+                .stop(cx).on_click(cx.listener(move |g, _, _, cx| {
                     g.os.computer_page.open = if g.os.computer_page.open.as_deref() == Some(n.as_str()) { None } else { Some(n.clone()) };
                     cx.notify();
                 })),
@@ -380,8 +383,8 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .mt(px(6.))
                 .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child("System Check"))
                 .child(div().flex_1().child(muted(summary)))
-                .when(failed > 0 && !checking, |d| d.child(button("computer-report", "Report a Problem…", false, true).on_click(cx.listener(|g, _, w, cx| g.go(Page::Report, w, cx)))))
-                .child(button("computer-check", if checking { "Checking…" } else if c.checked_at.is_some() { "Check Again" } else { "Check Now" }, false, !checking).on_click(cx.listener(|g, _, _, cx| check(g, cx)))),
+                .when(failed > 0 && !checking, |d| d.child(button("computer-report", "Report a Problem…", false, true).stop(cx).on_click(cx.listener(|g, _, w, cx| g.go(Page::Report, w, cx)))))
+                .child(button("computer-check", if checking { "Checking…" } else if c.checked_at.is_some() { "Check Again" } else { "Check Now" }, false, !checking).stop(cx).on_click(cx.listener(|g, _, _, cx| check(g, cx)))),
         )
         .when(any, |d| d.child(list))
 }

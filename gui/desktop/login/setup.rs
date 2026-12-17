@@ -172,6 +172,8 @@ struct Net {
     ssid: String,
     signal: u32,
     secure: bool,
+    /// 802.1X: a name and password.
+    enterprise: bool,
 }
 
 /// `wanted`: no wired connection and a Wi-Fi device exists.
@@ -234,6 +236,9 @@ pub struct Setup {
     rows: [FocusHandle; 4],
     wifi: Wifi,
     wifi_password: Entity<TextInput>,
+    /// An 802.1X network's name and domain.
+    wifi_identity: Entity<TextInput>,
+    wifi_domain: Entity<TextInput>,
     offered: String,
     name: Entity<TextInput>,
     login: Entity<TextInput>,
@@ -311,6 +316,9 @@ impl Setup {
         };
         let laptop = std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("BAT"));
         let wifi_password = field(cx, "Password", "", true);
+        let wifi_identity = field(cx, "Name", "", false);
+        let wifi_domain = field(cx, "Domain (optional), e.g. example.edu", "", false);
+        cx.observe(&wifi_domain, |_, _, cx| cx.notify()).detach();
         cx.spawn(async move |this, cx| {
             let devices = crate::bounded::apart(|| crate::bounded::text("nmcli", &["-t", "-f", "TYPE,STATE", "device"], Duration::from_secs(10))).await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
@@ -390,6 +398,8 @@ impl Setup {
             rows: [(); 4].map(|_| cx.focus_handle().tab_stop(true)),
             wifi: Wifi::default(),
             wifi_password,
+            wifi_identity,
+            wifi_domain,
             name,
             login,
             password,
@@ -776,7 +786,7 @@ impl Setup {
             self.wifi.asking = Some(net.ssid);
             self.wifi.note.clear();
             self.wifi_password.update(cx, |i, cx| i.set(cx, ""));
-            window.focus(&self.wifi_password.focus_handle(cx), cx);
+            window.focus(&if net.enterprise { &self.wifi_identity } else { &self.wifi_password }.focus_handle(cx), cx);
             cx.notify();
             return;
         }
@@ -784,12 +794,21 @@ impl Setup {
     }
 
     fn wifi_join(&mut self, ssid: String, password: Option<String>, cx: &mut Context<Self>) {
+        self.wifi_join_as(ssid, password, None, cx)
+    }
+
+    /// `sign_in`: an 802.1X network's name and domain.
+    fn wifi_join_as(&mut self, ssid: String, password: Option<String>, sign_in: Option<(String, String)>, cx: &mut Context<Self>) {
         self.wifi.joining = Some(ssid.clone());
         self.wifi.note.clear();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let name = ssid.clone();
-            let done = crate::bounded::apart(move || crate::wifi::join(&name, password.as_deref())).await;
+            let done = crate::bounded::apart(move || match (&sign_in, &password) {
+                (Some((identity, domain)), Some(password)) => crate::wifi::join_enterprise(&name, &crate::wifi::SignIn { identity, password, domain: Some(domain.as_str()) }),
+                _ => crate::wifi::join(&name, password.as_deref()),
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 this.wifi.joining = None;
                 match done {
@@ -810,10 +829,17 @@ impl Setup {
         .detach();
     }
 
+    fn asking_enterprise(&self) -> bool {
+        self.wifi.asking.as_ref().is_some_and(|ssid| self.wifi.networks.iter().any(|n| n.ssid == *ssid && n.enterprise))
+    }
+
     fn wifi_join_typed(&mut self, cx: &mut Context<Self>) {
         let typed = self.wifi_password.read(cx).content.to_string();
-        if let (Some(ssid), false) = (self.wifi.asking.clone(), typed.is_empty()) {
-            self.wifi_join(ssid, Some(typed), cx);
+        let identity = self.wifi_identity.read(cx).content.trim().to_string();
+        let enterprise = self.asking_enterprise();
+        if let (Some(ssid), false) = (self.wifi.asking.clone(), typed.is_empty() || (enterprise && identity.is_empty())) {
+            let sign_in = enterprise.then(|| (identity, self.wifi_domain.read(cx).content.trim().to_string()));
+            self.wifi_join_as(ssid, Some(typed), sign_in, cx);
         }
     }
 
@@ -827,8 +853,8 @@ impl Setup {
         let (name, login, password, again, hint) = (text(&self.name).trim().to_string(), text(&self.login).trim().to_string(), text(&self.password), text(&self.again), text(&self.hint));
         if name.is_empty() {
             "Enter your name.".into()
-        } else if !login_is_fine(&login) {
-            "Account names can use only lowercase letters and digits, and must start with a letter.".into()
+        } else if let Some(why) = crate::setup_words::login_problem(&login, &[]) {
+            why.into()
         } else if password.is_empty() {
             "Enter a password.".into()
         } else if password != again {
@@ -999,7 +1025,7 @@ impl Setup {
     }
 
     fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
-        [&self.find, &self.try_keys, &self.name, &self.login, &self.password, &self.again, &self.hint, &self.wifi_password].iter().any(|i| i.focus_handle(cx).contains_focused(window, cx))
+        [&self.find, &self.try_keys, &self.name, &self.login, &self.password, &self.again, &self.hint, &self.wifi_password, &self.wifi_identity, &self.wifi_domain].iter().any(|i| i.focus_handle(cx).contains_focused(window, cx))
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1089,7 +1115,7 @@ impl Setup {
             cx.notify();
             return;
         }
-        if self.step == Step::Wifi && !self.wifi_password.focus_handle(cx).contains_focused(window, cx) {
+        if self.step == Step::Wifi && ![&self.wifi_password, &self.wifi_identity, &self.wifi_domain].iter().any(|f| f.focus_handle(cx).contains_focused(window, cx)) {
             let n = self.wifi.networks.len();
             match key {
                 "up" => self.wifi.at = self.wifi.at.map(|a| a.saturating_sub(1)).or(n.checked_sub(1)),
@@ -1114,7 +1140,7 @@ impl Setup {
 
     fn key_on(&mut self, key: &str, typing: bool, window: &mut Window, cx: &mut Context<Self>) {
         match key {
-            "enter" if self.step == Step::Wifi && self.wifi_password.focus_handle(cx).contains_focused(window, cx) => self.wifi_join_typed(cx),
+            "enter" if self.step == Step::Wifi && [&self.wifi_password, &self.wifi_identity, &self.wifi_domain].iter().any(|f| f.focus_handle(cx).contains_focused(window, cx)) => self.wifi_join_typed(cx),
             "escape" if self.step == Step::Wifi && self.wifi.asking.is_some() => {
                 self.wifi.asking = None;
                 window.focus(&self.focus, cx);
@@ -1632,6 +1658,8 @@ impl Setup {
 
     fn wifi_page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let wifi = &self.wifi;
+        let enterprise = self.asking_enterprise();
+        let unchecked = self.wifi_domain.read(cx).content.trim().is_empty();
         const ROWS: usize = 6;
         let first = wifi.at.unwrap_or(0).saturating_sub(ROWS - 1).min(wifi.networks.len().saturating_sub(ROWS));
         let list = div()
@@ -1679,7 +1707,16 @@ impl Setup {
             .flex_col()
             .gap(px(8.))
             .child(list)
-            .when_some(wifi.asking.clone(), |d, ssid| d.child(div().h(px(4.))).child(div().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).text_color(rgb(muted())).child(format!("Password for “{ssid}”"))).child(draw::boxed(&self.wifi_password, bad_note, window, cx)))
+            .when_some(wifi.asking.clone().filter(|_| !enterprise), |d, ssid| d.child(div().h(px(4.))).child(div().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).text_color(rgb(muted())).child(format!("Password for “{ssid}”"))).child(draw::boxed(&self.wifi_password, bad_note, window, cx)))
+            // 802.1X: a name, the password, and the domain whose certificate is trusted.
+            .when_some(wifi.asking.clone().filter(|_| enterprise), |d, ssid| {
+                d.child(div().h(px(4.)))
+                    .child(div().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).text_color(rgb(muted())).child(format!("Name and password for “{ssid}”")))
+                    .child(draw::boxed(&self.wifi_identity, false, window, cx))
+                    .child(draw::boxed(&self.wifi_password, bad_note, window, cx))
+                    .child(draw::boxed(&self.wifi_domain, false, window, cx))
+                    .when(unchecked, |d| d.child(div().text_size(px(text::META)).text_color(rgb(muted())).child(crate::wifi::UNCHECKED)))
+            })
             .when(!wifi.note.is_empty(), |d| d.child(div().w_full().text_center().text_size(px(text::CALLOUT)).text_color(rgb(if bad_note { bad() } else { good() })).child(wifi.note.clone())))
     }
 
@@ -1831,7 +1868,7 @@ impl Setup {
             .border_1()
             .border_color(if ring(1) { strong() } else { rgba(0) })
             .role(gpui::Role::RadioGroup)
-            .aria_label("Accent colour")
+            .aria_label("Accent Colour")
             .children(crate::themes::ACCENTS.iter().map(|(id, name, light, on_dark)| {
                 let (id, on) = (*id, l.accent == *id);
                 div()
@@ -1891,13 +1928,13 @@ impl Setup {
             .rounded_full()
             .border_1()
             .border_color(if ring(3) { strong() } else { rgba(0) })
-            .child(draw::segments("keys", vec![("mac", "Super as Command"), ("linux", "Ctrl, as on Linux")], if l.mac { "mac" } else { "linux" }, move |word, _, cx| {
+            .child(draw::segments("keys", vec![("mac", "Mac Keys"), ("linux", "Linux Keys")], if l.mac { "mac" } else { "linux" }, move |word, _, cx| {
                 let _ = me.update(cx, |this, cx| {
                     this.look.mac = word == "mac";
                     cx.notify();
                 });
             }));
-        let keys_said = if l.mac { "Super works like Command on a Mac. Super+C copies." } else { "Ctrl+C copies. Super controls the desktop." };
+        let keys_said = if l.mac { "Super+C copies. Super+Q quits." } else { "Ctrl+C copies. Super controls the desktop." };
         let said = |t: &'static str| div().px(px(6.)).text_size(px(text::META)).text_color(rgb(faint())).child(t);
         let error = (!self.error.is_empty()).then(|| div().text_size(px(text::CALLOUT)).text_color(rgb(bad())).child(self.error.clone()));
         div()
@@ -2032,7 +2069,7 @@ fn networks_of(list: &str) -> (Vec<Net>, Option<String>) {
         let secure = !f[3].is_empty() && f[3] != "--";
         match out.iter_mut().find(|n| n.ssid == f[1]) {
             Some(n) => n.signal = n.signal.max(signal),
-            None => out.push(Net { ssid: f[1].clone(), signal, secure }),
+            None => out.push(Net { ssid: f[1].clone(), signal, secure, enterprise: crate::wifi::enterprise(&f[3]) }),
         }
     }
     out.sort_by(|a, b| b.signal.cmp(&a.signal));

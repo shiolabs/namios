@@ -76,13 +76,34 @@ fn screen_sharing_asks_a_real_password_and_opens_its_port_while_on() {
     assert!(pam.contains("pam_unix.so") && !pam.contains("nullok") && pam != "password", "{pam}");
     assert!(p["files"]["/etc/firewall/allow.d/screen-sharing.conf"].is_null(), "5900 open always");
     let unit = file("namios-look", "/etc/systemd/user/nami-screen-sharing.service");
-    assert!(unit.contains("start --no-ask-password nami-screen-sharing-port.service") && unit.contains("stop --no-ask-password nami-screen-sharing-port.service"), "{unit}");
-    assert!(file("namios-look", "/etc/systemd/system/nami-screen-sharing-port.service").contains("Screen Sharing = tcp 5900"));
-    assert!(file("namios-look", "/etc/namios/screen-sharing").contains("unix_chkpwd \"$(id -un)\" nullok"));
+    // Each person's own port unit: one stopping never closes another's; never a loop of starts.
+    assert!(unit.contains("start --no-ask-password nami-screen-sharing-port@%u.service") && unit.contains("stop --no-ask-password nami-screen-sharing-port@%u.service"), "{unit}");
+    assert!(unit.contains("StartLimitBurst=") && !unit.contains("StartLimitIntervalSec=0") && unit.contains("RestartPreventExitStatus=3"), "{unit}");
+    let port = file("namios-look", "/etc/systemd/system/nami-screen-sharing-port@.service");
+    assert!(port.contains("Screen Sharing = tcp 5900") && port.contains("screen-sharing-%i.conf"), "{port}");
+    let script = file("namios-look", "/etc/namios/screen-sharing");
+    assert!(script.contains("unix_chkpwd \"$(id -un)\" nullok") && script.contains("sport = :5900"), "{script}");
+    assert!(pam.contains("pam_faildelay.so delay="), "{pam}");
+    let receiving = file("namios-look", "/etc/systemd/user/nami-receiving.service");
+    assert!(receiving.contains("nami-receiving-port@%u.service") && receiving.contains("StartLimitBurst="), "{receiving}");
     for (rules, unit) in [("20-namios-screen-sharing.rules", "nami-screen-sharing-port"), ("20-namios-receiving.rules", "nami-receiving-port")] {
         let r = file("namios-look", &format!("/etc/polkit-1/rules.d/{rules}"));
-        assert!(r.contains(unit) && r.contains("(verb == \"start\" || verb == \"stop\") && subject.local && subject.active") && !r.contains("verb == \"stop\" ||"), "{r}");
+        assert!(r.contains(&format!("\"{unit}@\" + subject.user + \".service\"")) && r.contains("(verb == \"start\" || verb == \"stop\") && subject.local && subject.active") && !r.contains("verb == \"stop\" ||"), "{r}");
     }
+}
+
+/// The lock screen checks the password alone: the keyring (open since login) never sees what's
+/// typed there. The login screen has no X11, and no portal to start.
+#[test]
+fn the_lock_screen_leaves_the_keyring_alone() {
+    let p = package("namios-look");
+    let lock = p["login"]["namios-lock"].as_str().unwrap();
+    assert!(lock.contains("pam_unix.so") && !lock.contains("keyring") && lock.trim() != "password", "{lock}");
+    let greeter = package("namios-greeter");
+    let start = greeter["files"]["/etc/namios/greeter/start.sh"].as_str().unwrap();
+    assert!(start.contains("GPUI_NO_DESKTOP_PORTAL=1"), "{start}");
+    let niri = greeter["files"]["/etc/namios/greeter/niri.kdl"].as_str().unwrap();
+    assert!(niri.contains("xwayland-satellite {\n    off\n}"), "{niri}");
 }
 
 /// Graphics cards' I2C buses for the person at the computer; not every bus (SMBus) for everyone.

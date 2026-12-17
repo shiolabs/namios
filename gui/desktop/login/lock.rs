@@ -199,7 +199,12 @@ impl Lock {
             let mut c = login.chars();
             c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
         };
-        if let Some(gecos) = crate::bounded::text("getent", &["passwd", &login], Duration::from_secs(3)).split(':').nth(4).map(|g| g.split(',').next().unwrap_or("").trim().to_string()).filter(|g| !g.is_empty()) {
+        // From passwd in-process: a `getent` run here would delay the lock's first frame.
+        let gecos = unsafe {
+            let p = libc::getpwuid(libc::getuid());
+            if p.is_null() || (*p).pw_gecos.is_null() { String::new() } else { std::ffi::CStr::from_ptr((*p).pw_gecos).to_string_lossy().into_owned() }
+        };
+        if let Some(gecos) = Some(gecos.split(',').next().unwrap_or("").trim().to_string()).filter(|g| !g.is_empty()) {
             name = gecos;
         }
         let picture = [PathBuf::from("/var/lib/AccountsService/icons").join(&login), PathBuf::from(env("HOME")).join(".face")].into_iter().find(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0));
@@ -339,7 +344,7 @@ impl Lock {
         cx.notify();
     }
 
-    /// Three fast failures (under 1.5 s) turn fingerprint off as missing or broken.
+    /// Three fast failures in a row (under 1.5 s) turn fingerprint off as missing or broken.
     fn ask_finger(&mut self, cx: &mut Context<Self>) {
         let login = self.login.clone();
         cx.spawn(async move |this, cx| {
@@ -361,7 +366,8 @@ impl Lock {
                             l.finger_said = said;
                             l.wake();
                         }
-                        _ => {}
+                        // What the reader said last time is stale now.
+                        _ => l.finger_said.clear(),
                     }
                     cx.notify();
                     true
@@ -369,7 +375,10 @@ impl Lock {
                 if !going.unwrap_or(false) {
                     return;
                 }
-                if since.elapsed() < Duration::from_millis(1500) {
+                // Three in a row: a slow attempt (a finger tried) starts the count again.
+                if since.elapsed() >= Duration::from_millis(1500) {
+                    quick = 0;
+                } else {
                     quick += 1;
                     if quick >= 3 {
                         let _ = this.update(cx, |l, cx| {
@@ -530,7 +539,7 @@ impl Render for Screen {
         } else if caps {
             "Caps Lock is on.".into()
         } else if l.finger {
-            if l.finger_said.is_empty() { "Touch the fingerprint reader or enter your password".into() } else { l.finger_said.clone() }
+            if l.finger_said.is_empty() { "Touch the fingerprint reader or enter your password.".into() } else { l.finger_said.clone() }
         } else {
             String::new()
         };

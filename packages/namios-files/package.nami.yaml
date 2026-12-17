@@ -75,7 +75,8 @@ files:
     Type=oneshot
     # Stays active so an update that changes it restarts it.
     RemainAfterExit=yes
-    ExecStart=/run/current-system/sw/bin/sh -c 'mkdir -p %h/.local/share/sushi/plugins-1 && ln -sf /run/current-system/sw/share/nami-sushi/plugins-1/nami-*.js %h/.local/share/sushi/plugins-1/'
+    # Our links made again: none to a plugin that's gone, and never one named nami-*.js.
+    ExecStart=/run/current-system/sw/bin/sh -c 'd=%h/.local/share/sushi/plugins-1; mkdir -p "$$d" && find "$$d" -maxdepth 1 -type l -name "nami-*.js" -delete; for f in /run/current-system/sw/share/nami-sushi/plugins-1/nami-*.js; do [ ! -e "$$f" ] || ln -sf "$$f" "$$d/"; done'
     [Install]
     WantedBy=graphical-session-pre.target
   # LocalSearch waits for a GNOME session variable that niri's session never sets.

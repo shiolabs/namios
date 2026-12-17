@@ -167,7 +167,7 @@ fn receiving_card(status: &crate::receiving::Status, cx: &mut Context<Shell>) ->
         rows.push(quiet_row(problem));
     }
     rows.push(row("Name", "How this computer appears on other devices. Change it in General.", div().text_size(px(text::BODY)).text_color(rgb(color::muted())).child(status.name.clone()).into_any_element(), false));
-    rows.push(row("Files go to", "Each transfer is asked about first, with Accept or Decline.", div().text_size(px(text::BODY)).text_color(rgb(color::muted())).child("Downloads").into_any_element(), true));
+    rows.push(row("Files go to", "You're asked to accept each transfer.", div().text_size(px(text::BODY)).text_color(rgb(color::muted())).child("Downloads").into_any_element(), true));
     card("Nearby", rows)
 }
 

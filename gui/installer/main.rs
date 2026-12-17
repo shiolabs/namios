@@ -140,6 +140,10 @@ impl Stick {
     fn find_release(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let r = cx.background_executor().spawn(async { release::latest() }).await;
+            // Logged once, when it's found, not on each redraw.
+            if let Err(e) = &r {
+                eprintln!("namios-installer: couldn't find the latest release: {e}");
+            }
             let _ = this.update(cx, |s, cx| {
                 s.release = Some(r);
                 // Size now known: drop a pick that's too small.
@@ -515,8 +519,7 @@ impl Stick {
         match &self.release {
             None => body = body.child(muted("Finding the latest namiOS…")),
             // Details go to the log; the window says what to do.
-            Some(Err(e)) => {
-                eprintln!("namios-installer: couldn't find the latest release: {e}");
+            Some(Err(_)) => {
                 body = body.child(
                     div()
                         .flex()
@@ -586,9 +589,9 @@ impl Render for Stick {
             State::Done => {
                 body = body
                     .child(div().flex().items_center().gap(px(10.)).child(div().size(px(10.)).rounded_full().bg(rgb(color::good()))).child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child("Your USB drive is ready")))
-                    .child(muted("1. Leave the USB drive plugged in and restart the computer. As it starts, press F12, F9 or Esc (depending on the computer), then choose the USB drive."))
+                    .child(muted("1. Leave the USB drive plugged in and restart the computer. As it starts, press F12, F10, F9 or Esc (depending on the computer), then choose the USB drive."))
                     .child(muted("2. If Secure Boot is on, a blue screen appears once to enroll namiOS's key. Choose Enroll key from disk, the USB drive, nami-key.cer, then Continue and Yes."))
-                    .child(muted("3. Click Try namiOS to look around, or Install namiOS to put it on the computer's disk, next to Windows or instead of it. While you try it, nothing is saved and the disk isn't changed."))
+                    .child(muted("3. A short welcome opens. At its end, choose Try namiOS to look around, or Install namiOS to put it on the computer's disk, next to Windows or instead of it. While you try it, nothing is saved and the disk isn't changed."))
                     .child(div().flex().justify_end().child(button("again", "Make Another", false, true).stop(cx).on_click(cx.listener(|s, _, _, cx| { s.state = State::Pick; cx.notify(); }))));
             }
         }

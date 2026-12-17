@@ -318,7 +318,7 @@ impl Keys {
                         (_, Kind::InApps) => "Works in most apps. Press the keys in the app.",
                         (Some(_), _) => "Click the key, or press Enter, to do this now.",
                         (None, _) if e.short == "Shortcuts" => "Shows this window.",
-                        (None, _) => "This one works only with its keys.",
+                        (None, _) => "Press the keys to use this shortcut.",
                     };
                     div()
                         .flex()
@@ -334,7 +334,7 @@ impl Keys {
                     .flex_col()
                     .gap(px(10.))
                     .child(combo(layer, &face.bind))
-                    .child(div().text_color(rgb(color::muted())).child(if layer.is_empty() { "Nothing here: it types.".to_string() } else { format!("Nothing with {} and this key.", layer.said()) })),
+                    .child(div().text_color(rgb(color::muted())).child(if layer.is_empty() { "This key types a character.".to_string() } else { format!("Nothing with {} and this key.", layer.said()) })),
             };
             return div().w_full().child(body).into_any_element();
         }
@@ -417,7 +417,7 @@ impl Render for Keys {
                 .child(said)
                 .child(div().text_color(rgb(color::muted())).child(n.to_string()))
         }).collect();
-        let about = if self.mac { "Mac keys: Super works like Command in apps." } else { "Linux keys: Ctrl for apps, Super for the desktop." };
+        let about = if self.mac { "Mac keys: Super+C copies. Super+Q quits." } else { "Linux keys: Ctrl+C copies. Super controls the desktop." };
         let swatch = |dashed: bool| {
             let key = div().w(px(14.)).h(px(10.)).rounded(px(3.)).border_1().border_color(rgba((color::text() << 8) | 0x2e));
             if dashed { key.bg(surface::well(0x0a)).border_dashed() } else { key.bg(raised()) }

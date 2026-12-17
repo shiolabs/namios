@@ -281,7 +281,9 @@ fn on_the_group(me: Info, stop: Arc<AtomicBool>, asker: Arc<ByNotes>) {
 }
 
 fn close_the_port() {
-    crate::bounded::text("systemctl", &["stop", "--no-ask-password", "nami-receiving-port.service"], Duration::from_secs(10));
+    // This person's own (nami-receiving-port@<login>): another's stays open.
+    let Ok(me) = std::env::var("USER") else { return };
+    crate::bounded::text("systemctl", &["stop", "--no-ask-password", &format!("nami-receiving-port@{me}.service")], Duration::from_secs(10));
 }
 
 /// Test overrides: `NAMI_RECEIVING_BIND`, `_PORT`, `_FOLDER`, `_QUIET` (no multicast).

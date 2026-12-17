@@ -7,7 +7,7 @@ packages:
   - namios-base         # the system: start, login, firewall, backups
   - namios-desktop      # the desktop and its look
   # The apps, for everyone on this computer.
-  - firefox
+  - firefox             # Firefox: the desktop has it too; without: takes it out
   - gnome-text-editor   # Text Editor
   - folio               # Folio: notes
   - gnome-calculator    # Calculator

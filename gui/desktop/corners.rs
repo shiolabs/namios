@@ -15,7 +15,7 @@ pub const CORNERS: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-
 /// (config value, label in Settings).
 pub const ACTIONS: &[(&str, &str)] = &[
     ("off", "Nothing"),
-    ("mission-control", "Mission Control"),
+    ("mission-control", "All Windows"),
     ("all-apps", "All Apps"),
     ("desktop", "Show Desktop"),
     ("lock", "Lock Screen"),

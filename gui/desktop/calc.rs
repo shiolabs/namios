@@ -87,10 +87,30 @@ impl Parser<'_> {
             return Some(value as f64);
         }
         let digits = rest.iter().take_while(|c| c.is_ascii_digit() || **c == b'.' || **c == b',').count();
-        let number = std::str::from_utf8(&rest[..digits]).ok()?.replace(',', ".");
+        let number = number_of(std::str::from_utf8(&rest[..digits]).ok()?);
         self.at += digits;
-        number.parse().ok()
+        number
     }
+}
+
+/// "1,000" and "1.000.000" group thousands (a separator then exactly three digits, each time);
+/// otherwise a single `,` or `.` is the decimal point ("1,5", "2.75"). With both, the last is.
+fn number_of(text: &str) -> Option<f64> {
+    let thousands_by = |sep: char| {
+        let mut groups = text.split(sep);
+        let first = groups.next().unwrap_or("");
+        let rest: Vec<&str> = groups.collect();
+        !rest.is_empty() && (1..=3).contains(&first.len()) && first.bytes().all(|c| c.is_ascii_digit()) && rest.iter().all(|g| g.len() == 3 && g.bytes().all(|c| c.is_ascii_digit()))
+    };
+    let plain = match (text.rfind(','), text.rfind('.')) {
+        (Some(c), Some(d)) if c > d => text.replace('.', "").replace(',', "."),
+        (Some(_), Some(_)) => text.replace(',', ""),
+        (Some(_), None) if thousands_by(',') => text.replace(',', ""),
+        (Some(_), None) => text.replace(',', "."),
+        (None, Some(_)) if text.matches('.').count() > 1 && thousands_by('.') => text.replace('.', ""),
+        _ => text.to_string(),
+    };
+    plain.parse().ok()
 }
 
 /// The note is the hex of a whole number or what was converted.
@@ -110,7 +130,9 @@ pub fn work_out(text: &str) -> Option<(String, Option<String>)> {
     if parser.at != text.len() || !value.is_finite() {
         return None;
     }
-    Some(written(value))
+    // Hex alongside only for hex asked.
+    let (answer, hex) = written(value);
+    Some((answer, hex.filter(|_| text.to_ascii_lowercase().contains("0x"))))
 }
 
 fn written(value: f64) -> (String, Option<String>) {
@@ -243,7 +265,7 @@ fn number_first(text: &str) -> Option<(f64, &str)> {
         return None;
     }
     let end = minus as usize + digits;
-    let value: f64 = text[..end].replace(',', ".").parse().ok()?;
+    let value: f64 = number_of(&text[minus as usize..end])? * if minus { -1. } else { 1. };
     Some((value, &text[end..]))
 }
 
@@ -355,7 +377,7 @@ mod tests {
         let card_of = |t: &str| card(t).map(|c| (c.asked, c.asked_in.unwrap_or_default(), c.answer, c.answer_in.unwrap_or_default()));
         assert_eq!(card_of("5 km in miles"), Some(("5 km".into(), "Kilometres".into(), "3.10686 mi".into(), "Miles".into())));
         assert_eq!(card_of("72f"), Some(("72 °F".into(), "Degrees Fahrenheit".into(), "22.2222 °C".into(), "Degrees Celsius".into())));
-        assert_eq!(card_of("23*19"), Some(("23 × 19".into(), String::new(), "437".into(), "0x1B5".into())));
+        assert_eq!(card_of("23*19"), Some(("23 × 19".into(), String::new(), "437".into(), String::new())));
         assert_eq!(card_of("15% of 80"), Some(("15% of 80".into(), String::new(), "12".into(), String::new())));
         assert_eq!(card("2 + 2"), Some(Card { asked: "2 + 2".into(), asked_in: None, answer: "4".into(), answer_in: None }));
         for t in ["5 km in miles", "23*19", "15% of 80", "1/3"] {
@@ -391,7 +413,14 @@ mod tests {
 
     #[test]
     fn sums() {
-        assert_eq!(work_out("2^10 * 3"), Some(("3,072".into(), Some("0xC00".into()))));
+        assert_eq!(work_out("2^10 * 3"), Some(("3,072".into(), None)));
+        assert_eq!(work_out("0x10 + 1"), Some(("17".into(), Some("0x11".into()))));
+        assert_eq!(shown("1,000+1"), Some("1,001".into()));
+        assert_eq!(shown("1.000.000/4"), Some("250,000".into()));
+        assert_eq!(shown("1,234.5*2"), Some("2,469".into()));
+        assert_eq!(shown("1.234,5*2"), Some("2,469".into()));
+        assert_eq!(shown("2.5+1,25"), Some("3.75".into()));
+        assert_eq!(shown("1,5+1"), Some("2.5".into()));
         assert_eq!(shown("1 + 2 * 3"), Some("7".into()));
         assert_eq!(shown("(1 + 2) * 3"), Some("9".into()));
         assert_eq!(shown("2^3^2"), Some("512".into()));

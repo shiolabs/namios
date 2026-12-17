@@ -9,6 +9,7 @@ const PAM_ERROR_MSG: c_int = 3;
 const PAM_TEXT_INFO: c_int = 4;
 const PAM_BUF_ERR: c_int = 5;
 const PAM_CONV_ERR: c_int = 19;
+const PAM_NEW_AUTHTOK_REQD: c_int = 12;
 
 #[repr(C)]
 struct Message {
@@ -99,6 +100,11 @@ pub fn check(service: &str, login: &str, password: &str) -> Checked {
     let mut result = unsafe { authenticate(handle, 0) };
     if result == PAM_SUCCESS {
         result = unsafe { account(handle, 0) };
+        // A password due for a change still unlocks: the lock screen can't change it, and
+        // the person is already logged in.
+        if result == PAM_NEW_AUTHTOK_REQD && service.as_bytes().starts_with(b"namios-lock") {
+            result = PAM_SUCCESS;
+        }
         if result != PAM_SUCCESS && talk.said.is_none() {
             talk.said = Some("This account can't be used right now.".into());
         }

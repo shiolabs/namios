@@ -171,6 +171,12 @@ pub fn with_title(text: &str, title: &str) -> String {
 pub fn relabel(root: &Path, esp: &Path) -> Result<()> {
     let steps = super::super::history::history(root).context("reading the computer's history")?;
     let first = steps.iter().map(|s| s.generation).min();
+    // Half-written entries from a write cut short (a power cut): not .conf files, but not kept.
+    for e in std::fs::read_dir(esp.join("loader/entries")).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().contains(".conf.tmp.") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
     let list = entries(esp);
     let mut problems = Vec::new();
     for (e, mark) in list.iter().zip(marks(&list)) {
@@ -192,9 +198,8 @@ pub fn relabel(root: &Path, esp: &Path) -> Result<()> {
         };
         let new = with_title(&text, &title(made_by.as_deref(), when.as_deref(), &what, mark));
         if new != text {
+            // (write_atomic takes its own <name>.tmp.<pid> away when it fails.)
             if let Err(err) = crate::store::write_atomic(&e.path, new.as_bytes()) {
-                // A half-written file isn't a .conf, but don't leave it.
-                let _ = std::fs::remove_file(e.path.with_extension("tmp"));
                 problems.push(format!("writing {}: {err:#}", e.path.display()));
             }
         }
@@ -356,7 +361,10 @@ mod tests {
         std::fs::write(entries.join("tray-2.conf"), old).unwrap();
         std::fs::write(entries.join("nami-3+3.conf"), old.replace('2', "3").replace("/tray/", "/nami/")).unwrap();
         std::fs::write(entries.join("windows.conf"), "title Windows\nefi /EFI/Microsoft/Boot/bootmgfw.efi\n").unwrap();
+        // A half-written entry a power cut left: taken away.
+        std::fs::write(entries.join("nami-3+3.conf.tmp.4242"), "title half").unwrap();
         relabel(&root, &root.join("boot")).unwrap();
+        assert!(!entries.join("nami-3+3.conf.tmp.4242").exists());
         let read = |n: &str| std::fs::read_to_string(entries.join(n)).unwrap();
         let (two, three) = (read("tray-2.conf"), read("nami-3+3.conf"));
         std::fs::remove_dir_all(&root).unwrap();

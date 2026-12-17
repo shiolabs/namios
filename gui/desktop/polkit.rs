@@ -170,9 +170,17 @@ pub fn initial(name: &str) -> String {
     name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into())
 }
 
+/// Looked at once per login, not each frame.
 fn picture_of(login: &str) -> Option<std::path::PathBuf> {
+    static SEEN: std::sync::Mutex<Vec<(String, Option<std::path::PathBuf>)>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, p)) = seen.iter().find(|(l, _)| l == login) {
+        return p.clone();
+    }
     let path = std::path::Path::new("/var/lib/AccountsService/icons").join(login);
-    std::fs::File::open(&path).is_ok().then_some(path)
+    let found = std::fs::File::open(&path).is_ok().then_some(path);
+    seen.push((login.to_string(), found.clone()));
+    found
 }
 
 /// Matched from the wording nami and Settings use; "Allow" otherwise.
@@ -192,11 +200,11 @@ pub fn action_of(about: &str) -> String {
     }
     let said: &[(&str, &str)] = &[
         ("Settings is being unlocked", "Unlock"),
-        ("being set up on the system", "Set Up on System"),
+        ("being set up on the system", "Set Up for Everyone"),
         ("firewall is turning off", "Turn Off Firewall"),
         ("firewall is turning on", "Turn On Firewall"),
-        ("being installed on the system", "Install on System"),
-        ("being removed from the system", "Remove from System"),
+        ("being installed on the system", "Install for Everyone"),
+        ("being removed from the system", "Remove for Everyone"),
         ("is changing for everyone on this computer", "Change for Everyone"),
         ("going to update by itself", "Turn On Updates"),
         ("going to stop updating by itself", "Turn Off Updates"),
@@ -204,7 +212,7 @@ pub fn action_of(about: &str) -> String {
         ("time zone is changing", "Change Time Zone"),
         ("language is changing", "Change Language"),
         ("keyboard is changing", "Change Keyboard"),
-        ("Who can use this computer is changing", "Change Users"),
+        ("Who can use this computer is changing", "Change People"),
         ("password on this computer is changing", "Change Password"),
         ("going back to an earlier change", "Go Back"),
         ("starting an earlier version", "Restart"),
@@ -268,27 +276,27 @@ fn program_said(program: &str, command_line: &str, trusted: impl Fn(&str) -> boo
         return ("Files are being restored from a backup.".into(), true, None);
     }
     if ours(&[CPU_LIMIT]) {
-        return ("The processor is being limited for quiet hours.".into(), true, None);
+        return ("The processor speed is being limited.".into(), true, None);
     }
     if SHELLS.contains(&name) {
         // `sh -c '…'` runs a command string, not a file.
         let script = args.iter().skip(1).find(|a| !a.starts_with('-'));
         return match script {
-            Some(s) if arg(1) != "-c" => (format!("The script “{}” wants to run as admin", base(s)), false, Some(s.to_string())),
-            _ => ("A shell command wants to run as admin".into(), false, None),
+            Some(s) if arg(1) != "-c" => (format!("The script “{}” wants to run as an administrator", base(s)), false, Some(s.to_string())),
+            _ => ("A shell command wants to run as an administrator".into(), false, None),
         };
     }
-    (format!("“{name}” wants to run as admin"), false, Some(program.to_string()))
+    (format!("“{name}” wants to run as an administrator"), false, Some(program.to_string()))
 }
 
 fn plain_message(message: &str) -> String {
     let m = message.trim().trim_end_matches('.');
     for start in ["Authentication is required to ", "Authentication is needed to ", "Authentication required to "] {
         if let Some(rest) = m.strip_prefix(start) {
-            return format!("An admin's password is needed to {rest}");
+            return format!("An administrator's password is needed to {rest}");
         }
     }
-    if m.is_empty() { "An admin's password is needed".into() } else { message.trim().to_string() }
+    if m.is_empty() { "An administrator's password is needed".into() } else { message.trim().to_string() }
 }
 
 /// The agent gets only this message, not pkexec's details; "the super user" is root.
@@ -321,8 +329,8 @@ pub fn describe(action_id: &str, message: &str, details: &HashMap<String, String
     } else if let Some((program, command_line, user)) = exec {
         let (said, ours, file) = program_said(&program, &command_line, root_owned);
         shown.push(("Command".to_string(), command_line.clone()));
-        shown.push(("Runs as".to_string(), if user == "root" { "root, the computer's admin".to_string() } else { user.clone() }));
-        let said = if user != "root" && !ours { said.replace("as admin", &format!("as {user}")) } else { said };
+        shown.push(("Runs as".to_string(), if user == "root" { "root, the computer's administrator".to_string() } else { user.clone() }));
+        let said = if user != "root" && !ours { said.replace("as an administrator", &format!("as {user}")) } else { said };
         let warning = (!ours).then(|| match file {
             Some(file) => format!("It runs “{file}”. If you allow this, it can make any change to this computer."),
             None => "If you allow this, it can make any change to this computer.".to_string(),
@@ -1206,9 +1214,9 @@ mod tests {
     fn the_button_names_the_change() {
         assert_eq!(action_of("The firewall is turning off, for everyone on this computer."), "Turn Off Firewall");
         assert_eq!(action_of("The firewall is turning on, for everyone on this computer."), "Turn On Firewall");
-        assert_eq!(action_of("GIMP is being installed on the system, for everyone on this computer."), "Install on System");
-        assert_eq!(action_of("gimp and vlc are being installed on the system, for everyone on this computer."), "Install on System");
-        assert_eq!(action_of("GIMP is being removed from the system, for everyone on this computer."), "Remove from System");
+        assert_eq!(action_of("GIMP is being installed on the system, for everyone on this computer."), "Install for Everyone");
+        assert_eq!(action_of("gimp and vlc are being installed on the system, for everyone on this computer."), "Install for Everyone");
+        assert_eq!(action_of("GIMP is being removed from the system, for everyone on this computer."), "Remove for Everyone");
         assert_eq!(action_of("The firewall is letting Syncthing in, for everyone on this computer."), "Allow Syncthing");
         assert_eq!(action_of("The firewall is closing to Syncthing, for everyone on this computer."), "Block Syncthing");
         assert_eq!(action_of("This computer's name is changing."), "Rename Computer");
@@ -1221,7 +1229,7 @@ mod tests {
         assert_eq!(action_of("eve is being added to this computer."), "Add eve");
         assert_eq!(action_of("Authentication is required to mount the disk"), "Allow");
         assert_eq!(action_of("Settings is being unlocked to change settings for everyone on this computer."), "Unlock");
-        assert_eq!(action_of("tailscale is being set up on the system, for everyone on this computer."), "Set Up on System");
+        assert_eq!(action_of("tailscale is being set up on the system, for everyone on this computer."), "Set Up for Everyone");
     }
 
     #[test]
@@ -1244,17 +1252,17 @@ mod tests {
     fn pkexec_is_said_in_words_with_the_command_under_details() {
         let exec = "org.freedesktop.policykit.exec";
         let a = describe(exec, "Authentication is needed to run `/run/current-system/sw/bin/true' as the super user", &details(&[("program", "/run/current-system/sw/bin/true"), ("command_line", "/run/current-system/sw/bin/true"), ("user", "root")]), Some("a terminal (foot)"));
-        assert_eq!(a.title, "“true” wants to run as admin");
+        assert_eq!(a.title, "“true” wants to run as an administrator");
         assert_eq!(a.action, "Allow");
         assert!(a.warning.is_some());
         assert_eq!(a.details[0], ("Command".to_string(), "/run/current-system/sw/bin/true".to_string()));
         assert!(a.details.contains(&("Asked by".to_string(), "a terminal (foot)".to_string())));
         assert!(a.details.contains(&("Permission".to_string(), exec.to_string())));
         let s = describe(exec, "", &details(&[("program", "/bin/sh"), ("command_line", "/bin/sh /nix/store/abc-update/bin/update.sh --now"), ("user", "root")]), None);
-        assert_eq!(s.title, "The script “update.sh” wants to run as admin");
+        assert_eq!(s.title, "The script “update.sh” wants to run as an administrator");
         assert_eq!(s.details[0].1, "/bin/sh /nix/store/abc-update/bin/update.sh --now");
         let c = describe(exec, "", &details(&[("program", "/bin/sh"), ("command_line", "/bin/sh -c echo hi"), ("user", "root")]), None);
-        assert_eq!(c.title, "A shell command wants to run as admin");
+        assert_eq!(c.title, "A shell command wants to run as an administrator");
         let anna = describe(exec, "", &details(&[("program", "/usr/bin/id"), ("command_line", "/usr/bin/id"), ("user", "anna")]), None);
         assert_eq!(anna.title, "“id” wants to run as anna");
         let (usb, ours, _) = program_said("/nami/bin/nami", "/nami/bin/nami usb-write --yes img /dev/sdb", |_| true);
@@ -1269,10 +1277,10 @@ mod tests {
         let m = "Authentication is needed to run `/run/current-system/sw/bin/true' as the super user";
         assert_eq!(pkexec_of(m), Some(("/run/current-system/sw/bin/true".to_string(), "root".to_string())));
         let a = describe(exec, m, &HashMap::new(), None);
-        assert_eq!(a.title, "“true” wants to run as admin");
+        assert_eq!(a.title, "“true” wants to run as an administrator");
         assert_eq!(a.details[0], ("Command".to_string(), "/run/current-system/sw/bin/true".to_string()));
         let s = describe(exec, "Authentication is needed to run `/bin/sh /nix/store/x-update/update.sh' as the super user", &HashMap::new(), None);
-        assert_eq!(s.title, "The script “update.sh” wants to run as admin");
+        assert_eq!(s.title, "The script “update.sh” wants to run as an administrator");
         assert_eq!(s.details[0].1, "/bin/sh /nix/store/x-update/update.sh");
         assert_eq!(pkexec_of("Authentication is needed to run `/usr/bin/id' as user `anna'"), Some(("/usr/bin/id".to_string(), "anna".to_string())));
         assert_eq!(pkexec_of("Authentication is required to mount the disk"), None);
@@ -1292,7 +1300,7 @@ mod tests {
         let f = describe("net.reactivated.fprint.device.enroll", "Privileges are required to enroll or delete fingerprints.", &HashMap::new(), Some("Settings"));
         assert_eq!((f.title.as_str(), f.warning.as_deref(), f.action.as_str()), ("Your fingerprints are being changed.", None, "Allow"));
         let m = describe("org.freedesktop.udisks2.filesystem-mount", "Authentication is required to mount the disk.", &HashMap::new(), None);
-        assert_eq!((m.title.as_str(), m.action.as_str()), ("An admin's password is needed to mount the disk", "Allow"));
+        assert_eq!((m.title.as_str(), m.action.as_str()), ("An administrator's password is needed to mount the disk", "Allow"));
     }
 
     #[test]
@@ -1319,7 +1327,7 @@ mod tests {
     fn a_program_named_as_namis_own_is_not_namis_own() {
         let all = |_: &str| true;
         let (said, ours, file) = program_said("/home/kid/.local/bin/nami-backup", "/home/kid/.local/bin/nami-backup restore 3 /home/kid", all);
-        assert_eq!((said.as_str(), ours, file.as_deref()), ("“nami-backup” wants to run as admin", false, Some("/home/kid/.local/bin/nami-backup")));
+        assert_eq!((said.as_str(), ours, file.as_deref()), ("“nami-backup” wants to run as an administrator", false, Some("/home/kid/.local/bin/nami-backup")));
         for (program, line) in [("/tmp/nami", "/tmp/nami usb-write x /dev/sdb"), ("/home/kid/cpu-limit", "/home/kid/cpu-limit 100"), ("nami-backup", "nami-backup restore 3"), ("/home/kid/bin/namios-installer", "/home/kid/bin/namios-installer")] {
             assert!(!program_said(program, line, all).1, "{program}");
         }

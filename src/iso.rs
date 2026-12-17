@@ -99,13 +99,20 @@ pub fn write(store: &Store, index: &crate::index::Index, built: &Built, sys_dir:
         std::fs::write(e.path(), live_options(&text, volume))?;
     }
     // The initrd stays as is: compressed again, the kernel couldn't load the microcode archive first.
+    if crate::cross::arm() {
+        laptop_entries(&live_esp, &store.phys(&built.kernel))?;
+    }
 
     crate::say!("putting the root file system together");
     let closure = store.closure(&built.roots)?;
     let missing: Vec<&String> = closure.iter().filter(|b| !store.phys(&format!("{STORE_DIR}/{b}")).exists()).collect();
     ensure!(missing.is_empty(), "{} isn't in the store", missing[0]);
     let mut sqfstar = Command::new(image::tool(store, index, "squashfs-tools", "sqfstar")?);
-    sqfstar.args(["-quiet", "-no-progress", "-force", "-comp", "xz", "-Xbcj", "x86", "-b", "1M", "-mem", "1G", "-root-uid", "0", "-root-gid", "0", "-root-mode", "755", "-mkfs-time", "0"]);
+    sqfstar.args(["-quiet", "-no-progress", "-force", "-comp", "xz", "-b", "1M", "-mem", "1G", "-root-uid", "0", "-root-gid", "0", "-root-mode", "755", "-mkfs-time", "0"]);
+    // x86's branch filter: programs a little smaller. (ARM64's needs a newer kernel to read it.)
+    if !crate::cross::arm() {
+        sqfstar.args(["-Xbcj", "x86"]);
+    }
     // sqfstar refuses -mkfs-time with SOURCE_DATE_EPOCH set.
     sqfstar.env_remove("SOURCE_DATE_EPOCH");
     sqfstar.arg(tree.join(ROOT)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -147,7 +154,7 @@ pub fn write(store: &Store, index: &crate::index::Index, built: &Built, sys_dir:
     let status = Command::new("cp").arg("-r").arg(format!("{}/.", live_esp.display())).arg(&tree).status().context("running cp")?;
     ensure!(status.success(), "copying the boot files");
     std::fs::create_dir_all(tree.join("boot/grub"))?;
-    let entries: Vec<String> = std::fs::read_dir(live_esp.join("loader/entries"))?.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect();
+    let entries: Vec<String> = std::fs::read_dir(live_esp.join("loader/entries"))?.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).filter(|e| !e.contains("\ndevicetree ")).collect();
     std::fs::write(tree.join("boot/grub/grub.cfg"), grub_menu(&entries))?;
     let esp_img = work.join("esp.img");
     let esp_size = (tree_size(&live_esp) + tree_size(&live_esp) / 8 + 8 * MIB).div_ceil(MIB) * MIB;
@@ -172,6 +179,40 @@ pub fn write(store: &Store, index: &crate::index::Index, built: &Built, sys_dir:
     image::run(x, "xorriso")?;
     crate::store::remove_tree(work)?;
     Ok(())
+}
+
+/// ARM laptops whose firmware's ACPI Linux can't use yet (Snapdragon X): an entry for each one
+/// the kernel has a device tree for, after the one for everything else, and the menu shown
+/// for a few seconds to pick it. (Without a tree they don't start.)
+fn laptop_entries(esp: &Path, kernel: &Path) -> Result<()> {
+    let Some(dir) = kernel.parent() else { return Ok(()) };
+    let laptops = super::devicetree::laptops(dir);
+    let first = esp.join(format!("loader/entries/{}-1.conf", image::BOOT_DIR));
+    let Ok(base) = std::fs::read_to_string(&first) else { return Ok(()) };
+    for (rel, model) in &laptops {
+        let to = esp.join(format!("{}/dtbs/{rel}", image::BOOT_DIR));
+        std::fs::create_dir_all(to.parent().unwrap())?;
+        std::fs::copy(dir.join("dtbs").join(rel), &to)?;
+        let stem = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".dtb");
+        std::fs::write(esp.join(format!("loader/entries/{}-1-{stem}.conf", image::BOOT_DIR)), laptop_entry(&base, model, rel))?;
+    }
+    if !laptops.is_empty() {
+        std::fs::write(esp.join("loader/loader.conf"), "timeout 8\neditor no\n")?;
+    }
+    Ok(())
+}
+
+fn laptop_entry(base: &str, model: &str, rel: &str) -> String {
+    let mut out: String = base
+        .lines()
+        .map(|l| match l {
+            l if l.starts_with("title ") => format!("title namiOS for {model}\n"),
+            l if l.starts_with("sort-key ") => "sort-key tray-laptop\n".to_string(),
+            l => format!("{l}\n"),
+        })
+        .collect();
+    out += &format!("devicetree /{}/dtbs/{rel}\n", image::BOOT_DIR);
+    out
 }
 
 /// Only Ventoy reads it; namiOS boots with systemd-boot.
@@ -209,6 +250,13 @@ mod tests {
     fn ventoy_reads_the_same_entry_as_grubs() {
         let e = "title namiOS (version 1)\nlinux /tray/1/kernel\ninitrd /tray/1/initrd\noptions tray.system=/s tray.live=LABEL=X quiet\n".to_string();
         assert_eq!(grub_menu(&[e]).lines().skip(2).collect::<Vec<_>>(), ["menuentry \"namiOS (version 1)\" {", "  linux /tray/1/kernel tray.system=/s tray.live=LABEL=X quiet", "  initrd /tray/1/initrd", "}"]);
+    }
+
+    #[test]
+    fn a_laptops_entry_has_its_device_tree() {
+        let base = "title namiOS (version 1)\nsort-key tray\nversion 1\nlinux /nami/1/kernel\ninitrd /nami/1/initrd\noptions tray.system=/s tray.live=LABEL=X quiet\n";
+        let e = laptop_entry(base, "Lenovo Yoga Slim 7x", "qcom/x1e80100-lenovo-yoga-slim7x.dtb");
+        assert_eq!(e, "title namiOS for Lenovo Yoga Slim 7x\nsort-key tray-laptop\nversion 1\nlinux /nami/1/kernel\ninitrd /nami/1/initrd\noptions tray.system=/s tray.live=LABEL=X quiet\ndevicetree /nami/dtbs/qcom/x1e80100-lenovo-yoga-slim7x.dtb\n");
     }
 
     #[test]

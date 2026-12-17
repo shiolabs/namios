@@ -60,12 +60,12 @@ fn dock_size_word(said: &str) -> &str {
 
 const PAGES: &[(Page, &str, &str)] = &[
     (Page::Discover, "Apps", "get apps app store install download programs software store shop find new tools applications"),
-    (Page::Installed, "Apps: Installed", "installed apps updates remove uninstall programs software mine yours me user"),
+    (Page::Installed, "Apps › Installed", "installed apps updates remove uninstall programs software mine yours me user"),
     (Page::YourSetup, "Your Setup", "settings files dotfiles shell variables aliases env gitconfig keep"),
     (Page::Projects, "Projects", "code development folder"),
     (Page::Sync, "Sync", "files other computer syncthing"),
-    (Page::Os(OsPage::Computer), "About this computer", "hardware disk storage space version"),
-    (Page::Apps, "Apps: System", "system apps everyone all users install remove programs software computer"),
+    (Page::Os(OsPage::Computer), "About This Computer", "hardware disk storage space version"),
+    (Page::Apps, "Apps › Installed › Everyone", "system apps everyone all users install remove programs software computer"),
     (Page::Os(OsPage::People), "People", "users accounts password login children parental"),
     (Page::Updates, "Updates", "software upgrade new version automatic install daily security"),
     (Page::Os(OsPage::Backups), "Backups", "restore save copy time machine go back earlier version"),
@@ -377,11 +377,11 @@ fn trackpad_gestures_in(user: &Value, mode: &str) -> Vec<(&'static str, String)>
         said.push((swipe(n, if floating { "sideways" } else { "updown" }), format!("Move between workspaces, with {way} windows.")));
     }
     for n in fingers.overview_in(floating) {
-        said.push((swipe(n, "up"), format!("Mission Control, with {way} windows. Swipe down to go back.")));
+        said.push((swipe(n, "up"), format!("All Windows, with {way} windows. Swipe down to go back.")));
     }
     if fingers.overview.is_some() && fingers.overview_in(floating).is_empty() {
         let why = if fingers.drag { "while three-finger drag is on" } else { "while workspaces use the same fingers" };
-        said.push(("Mission Control", format!("No swipe with {way} windows {why}. Use the keyboard or a hot corner.")));
+        said.push(("All Windows", format!("No swipe with {way} windows {why}. Use the keyboard or a hot corner.")));
     }
     if let Some(n) = fingers.columns_in(floating) {
         said.push((swipe(n, "sideways"), format!("Move between windows in the row, with {way} windows.")));
@@ -735,8 +735,9 @@ fn side_value(g: &Shell, part: Part) -> Option<String> {
     }
 }
 
-fn shown(_g: &Shell, _part: Part, desktop: bool) -> bool {
-    !desktop || setup::windows_switch().is_some()
+/// Plugins and Terminal only in Developer mode, as in the sidebar.
+fn shown(g: &Shell, part: Part, desktop: bool) -> bool {
+    (g.dev.on || !matches!(part, Part::Plugins | Part::Terminal)) && (!desktop || setup::windows_switch().is_some())
 }
 
 pub fn go(g: &mut Shell, part: Part, cx: &mut Context<Shell>) {
@@ -748,6 +749,10 @@ pub fn go(g: &mut Shell, part: Part, cx: &mut Context<Shell>) {
     g.os.settings.capturing = None;
     g.os.settings.removing = None;
     g.problem = None;
+    // An Undo is for the page it was made on, as when changing pages.
+    if !g.busy() {
+        g.undo = None;
+    }
     let place = at(&g.user, &["namios", "weather", "place"]).as_str().unwrap_or("").to_string();
     g.os.settings.weather_place.update(cx, |f, cx| f.set(cx, &place));
     // Show the page immediately with its last data; fresh data follows.
@@ -981,7 +986,12 @@ fn add_plugin(g: &mut Shell, cx: &mut Context<Shell>) {
         cx.notify();
         return;
     }
+    if g.os.settings.plugin_adding {
+        return;
+    }
     g.problem = None;
+    g.os.settings.plugin_adding = true;
+    cx.notify();
     cx.spawn(async move |this, cx| {
         let t = target.clone();
         let said = cx.background_executor().spawn(async move {
@@ -1002,6 +1012,7 @@ fn add_plugin(g: &mut Shell, cx: &mut Context<Shell>) {
             }
         }).await;
         let _ = this.update(cx, |this, cx| {
+            this.os.settings.plugin_adding = false;
             if said.is_none() {
                 this.os.settings.plugin_address.update(cx, |f, cx| f.set(cx, ""));
             }
@@ -1014,7 +1025,7 @@ fn add_plugin(g: &mut Shell, cx: &mut Context<Shell>) {
 }
 
 pub fn refresh(g: &Shell) -> Option<Part> {
-    (g.page == Page::Os(OsPage::Settings) && matches!(g.os.settings_part, Part::Network | Part::Bluetooth | Part::Phone | Part::Power | Part::Privacy | Part::Sound | Part::Displays | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts)).then_some(g.os.settings_part)
+    (g.page == Page::Os(OsPage::Settings) && matches!(g.os.settings_part, Part::Network | Part::Bluetooth | Part::Phone | Part::Power | Part::Privacy | Part::Sound | Part::Displays | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts | Part::Printers | Part::Startup | Part::DefaultApps | Part::Keyboard)).then_some(g.os.settings_part)
 }
 
 /// Used by tests/vm-quick.sh via `nami-gui-status`.
@@ -1160,6 +1171,8 @@ pub struct Live {
     wifi: Option<bool>,
     /// (name, signal, secured, in use).
     networks: Vec<(String, u32, bool, bool)>,
+    /// Networks that ask a name and password (802.1X).
+    enterprise: Vec<String>,
     known: Vec<String>,
     /// (connection name, NetworkManager state, port name).
     wired: Vec<(String, String, String)>,
@@ -1552,7 +1565,7 @@ fn level_control(target: &str, icon: (&'static str, &'static str), percent: u32,
 }
 
 pub(super) fn quiet_row(text: &str) -> Div {
-    div().flex().items_center().min_h(px(crate::look::shape::GROUP_ROW)).px(px(crate::look::shape::MODULE_INSET)).py(px(6.)).text_size(px(text::BODY)).text_color(rgb(color::muted())).child(text.to_string())
+    div().flex().items_center().min_h(px(crate::look::shape::GROUP_ROW)).px(px(crate::look::shape::MODULE_INSET)).py(px(6.)).text_size(px(text::BODY)).text_color(rgb(color::muted())).child(div().flex_1().min_w_0().child(text.to_string()))
 }
 
 /// Buttons name their action, never the current state.
@@ -1633,7 +1646,7 @@ fn has_battery() -> bool {
 fn waiting(g: &Shell, s: &Setting) -> bool {
     match (s.part, s.card) {
         (Part::Notifications, "Schedule") => s.label != "Turn on automatically" && at(&g.user, &["namios", "notifications", "quiet-hours", "on"]).as_bool() != Some(true),
-        (Part::Power, "Quiet Hours") => {
+        (Part::Power, "Processor Limit") => {
             let when = at(&g.user, &["namios", "power", "quiet", "when"]).as_str().unwrap_or("off");
             match s.label {
                 "Limit speed to" => when == "off",
@@ -1648,7 +1661,7 @@ fn waiting(g: &Shell, s: &Setting) -> bool {
 
 /// Lid and battery settings need a battery, trackpad settings a trackpad.
 fn applies(s: &Setting) -> bool {
-    (has_battery() || !(matches!(s.card, "On Battery" | "Lid" | "Low Battery") || s.label == "Battery percentage"))
+    (has_battery() || !(matches!(s.card, "On Battery" | "Lid" | "Low Battery") || s.label == "Battery percentage" || (s.card == "Live Activities" && s.label == "Charging")))
         && (!s.card.starts_with("Trackpad") || has_trackpad())
 }
 
@@ -1656,11 +1669,25 @@ use crate::wifi::fields;
 
 /// Asks again if the password was wrong.
 fn join_wifi(g: &mut Shell, network: String, password: Option<String>, cx: &mut Context<Shell>) {
+    join_wifi_as(g, network, password, None, cx)
+}
+
+/// `sign_in`: an 802.1X network's name and domain.
+fn join_wifi_as(g: &mut Shell, network: String, password: Option<String>, sign_in: Option<(String, String)>, cx: &mut Context<Shell>) {
     g.os.settings.wifi_joining = Some(network.clone());
     g.os.settings.wifi_said = None;
     cx.spawn(async move |this, cx| {
         let name = network.clone();
-        let (joined, live) = cx.background_executor().spawn(async move { (crate::wifi::join(&name, password.as_deref()), Live::read(Part::Network)) }).await;
+        let (joined, live) = cx
+            .background_executor()
+            .spawn(async move {
+                let joined = match (&sign_in, &password) {
+                    (Some((identity, domain)), Some(password)) => crate::wifi::join_enterprise(&name, &crate::wifi::SignIn { identity, password, domain: Some(domain.as_str()) }),
+                    _ => crate::wifi::join(&name, password.as_deref()),
+                };
+                (joined, Live::read(Part::Network))
+            })
+            .await;
         let again = this.update(cx, |this, cx| {
             this.os.settings.wifi_joining = None;
             let mut again = None;
@@ -1689,10 +1716,13 @@ fn join_wifi(g: &mut Shell, network: String, password: Option<String>, cx: &mut 
 
 fn join_asked(g: &mut Shell, network: String, cx: &mut Context<Shell>) {
     let password = g.os.settings.wifi_password.read(cx).content.to_string();
-    if !password.is_empty() {
+    let enterprise = g.os.settings.live.enterprise.contains(&network);
+    let identity = g.os.settings.wifi_identity.read(cx).content.trim().to_string();
+    if !password.is_empty() && (!enterprise || !identity.is_empty()) {
         g.os.settings.asking = None;
         g.os.settings.wifi_password.update(cx, |f, cx| f.set(cx, ""));
-        join_wifi(g, network, Some(password), cx);
+        let sign_in = enterprise.then(|| (identity, g.os.settings.wifi_domain.read(cx).content.trim().to_string()));
+        join_wifi_as(g, network, Some(password), sign_in, cx);
     }
 }
 
@@ -1860,6 +1890,9 @@ impl Live {
                         if f.len() >= 4 && !f[1].is_empty() && !seen.contains(&f[1]) {
                             seen.push(f[1].clone());
                             live.networks.push((f[1].clone(), f[2].parse().unwrap_or(0), !f[3].is_empty(), f[0] == "*"));
+                            if crate::wifi::enterprise(&f[3]) {
+                                live.enterprise.push(f[1].clone());
+                            }
                         }
                     }
                 }
@@ -2106,6 +2139,9 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             let (wifi, networks, known, wired, vpns) = (live.wifi, live.networks.clone(), live.known.clone(), live.wired.clone(), live.vpns.clone());
             let asking = g.os.settings.asking.clone();
             let field = g.os.settings.wifi_password.clone();
+            let (identity, domain) = (g.os.settings.wifi_identity.clone(), g.os.settings.wifi_domain.clone());
+            let enterprise = live.enterprise.clone();
+            let unchecked = domain.read(cx).content.trim().is_empty();
             let wifi_card = wifi.filter(|_| !live.networking_off).map(|on| {
                 let toggle = said_switch(switch("wifi-on".into(), on), "Wi-Fi", on).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                     this.os.settings.live.wifi = Some(!on);
@@ -2135,7 +2171,8 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                             } else if secured && !is_known {
                                 this.os.settings.asking = Some(target.clone());
                                 this.os.settings.wifi_password.update(cx, |f, cx| f.set(cx, ""));
-                                let handle = gpui::Focusable::focus_handle(this.os.settings.wifi_password.read(cx), cx);
+                                let first = if this.os.settings.live.enterprise.contains(&target) { &this.os.settings.wifi_identity } else { &this.os.settings.wifi_password };
+                                let handle = gpui::Focusable::focus_handle(first.read(cx), cx);
                                 window.focus(&handle, cx);
                             } else {
                                 this.os.settings.asking = None;
@@ -2161,7 +2198,13 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                                 this.os.settings.asking = None;
                                 cx.notify();
                             }));
-                            rows.push(crate::look::group_row(last).on_key_down(enter).child(div().flex_1().child(field.clone())).child(div().flex().flex_none().gap(px(6.)).child(cancel).child(join)));
+                            if enterprise.contains(&name) {
+                                // 802.1X: a name, the password, and the domain whose certificate is trusted.
+                                let fields = div().flex_1().flex().flex_col().gap(px(6.)).child(identity.clone()).child(field.clone()).child(domain.clone()).when(unchecked, |d| d.child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(crate::wifi::UNCHECKED)));
+                                rows.push(crate::look::group_row(last).on_key_down(enter).py(px(8.)).items_start().child(fields).child(div().flex().flex_none().gap(px(6.)).child(cancel).child(join)));
+                            } else {
+                                rows.push(crate::look::group_row(last).on_key_down(enter).child(div().flex_1().child(field.clone())).child(div().flex().flex_none().gap(px(6.)).child(cancel).child(join)));
+                            }
                         }
                     }
                 }
@@ -2401,7 +2444,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 let asking = removing.as_deref() == Some(id.as_str());
                 let remove = plugin.own.then(|| {
                     let (id, dir, list) = (id.clone(), plugin.dir.clone(), on.clone());
-                    pill(ElementId::Name(format!("plugin-remove-{id}").into()), if asking { "Confirm Remove" } else { "Remove" }, asking).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
+                    pill(ElementId::Name(format!("plugin-remove-{id}").into()), "Remove", asking).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                         if this.os.settings.removing.as_deref() == Some(id.as_str()) {
                             this.os.settings.removing = None;
                             this.problem = std::fs::remove_dir_all(&dir).err().map(|e| crate::Problem::of("Couldn't remove the plugin.", format!("{}: {e}", dir.display())));
@@ -2419,7 +2462,8 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 row(&plugin.name, &plugin.about, div().flex().items_center().gap(px(8.)).children(remove).child(toggle).into_any_element(), i + 1 == n)
             }).collect();
             let field = g.os.settings.plugin_address.clone();
-            let add = pill("plugin-add".into(), "Add", false).stop(cx).on_click(cx.listener(|this, _, _, cx| add_plugin(this, cx)));
+            let adding = g.os.settings.plugin_adding;
+            let add = pill("plugin-add".into(), if adding { "Adding…" } else { "Add" }, false).when(!adding, |b| b.stop(cx).on_click(cx.listener(|this, _, _, cx| add_plugin(this, cx))));
             let folder = crate::plugin_files::own_folder().display().to_string();
             body.when(!rows.is_empty(), |d| d.child(card("", rows)))
                 .child(card("Add a Plugin", vec![
@@ -2552,7 +2596,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .child(card("Keyboard Navigation", vec![
                     said("Settings and panels", "Tab and Shift+Tab move the focus. Enter or Space activates the focused item. Esc closes a panel.", false),
                     said("Super+A, Super+N, Super+Shift+C", "Open Control Center, notifications and the calendar. The Left and Right arrows adjust a slider or change the month.", false),
-                    said("Super+Space, Super+Comma, Super+Shift+M", "Open Find, Settings and the desktop menu. Super+Shift+/ shows all shortcuts.", true),
+                    said("Super+Space, Super+Comma, Super+Shift+M", "Open Search, Settings and the desktop menu. Super+Shift+/ shows all shortcuts.", true),
                 ]))
         }
         Part::Notifications => {
@@ -2728,27 +2772,27 @@ mod tests {
         let plain = user(r#"{"namios": {}}"#);
         assert_eq!(what(trackpad_gestures_in(&plain, "floating")), [
             "Three fingers, left or right: Move between workspaces, with Floating windows.",
-            "Three fingers, up: Mission Control, with Floating windows. Swipe down to go back.",
-            "Four fingers, up: Mission Control, with Floating windows. Swipe down to go back.",
+            "Three fingers, up: All Windows, with Floating windows. Swipe down to go back.",
+            "Four fingers, up: All Windows, with Floating windows. Swipe down to go back.",
             "Four fingers, left or right: Move between windows in the row, with Floating windows.",
             "Two fingers, any way: Scroll.",
         ]);
         assert_eq!(what(trackpad_gestures_in(&plain, "scrolling")), [
             "Three fingers, up or down: Move between workspaces, with Scrolling windows.",
-            "Four fingers, up: Mission Control, with Scrolling windows. Swipe down to go back.",
+            "Four fingers, up: All Windows, with Scrolling windows. Swipe down to go back.",
             "Three fingers, left or right: Move between windows in the row, with Scrolling windows.",
             "Two fingers, any way: Scroll.",
         ]);
-        // Three-finger swipes move to four; Mission Control has no swipe in Tiling.
+        // Three-finger swipes move to four; All Windows has no swipe in Tiling.
         let drag = user(r#"{"namios": {"trackpad": {"three-finger-drag": true}}}"#);
         assert_eq!(what(trackpad_gestures_in(&drag, "floating")), [
             "Four fingers, left or right: Move between workspaces, with Floating windows.",
-            "Four fingers, up: Mission Control, with Floating windows. Swipe down to go back.",
+            "Four fingers, up: All Windows, with Floating windows. Swipe down to go back.",
             "Two fingers, any way: Scroll.",
         ]);
         assert_eq!(what(trackpad_gestures_in(&drag, "tiling")), [
             "Four fingers, up or down: Move between workspaces, with Tiling windows.",
-            "Mission Control: No swipe with Tiling windows while three-finger drag is on. Use the keyboard or a hot corner.",
+            "All Windows: No swipe with Tiling windows while three-finger drag is on. Use the keyboard or a hot corner.",
             "Four fingers, left or right: Move between windows in the row, with Tiling windows.",
             "Two fingers, any way: Scroll.",
         ]);

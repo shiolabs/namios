@@ -66,14 +66,20 @@ settings:
     first-run: false
 login:
   # Password only, so it never waits on a fingerprint reader; the finger is a separate
-  # stack, used once one is enrolled (fprintd).
-  namios-lock: password
+  # stack, used once one is enrolled (fprintd). Not the keyring: it's open since login, and
+  # each wrong password typed here was tried on it too ("couldn't initialize slot").
+  namios-lock: |
+    auth required /run/current-system/sw/lib/security/pam_unix.so nullok
+    account required /run/current-system/sw/lib/security/pam_unix.so
   namios-lock-finger: |
     auth required /run/current-system/sw/lib/security/pam_fprintd.so max-tries=3 timeout=30
     account required /run/current-system/sw/lib/security/pam_unix.so
   # No nullok: an account without a password is never let in from the network. wayvnc runs
-  # as the person, so pam_unix can check only their own password (unix_chkpwd).
+  # as the person, so pam_unix can check only their own password (unix_chkpwd). Each wrong
+  # password waits 4 seconds: guessing from the network is slow. (No faillock: as the person
+  # it can't keep its count.)
   wayvnc: |
+    auth optional /run/current-system/sw/lib/security/pam_faildelay.so delay=4000000
     auth required /run/current-system/sw/lib/security/pam_unix.so
     account required /run/current-system/sw/lib/security/pam_unix.so
 services:
@@ -145,7 +151,7 @@ files:
   /etc/nami-os/share/applications/nami-gui-other-linux.desktop: |
     [Desktop Entry]
     Type=Application
-    Name=nami (as on Other Distributions)
+    Name=nami on Other Distributions
     Exec=nami-gui --as-other-linux
     Icon=nami-gui
     NoDisplay=true
@@ -483,8 +489,9 @@ files:
     window-rule {
         match app-id="^nami-welcome$"
         open-floating true
-        default-column-width { fixed 720; }
-        default-window-height { fixed 540; }
+        // Its own size and least size (namios/gui/mod.rs): smaller would cut its pages off.
+        default-column-width { fixed 760; }
+        default-window-height { fixed 580; }
     }
     window-rule {
         match app-id="^nami-whats-new$"
@@ -499,7 +506,7 @@ files:
         Mod+Shift+Slash hotkey-overlay-title="Keyboard shortcuts" { spawn "/run/current-system/sw/bin/nami-desktop" "keys"; }
 
         // The desktop
-        Mod+Space hotkey-overlay-title="Find apps, files, settings, sums" { spawn "/run/current-system/sw/bin/nami-desktop" "launcher"; }
+        Mod+Space hotkey-overlay-title="Search apps, files, settings and commands" { spawn "/run/current-system/sw/bin/nami-desktop" "launcher"; }
         Mod+D { spawn "/run/current-system/sw/bin/nami-desktop" "launcher"; }
         // App grid over the screen; also on its dedicated key.
         Mod+Shift+A hotkey-overlay-title="All Apps" { spawn "/run/current-system/sw/bin/nami-desktop" "all-apps"; }
@@ -508,7 +515,7 @@ files:
         Mod+N hotkey-overlay-title="Notifications" { spawn "/run/current-system/sw/bin/nami-desktop" "notifications"; }
         Mod+Shift+N hotkey-overlay-title="Do Not Disturb: on or off" { spawn "/run/current-system/sw/bin/nami-desktop" "focus"; }
         Mod+Comma hotkey-overlay-title="Settings" { spawn "/run/current-system/sw/bin/nami-desktop" "settings"; }
-        Mod+A hotkey-overlay-title="Control center" { spawn "/run/current-system/sw/bin/nami-desktop" "controls"; }
+        Mod+A hotkey-overlay-title="Control Center" { spawn "/run/current-system/sw/bin/nami-desktop" "controls"; }
         Mod+Shift+C hotkey-overlay-title="Calendar" { spawn "/run/current-system/sw/bin/nami-desktop" "calendar"; }
         Mod+Shift+M hotkey-overlay-title="The desktop's menu" { spawn "/run/current-system/sw/bin/nami-desktop" "desktop-menu"; }
         // Keyboard focus to the bar: arrows move, Enter opens.
@@ -633,12 +640,12 @@ files:
 
         // Screenshots: copied, saved in Pictures/Screenshots, previewed in a corner.
         // Super+Shift+3 screen, 4 area, 5 tools; R records.
-        Print hotkey-overlay-title="Screenshot of an area" { screenshot show-pointer=false; }
-        Mod+Shift+3 hotkey-overlay-title="Screenshot of the screen" { screenshot-screen show-pointer=false; }
-        Mod+Shift+4 hotkey-overlay-title="Screenshot of an area" { screenshot show-pointer=false; }
-        Mod+Shift+W hotkey-overlay-title="Screenshot of the window" { screenshot-window; }
-        Mod+Shift+5 hotkey-overlay-title="Screenshot and recording tools" { spawn "/run/current-system/sw/bin/nami-desktop" "capture"; }
-        Mod+Shift+R hotkey-overlay-title="Record the screen, or stop" { spawn "/run/current-system/sw/bin/nami-desktop" "record"; }
+        Print hotkey-overlay-title="Screenshot of selected area" { screenshot show-pointer=false; }
+        Mod+Shift+3 hotkey-overlay-title="Screenshot of entire screen" { screenshot-screen show-pointer=false; }
+        Mod+Shift+4 hotkey-overlay-title="Screenshot of selected area" { screenshot show-pointer=false; }
+        Mod+Shift+W hotkey-overlay-title="Screenshot of window" { screenshot-window; }
+        Mod+Shift+5 hotkey-overlay-title="Screenshot and recording options" { spawn "/run/current-system/sw/bin/nami-desktop" "capture"; }
+        Mod+Shift+R hotkey-overlay-title="Start or stop screen recording" { spawn "/run/current-system/sw/bin/nami-desktop" "record"; }
         Mod+Shift+S { screenshot show-pointer=false; }
         Shift+Print { screenshot-screen show-pointer=false; }
         Ctrl+Print { screenshot-screen show-pointer=false; }
@@ -704,7 +711,7 @@ files:
         // namiOS panels: Super+Alt with their usual letter.
         Mod+Alt+Space hotkey-overlay-title="All Apps" { spawn "/run/current-system/sw/bin/nami-desktop" "all-apps"; }
         Mod+Ctrl+Space hotkey-overlay-title="Emoji and symbols" { spawn "/run/current-system/sw/bin/nami-desktop" "emoji"; }
-        Mod+Alt+A hotkey-overlay-title="Control center" { spawn "/run/current-system/sw/bin/nami-desktop" "controls"; }
+        Mod+Alt+A hotkey-overlay-title="Control Center" { spawn "/run/current-system/sw/bin/nami-desktop" "controls"; }
         Mod+Alt+V hotkey-overlay-title="What you've copied" { spawn "/run/current-system/sw/bin/nami-desktop" "clipboard"; }
         Mod+Alt+N hotkey-overlay-title="Notifications" { spawn "/run/current-system/sw/bin/nami-desktop" "notifications"; }
         Mod+Alt+Shift+N hotkey-overlay-title="Do Not Disturb: on or off" { spawn "/run/current-system/sw/bin/nami-desktop" "focus"; }
@@ -717,7 +724,7 @@ files:
         Mod+Alt+T hotkey-overlay-title="Open a terminal" { spawn "ghostty"; }
         Mod+Alt+E hotkey-overlay-title="Open Files" { spawn "nautilus"; }
         Mod+Alt+B hotkey-overlay-title="Open Firefox" { spawn "firefox"; }
-        Mod+Alt+R hotkey-overlay-title="Record the screen, or stop" { spawn "/run/current-system/sw/bin/nami-desktop" "record"; }
+        Mod+Alt+R hotkey-overlay-title="Start or stop screen recording" { spawn "/run/current-system/sw/bin/nami-desktop" "record"; }
         Mod+Alt+Escape hotkey-overlay-title="System Monitor" { spawn "/run/current-system/sw/bin/nami-desktop" "processes"; }
         Mod+Alt+F hotkey-overlay-title="Zoom the window, and back" { maximize-window-to-edges; }
 
@@ -909,20 +916,21 @@ files:
     # libadwaita colours: a line at the top, their own styles kept below.
     f=$HOME/.config/gtk-4.0/gtk.css
     mkdir -p "${f%/*}"
-    if ! grep -q namios/gtk-colors.css "$f" 2>/dev/null; then
+    # A gtk.css linked from their home/ (dotfiles) is theirs: never written through.
+    if [ ! -L "$f" ] && ! grep -q namios/gtk-colors.css "$f" 2>/dev/null; then
       { echo '@import url("/etc/namios/gtk-colors.css"); /* namiOS colours */'; [ ! -e "$f" ] || cat "$f"; } > "$f.new.$$"
       cat "$f.new.$$" > "$f"
       rm -f "$f.new.$$"
     fi
     # The Settings theme over those (written by nami-desktop).
-    if ! grep -q nami-theme.css "$f"; then
+    if [ ! -L "$f" ] && ! grep -q nami-theme.css "$f"; then
       { head -1 "$f"; echo '@import url("nami-theme.css"); /* the theme in Settings */'; tail -n +2 "$f"; } > "$f.new.$$"
       cat "$f.new.$$" > "$f"
       rm -f "$f.new.$$"
     fi
     f=$HOME/.config/gtk-3.0/gtk.css
     mkdir -p "${f%/*}"
-    if ! grep -q nami-theme.css "$f" 2>/dev/null; then
+    if [ ! -L "$f" ] && ! grep -q nami-theme.css "$f" 2>/dev/null; then
       { echo '@import url("nami-theme.css"); /* the theme in Settings */'; [ ! -e "$f" ] || cat "$f"; } > "$f.new.$$"
       cat "$f.new.$$" > "$f"
       rm -f "$f.new.$$"
@@ -979,8 +987,8 @@ files:
     PartOf=graphical-session.target
     ConditionUser=!@system
     ConditionPathExists=!%h/.local/state/nami/welcomed
+    # The welcome marks itself seen once it opens, so a failed start shows it again.
     [Service]
-    ExecStartPre=/run/current-system/sw/bin/sh -c 'mkdir -p %h/.local/state/nami && touch %h/.local/state/nami/welcomed'
     ExecStart=/run/current-system/sw/bin/sh /etc/namios/open-focused nami-gui --welcome --first-login
     KillMode=process
     [Install]
@@ -1016,20 +1024,21 @@ files:
     [Login]
     InhibitDelayMaxSec=10
   # Screen Sharing over VNC, per person: Settings enables the unit while the switch is on.
-  # Nothing listens otherwise; the firewall opens the port only while it runs (below).
-  /etc/systemd/system/nami-screen-sharing-port.service: |
+  # Nothing listens otherwise; the firewall opens the port only while it runs (below). One per
+  # person (@login), so one person stopping never closes another's.
+  /etc/systemd/system/nami-screen-sharing-port@.service: |
     [Unit]
-    Description=Screen Sharing: its port let through the firewall
+    Description=Screen Sharing: its port let through the firewall, for %i
     After=firewall.service
     [Service]
     Type=oneshot
     RemainAfterExit=yes
-    ExecStart=/run/current-system/sw/bin/sh -c 'mkdir -p /run/firewall/allow.d && printf "[allow]\nScreen Sharing = tcp 5900\n" > /run/firewall/allow.d/screen-sharing.conf && systemctl try-reload-or-restart firewall.service'
-    ExecStop=/run/current-system/sw/bin/sh -c 'rm -f /run/firewall/allow.d/screen-sharing.conf; systemctl try-reload-or-restart firewall.service'
-  # Allowed for the person at the computer.
+    ExecStart=/run/current-system/sw/bin/sh -c 'mkdir -p /run/firewall/allow.d && printf "[allow]\nScreen Sharing = tcp 5900\n" > /run/firewall/allow.d/screen-sharing-%i.conf && systemctl try-reload-or-restart firewall.service'
+    ExecStop=/run/current-system/sw/bin/sh -c 'rm -f /run/firewall/allow.d/screen-sharing-%i.conf; systemctl try-reload-or-restart firewall.service'
+  # Allowed for the person at the computer, their own only.
   /etc/polkit-1/rules.d/20-namios-screen-sharing.rules: |
     polkit.addRule(function(action, subject) {
-      if (action.id == "org.freedesktop.systemd1.manage-units" && action.lookup("unit") == "nami-screen-sharing-port.service") {
+      if (action.id == "org.freedesktop.systemd1.manage-units" && action.lookup("unit") == "nami-screen-sharing-port@" + subject.user + ".service") {
         var verb = action.lookup("verb");
         if ((verb == "start" || verb == "stop") && subject.local && subject.active) {
           return polkit.Result.YES;
@@ -1059,7 +1068,12 @@ files:
       # Never without a password: anyone on the network could sign in.
       if printf '' | /run/wrappers/bin/unix_chkpwd "$(id -un)" nullok 2>/dev/null; then
         echo "Screen Sharing needs a password for $(id -un): give your account one first." >&2
-        exit 1
+        exit 3
+      fi
+      # One person shares at a time: 5900 taken is said, not tried again (exit 3: no restart).
+      if ss -Hltn 'sport = :5900' 2>/dev/null | grep -q .; then
+        echo "Screen Sharing is on for someone else on this computer." >&2
+        exit 3
       fi
       umask 077
       mkdir -p "$dir"
@@ -1101,14 +1115,17 @@ files:
     PartOf=graphical-session.target
     After=graphical-session.target
     ConditionUser=!@system
-    StartLimitIntervalSec=0
+    # A few tries, then it stays stopped: never a loop of starts.
+    StartLimitIntervalSec=120
+    StartLimitBurst=5
     [Service]
-    ExecStartPre=-/run/current-system/sw/bin/systemctl start --no-ask-password nami-screen-sharing-port.service
+    ExecStartPre=-/run/current-system/sw/bin/systemctl start --no-ask-password nami-screen-sharing-port@%u.service
     ExecStart=/etc/namios/screen-sharing
     ExecStopPost=/run/current-system/sw/bin/rm -f %t/nami-screen-sharing
-    ExecStopPost=-/run/current-system/sw/bin/systemctl stop --no-ask-password nami-screen-sharing-port.service
-    # wayvnc exits cleanly when its screen goes away.
+    ExecStopPost=-/run/current-system/sw/bin/systemctl stop --no-ask-password nami-screen-sharing-port@%u.service
+    # wayvnc exits cleanly when its screen goes away; 3: no password, or someone else shares.
     Restart=always
+    RestartPreventExitStatus=3
     RestartSec=5
     [Install]
     WantedBy=graphical-session.target
@@ -1121,29 +1138,31 @@ files:
     PartOf=graphical-session.target
     After=graphical-session.target
     ConditionUser=!@system
+    StartLimitIntervalSec=120
+    StartLimitBurst=5
     [Service]
-    ExecStartPre=-/run/current-system/sw/bin/systemctl start --no-ask-password nami-receiving-port.service
+    ExecStartPre=-/run/current-system/sw/bin/systemctl start --no-ask-password nami-receiving-port@%u.service
     ExecStart=/run/current-system/sw/bin/nami-desktop receive
-    ExecStopPost=-/run/current-system/sw/bin/systemctl stop --no-ask-password nami-receiving-port.service
+    ExecStopPost=-/run/current-system/sw/bin/systemctl stop --no-ask-password nami-receiving-port@%u.service
     Restart=on-failure
     RestartSec=5
     [Install]
     WantedBy=graphical-session.target
   # LocalSend's port (TCP and UDP 53317) open while started: a file in /run/firewall/allow.d
-  # (gone at reboot), then the firewall reloaded.
-  /etc/systemd/system/nami-receiving-port.service: |
+  # (gone at reboot), then the firewall reloaded. One per person (@login), as Screen Sharing's.
+  /etc/systemd/system/nami-receiving-port@.service: |
     [Unit]
-    Description=Receiving: LocalSend's port let through the firewall
+    Description=Receiving: LocalSend's port let through the firewall, for %i
     After=firewall.service
     [Service]
     Type=oneshot
     RemainAfterExit=yes
-    ExecStart=/run/current-system/sw/bin/sh -c 'mkdir -p /run/firewall/allow.d && printf "[allow]\nReceiving = tcp 53317\nReceiving = udp 53317\n" > /run/firewall/allow.d/receiving.conf && systemctl try-reload-or-restart firewall.service'
-    ExecStop=/run/current-system/sw/bin/sh -c 'rm -f /run/firewall/allow.d/receiving.conf; systemctl try-reload-or-restart firewall.service'
-  # Allowed for the person at the computer.
+    ExecStart=/run/current-system/sw/bin/sh -c 'mkdir -p /run/firewall/allow.d && printf "[allow]\nReceiving = tcp 53317\nReceiving = udp 53317\n" > /run/firewall/allow.d/receiving-%i.conf && systemctl try-reload-or-restart firewall.service'
+    ExecStop=/run/current-system/sw/bin/sh -c 'rm -f /run/firewall/allow.d/receiving-%i.conf; systemctl try-reload-or-restart firewall.service'
+  # Allowed for the person at the computer, their own only.
   /etc/polkit-1/rules.d/20-namios-receiving.rules: |
     polkit.addRule(function(action, subject) {
-      if (action.id == "org.freedesktop.systemd1.manage-units" && action.lookup("unit") == "nami-receiving-port.service") {
+      if (action.id == "org.freedesktop.systemd1.manage-units" && action.lookup("unit") == "nami-receiving-port@" + subject.user + ".service") {
         var verb = action.lookup("verb");
         if ((verb == "start" || verb == "stop") && subject.local && subject.active) {
           return polkit.Result.YES;
@@ -1219,9 +1238,13 @@ files:
   /etc/systemd/system/namios-timezone.timer: |
     [Unit]
     Description=Looking for the time zone now and then, if it's found by itself
+    # By the clock, not since its last run: a run its flag skipped never re-armed that, and a
+    # laptop that travelled asleep looks again once it wakes (Persistent).
     [Timer]
     OnBootSec=1min
-    OnUnitActiveSec=3h
+    OnCalendar=00/3:00
+    Persistent=true
+    RandomizedDelaySec=5min
     [Install]
     WantedBy=timers.target
   /etc/namios/timezone-auto:

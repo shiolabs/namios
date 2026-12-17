@@ -110,7 +110,7 @@ pub(crate) fn plain_name(comm: &str, command: &str) -> String {
     let comm = comm.trim_start_matches('.');
     let base = command.split(['\0', ' ']).next().unwrap_or("").rsplit('/').next().unwrap_or("").trim_start_matches('.').trim_end_matches(':');
     // comm is truncated at 15 chars.
-    let name = if cut && base.len() > 3 && comm.starts_with(&base[..4]) { base } else { comm };
+    let name = if cut && base.get(..4).is_some_and(|b| comm.starts_with(b)) { base } else { comm };
     name.trim_end_matches("-wrapped").trim_end_matches("-wrappe").to_string()
 }
 
@@ -729,8 +729,8 @@ impl Monitor {
                 .border_color(rgb(color::line()))
                 .child(div().flex().flex_col().flex_1().min_w_0().child(div().font_weight(FontWeight::MEDIUM).child(crate::tip::cut(g.name.clone()))).child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(crate::tip::cut(if many { format!("{} processes", g.pids.len()) } else { if g.line.is_empty() { format!("Process {}, owned by {}", g.pids.first().copied().unwrap_or(0), g.user) } else { g.line.clone() } }))))
                 .when(g.mine, |d| {
-                    d.child(button("end", if asking == Some(libc::SIGTERM) { "End Process?".to_string() } else { "End".to_string() }, asking == Some(libc::SIGTERM), libc::SIGTERM, cx))
-                        .child(button("force", if asking == Some(libc::SIGKILL) { "Force End?".to_string() } else { "Force End".to_string() }, asking == Some(libc::SIGKILL), libc::SIGKILL, cx))
+                    d.child(button("end", if asking == Some(libc::SIGTERM) { "Quit Process?".to_string() } else { "Quit".to_string() }, asking == Some(libc::SIGTERM), libc::SIGTERM, cx))
+                        .child(button("force", if asking == Some(libc::SIGKILL) { "Force Quit?".to_string() } else { "Force Quit".to_string() }, asking == Some(libc::SIGKILL), libc::SIGKILL, cx))
                 })
                 .when(!g.mine, |d| d.child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(format!("Owned by {}. Can't be ended here.", g.user))))
         });

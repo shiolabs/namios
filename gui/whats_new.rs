@@ -63,6 +63,8 @@ pub fn command(args: &[String]) -> bool {
         return false;
     }
     let Some((version, notes)) = notes() else { std::process::exit(1) };
+    // Notes for nami alone (no namiOS part) aren't shown here.
+    let notes = notes.filter(|n| !sections(n).is_empty());
     let read = |p: std::path::PathBuf| std::fs::read_to_string(p).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     let seen = read(seen_file());
     let started = read("/run/nami-update/started".into());
@@ -90,8 +92,8 @@ pub enum Line {
     Point(String),
 }
 
-/// Intro first, then `## namiOS: …` sections (prefix stripped), then the rest. `**` and
-/// backticks stripped; Markdown isn't rendered.
+/// Intro first, then the `## namiOS` and `## namiOS: …` sections (prefix stripped); nami's own
+/// sections are left out. `**` and backticks stripped; Markdown isn't rendered.
 pub fn sections(notes: &str) -> Vec<Section> {
     let plain = |t: &str| t.replace("**", "").replace('`', "");
     let mut all: Vec<Section> = vec![Section { heading: None, lines: Vec::new() }];
@@ -109,7 +111,7 @@ pub fn sections(notes: &str) -> Vec<Section> {
     all.retain(|s| !s.lines.is_empty());
     let ours = |s: &Section| s.heading.as_deref().is_some_and(|h| h.starts_with("namiOS"));
     let (first, rest): (Vec<Section>, Vec<Section>) = all.into_iter().partition(|s| s.heading.is_none());
-    let (mut namios, others): (Vec<Section>, Vec<Section>) = rest.into_iter().partition(ours);
+    let mut namios: Vec<Section> = rest.into_iter().filter(ours).collect();
     for s in &mut namios {
         if let Some(h) = s.heading.as_mut() {
             if let Some(after) = h.strip_prefix("namiOS:").map(str::trim).filter(|a| !a.is_empty()) {
@@ -117,25 +119,39 @@ pub fn sections(notes: &str) -> Vec<Section> {
                 *h = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
             }
         }
+        // A plain "namiOS" heading says nothing in namiOS's own window.
+        if s.heading.as_deref().map(str::trim) == Some("namiOS") {
+            s.heading = None;
+        }
     }
-    first.into_iter().chain(namios).chain(others).collect()
+    first.into_iter().chain(namios).collect()
 }
 
 pub struct WhatsNew {
     version: String,
     sections: Vec<Section>,
+    /// The notes come from `nami self-update --notes`, read off the UI thread.
+    loading: bool,
     focus: FocusHandle,
 }
 
 impl WhatsNew {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (version, notes) = notes().unwrap_or_default();
-        // Mark seen up front, so it isn't shown again however it's closed.
-        if !version.is_empty() {
-            remember(&version);
-        }
-        let sections = sections(notes.as_deref().unwrap_or(""));
-        WhatsNew { version, sections, focus: cx.focus_handle() }
+        cx.spawn(async move |this, cx| {
+            let (version, notes) = cx.background_executor().spawn(async { notes().unwrap_or_default() }).await;
+            // Mark seen up front, so it isn't shown again however it's closed.
+            if !version.is_empty() {
+                remember(&version);
+            }
+            let _ = this.update(cx, |w, cx| {
+                w.sections = sections(notes.as_deref().unwrap_or(""));
+                w.version = version;
+                w.loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        WhatsNew { version: String::new(), sections: Vec::new(), loading: true, focus: cx.focus_handle() }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -163,7 +179,9 @@ fn line(l: &Line) -> Div {
 impl Render for WhatsNew {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body = div().flex().flex_col().gap(px(20.)).px(px(36.)).pb(px(24.));
-        if self.sections.is_empty() {
+        if self.loading {
+            body = body.child(crate::motion::looking("whats-new-looking", "Loading…"));
+        } else if self.sections.is_empty() {
             body = body.child(div().text_size(px(text::BODY)).text_color(rgb(color::muted())).child("This version came without release notes."));
         }
         for (i, s) in self.sections.iter().enumerate() {
@@ -237,11 +255,14 @@ mod tests {
         let notes = "namiOS has a new look.\n\n## Installing\n- On Fedora **Atomic**.\n\n## namiOS: the menu bar\n- The menu bar is clear.\n- Right-click the `Dock`.\n\n## namiOS: Settings\nCalmer.\n";
         let s = sections(notes);
         let heads: Vec<Option<&str>> = s.iter().map(|s| s.heading.as_deref()).collect();
-        assert_eq!(heads, vec![None, Some("The menu bar"), Some("Settings"), Some("Installing")]);
+        // nami's own section (Installing) is left out.
+        assert_eq!(heads, vec![None, Some("The menu bar"), Some("Settings")]);
         assert_eq!(s[0].lines, vec![Line::Said("namiOS has a new look.".into())]);
         assert_eq!(s[1].lines, vec![Line::Point("The menu bar is clear.".into()), Line::Point("Right-click the Dock.".into())]);
-        assert_eq!(s[3].lines, vec![Line::Point("On Fedora Atomic.".into())]);
         assert_eq!(sections(""), vec![]);
+        let s = sections("Intro.\n\n## namiOS\n- One.\n\n## nami\n- CLI.\n");
+        assert_eq!(s.iter().map(|s| s.heading.clone()).collect::<Vec<_>>(), vec![None, None]);
+        assert_eq!(s[1].lines, vec![Line::Point("One.".into())]);
     }
 
     #[test]

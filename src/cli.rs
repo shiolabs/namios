@@ -66,6 +66,9 @@ pub(crate) enum OsCommand {
         /// The new computer's passwords (for whoever has none) from stdin: a login:password line each
         #[arg(long)]
         password_stdin: bool,
+        /// The kind of computer it's for: x86_64 or aarch64 (ARM). This computer's if not said
+        #[arg(long, value_name = "ARCH")]
+        arch: Option<String>,
     },
     /// Install this namiOS computer onto a disk
     ///
@@ -311,8 +314,8 @@ pub(crate) fn run(root: &Path, m: &clap::ArgMatches) -> Result<()> {
         }
         // Runs as the caller; missing paths come into the store through the daemon.
         OsCommand::Usb { list: true, json, .. } => super::list_sticks(json),
-        OsCommand::Usb { config, to, out, yes, system_only, json, password_stdin, for_anyone, .. } => super::cmd::usb(root, config, to, out, yes, system_only, json, password_stdin, for_anyone, false),
-        OsCommand::Iso { config, out, json, password_stdin } => super::cmd::usb(root, Some(config), None, Some(out), true, None, json, password_stdin, false, true),
+        OsCommand::Usb { config, to, out, yes, system_only, json, password_stdin, for_anyone, .. } => super::cmd::usb(root, config, to, out, yes, system_only, json, password_stdin, for_anyone, false, None),
+        OsCommand::Iso { config, out, json, password_stdin, arch } => super::cmd::usb(root, Some(config), None, Some(out), true, None, json, password_stdin, false, true, arch),
         OsCommand::UsbWrite { image, device, yes, json } => super::cmd::usb_write(image, device, yes, json),
         OsCommand::InstallTo { list: true, .. } => super::install_list(),
         OsCommand::InstallTo { disk, yes, encrypt, next_to_windows, whole_disk, size, json, password_stdin, person_stdin, seed, .. } => super::cmd::install_to(disk, yes, encrypt, next_to_windows, whole_disk, size, json, password_stdin, super::FirstStart { person: person_stdin, seed }),

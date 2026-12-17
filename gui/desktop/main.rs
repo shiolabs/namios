@@ -528,7 +528,11 @@ fn main() {
                         Ok(now) => {
                             let _ = cx.update(|cx| apply(&watching, now, false, cx));
                         }
-                        Err(e) => system::say("Your settings file has an error", &format!("Changes won't apply until it's fixed. {e}")),
+                        // The parser's words go to the journal; Your Setup shows where the mistake is.
+                        Err(e) => {
+                            eprintln!("settings file: {e}");
+                            system::say("Your settings file has an error", "Changes won't apply until it's fixed. Settings › Your Setup shows where.");
+                        }
                     }
                 }
                 let _ = cx.update(|cx| {

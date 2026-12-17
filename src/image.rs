@@ -67,10 +67,11 @@ pub fn write(store: &Store, index: &crate::index::Index, built: &Built, sys_dir:
     std::fs::File::create(image)?.set_len(total)?;
     let sfdisk = tool(store, index, "util-linux.bin", "sfdisk")?;
     let layout = format!(
-        "label: gpt\nstart=2048, size={}, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=ESP\nstart={}, size={}, type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name=root\nstart={}, size={}, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name={}\n",
+        "label: gpt\nstart=2048, size={}, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=ESP\nstart={}, size={}, type={}, name=root\nstart={}, size={}, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name={}\n",
         ESP_SIZE / 512,
         root_at / 512,
         root_size / 512,
+        crate::cross::root_partition_type(),
         drive_at / 512,
         super::drop_in::DRIVE_SIZE / 512,
         super::drop_in::DRIVE_LABEL
@@ -131,11 +132,11 @@ pub(super) fn esp_tree(store: &Store, built: &Built, sys_dir: &Path, extras: &Ex
     }
     std::fs::create_dir_all(stage.join("EFI/BOOT"))?;
     let systemd = store.phys(&std::fs::read_link(sys_dir.join("systemd"))?.to_string_lossy());
-    let systemd_boot = systemd.join("lib/systemd/boot/efi/systemd-bootx64.efi");
+    let systemd_boot = systemd.join(crate::cross::systemd_boot());
     match extras.secure_boot {
         Some(sb) => sb.write(stage, &systemd_boot)?,
         None => {
-            std::fs::copy(&systemd_boot, stage.join("EFI/BOOT/BOOTX64.EFI"))?;
+            std::fs::copy(&systemd_boot, stage.join(crate::cross::fallback_loader())).with_context(|| format!("copying {}", systemd_boot.display()))?;
         }
     }
     let generation = generation_of(&built.path)?;
@@ -174,7 +175,7 @@ pub fn write_vm(store: &Store, index: &crate::index::Index, built: &Built, sys_d
     std::fs::copy(store.phys(&built.kernel), dir.join("kernel")).context("copying the kernel")?;
     std::fs::copy(sys_dir.join("initrd"), dir.join("initrd")).context("copying the initrd")?;
     let options: String = built.kernel_options.iter().map(|o| format!(" {o}")).collect();
-    let cmdline = format!("tray.system={} tray.root=UUID={uuid} console=ttyS0,115200 console=tty0 quiet splash loglevel=3 rd.udev.log_level=3{options}\n", built.path);
+    let cmdline = format!("tray.system={} tray.root=UUID={uuid} {} console=tty0 quiet splash loglevel=3 rd.udev.log_level=3{options}\n", built.path, serial_console());
     std::fs::write(dir.join("cmdline"), cmdline)?;
     std::fs::write(dir.join("store"), format!("{}\n", store.phys(STORE_DIR).display()))?;
     Ok(())
@@ -259,18 +260,39 @@ pub fn boot_files(esp: &Path, generation: u64, kernel: &Path, initrd: &Path, sys
                 std::fs::copy(src, &part).with_context(|| format!("copying {}", src.display()))?;
             }
         }
+        std::fs::File::open(&part).and_then(|f| f.sync_all()).with_context(|| format!("writing {}", part.display()))?;
         std::fs::rename(&part, dir.join(name))?;
     }
-    let entry = format!(
-        "title namiOS (version {generation})\nsort-key tray\nversion {generation}\nlinux /{BOOT_DIR}/{generation}/kernel\ninitrd /{BOOT_DIR}/{generation}/initrd\noptions tray.system={system} {disk} console=ttyS0,115200 console=tty0 quiet splash loglevel=3 rd.udev.log_level=3{}\n",
+    // Kernel and initrd on the disk before the entry that names them: a power cut between
+    // must never leave an entry whose files are half there. (FAT: sync the filesystem.)
+    sync_fs(esp);
+    let mut entry = format!(
+        "title namiOS (version {generation})\nsort-key tray\nversion {generation}\nlinux /{BOOT_DIR}/{generation}/kernel\ninitrd /{BOOT_DIR}/{generation}/initrd\noptions tray.system={system} {disk} {} console=tty0 quiet splash loglevel=3 rd.udev.log_level=3{}\n",
+        serial_console(),
         options.iter().map(|o| format!(" {o}")).collect::<String>()
     );
+    // An ARM laptop started with a device tree (devicetree.rs): this kernel's.
+    entry += &super::devicetree::entry_line(esp, generation, kernel)?.unwrap_or_default();
     remove_entries(esp, generation);
     let name = match tries {
         Some(n) => format!("{BOOT_DIR}-{generation}+{n}.conf"),
         None => format!("{BOOT_DIR}-{generation}.conf"),
     };
-    crate::store::write_atomic(&esp.join("loader/entries").join(name), entry.as_bytes())
+    crate::store::write_atomic(&esp.join("loader/entries").join(name), entry.as_bytes())?;
+    sync_fs(esp);
+    Ok(())
+}
+
+fn sync_fs(dir: &Path) {
+    if let Ok(d) = std::fs::File::open(dir) {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::syncfs(d.as_raw_fd()) };
+    }
+}
+
+/// The first serial port: a PC's 8250 (ttyS0); ARM's PL011 (ttyAMA0: QEMU's virt, Ampere, a Pi).
+fn serial_console() -> &'static str {
+    if crate::cross::arm() { "console=ttyAMA0,115200" } else { "console=ttyS0,115200" }
 }
 
 /// Old-name links as on a migrated computer (layout_move.rs), for older nami versions.
@@ -342,8 +364,15 @@ pub(super) fn root_tree<W: Write>(t: &mut Tar<W>, store: &Store, closure: &std::
         (crate::layout::caches(&var), "keys/caches.json".into()),
         (crate::layout::test_mark(&var), format!("state/{}", crate::site::TEST_MARK)),
     ];
+    // Another kind of computer's system (`nami iso --arch`): its own catalog, not this one's.
+    let other = crate::cross::catalog();
+    if let Some((json, from)) = other {
+        t.file_from("nami/state/catalog/index.json", 0o644, json)?;
+        t.file("nami/state/catalog/index-resolved", 0o644, from.as_bytes())?;
+    }
     for (from, to) in files.into_iter().chain(more) {
-        if from.is_file() {
+        let theirs = ["state/catalog/index.json", "state/catalog/index-resolved", "state/catalog/drvs-source", "state/catalog/versions-source"];
+        if from.is_file() && !(other.is_some() && theirs.contains(&to.as_str())) {
             t.file_from(&format!("nami/{to}"), 0o644, &from)?;
         }
     }
@@ -351,7 +380,8 @@ pub(super) fn root_tree<W: Write>(t: &mut Tar<W>, store: &Store, closure: &std::
     if crate::layout::release_keys(&var).is_file() {
         t.file_from("nami/release-keys", 0o644, &crate::layout::release_keys(&var))?;
     }
-    for d in ["icons", "drvs"] {
+    // (x86_64's build definitions are no use to another kind of computer.)
+    for d in ["icons", "drvs"].into_iter().filter(|d| other.is_none() || *d != "drvs") {
         let from = crate::layout::cache(&var).join(d);
         let Ok(entries) = std::fs::read_dir(&from) else { continue };
         t.dir(&format!("nami/cache/{d}"), 0o755, 0, 0)?;
@@ -361,7 +391,10 @@ pub(super) fn root_tree<W: Write>(t: &mut Tar<W>, store: &Store, closure: &std::
             t.file_from(&format!("nami/cache/{d}/{}", n.to_string_lossy()), 0o644, &from.join(&n))?;
         }
     }
-    histories(t, store)?;
+    // (This computer's version histories name its own kind's builds.)
+    if other.is_none() {
+        histories(t, store)?;
+    }
     let db = crate::layout::db(&var);
     for b in closure {
         t.file_from(&format!("nami/state/db/{b}.json"), 0o644, &db.join(format!("{b}.json")))?;

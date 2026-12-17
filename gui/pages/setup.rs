@@ -8,9 +8,8 @@ use crate::look::px;
 use crate::look::text;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+
 
 use super::{entry_name, packages};
 use crate::input::TextInput;
@@ -94,21 +93,8 @@ pub fn writing() -> bool {
 }
 
 /// One thread, request order: a switch flipped twice quickly ends in its last state.
-fn write_in_turn(file: PathBuf, op: Value) -> Receiver<Result<(), String>> {
-    type Job = (PathBuf, Value, Sender<Result<(), String>>);
-    static TURN: OnceLock<Sender<Job>> = OnceLock::new();
-    let turn = TURN.get_or_init(|| {
-        let (send, jobs) = channel::<Job>();
-        std::thread::spawn(move || {
-            for (file, op, done) in jobs {
-                let _ = done.send(crate::nami::edit(&file, op));
-            }
-        });
-        send
-    });
-    let (done, written) = channel();
-    let _ = turn.send((file, op, done));
-    written
+fn write_in_turn(file: PathBuf, op: Value) -> std::sync::mpsc::Receiver<Result<(), String>> {
+    crate::nami::edit_in_turn(file, op)
 }
 
 /// Does nothing unless every key is a string.

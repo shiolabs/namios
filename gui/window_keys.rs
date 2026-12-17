@@ -52,7 +52,7 @@ impl Group {
             Group::Stack => "Stack and Tabs",
             Group::Floating => "Floating",
             Group::Workspaces => "Workspaces",
-            Group::MissionControl => "Mission Control",
+            Group::MissionControl => "All Windows",
         }
     }
 }
@@ -608,7 +608,7 @@ mod tests {
         let (binds, mac, layout) = of("linux-scrolling");
         let groups = guide(Some(&binds), mac, layout);
         let names: Vec<&str> = groups.iter().map(|(g, _)| g.name()).collect();
-        assert_eq!(names, ["Move Between Windows", "Move Windows", "Size", "Stack and Tabs", "Floating", "Workspaces", "Mission Control"]);
+        assert_eq!(names, ["Move Between Windows", "Move Windows", "Size", "Stack and Tabs", "Floating", "Workspaces", "All Windows"]);
         assert_eq!(row(&groups, "Go to the window on the left").unwrap().said(), "Super+Left or Super+H");
         assert_eq!(row(&groups, "Go to the window above").unwrap().said(), "Super+Up or Super+K");
         assert_eq!(row(&groups, "Show stacked windows as tabs").unwrap().said(), "Super+W");
@@ -621,7 +621,7 @@ mod tests {
         assert!(!groups.iter().flat_map(|(_, r)| r).any(|r| r.said().contains("Wheel")));
         assert_eq!(row(&groups, "See all windows").unwrap().said(), "Super+O");
         assert!(row(&groups, "Close the window").is_none());
-        assert!(row(&groups, "Screenshot of an area").is_none());
+        assert!(row(&groups, "Screenshot of selected area").is_none());
     }
 
     #[test]
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn the_docs_say_the_same() {
         // nami/docs/desktop.md is in the private repo only; the public one skips this.
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/desktop.md");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/desktop.md");
         let Ok(docs) = std::fs::read_to_string(path) else { return };
         for (mac, name) in [(false, "Linux keys"), (true, "Mac keys")] {
             let table = docs_table(mac);

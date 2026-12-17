@@ -22,6 +22,43 @@ const MODULES: &[&str] = &[
     "isofs", "squashfs", "loop", "exfat", "vfat", "nls_cp437", "nls_iso8859_1",
 ];
 
+/// ARM computers' (aarch64), beside MODULES: what reaches their disks and keyboards. Those a
+/// kernel has built in, or hasn't, are passed over.
+const ARM_MODULES: &[&str] = &[
+    // VMs (QEMU's virt, UTM, Parallels, VMware Fusion): virtio on PCI or MMIO, a keyboard.
+    "virtio_mmio", "virtio_input",
+    // USB without PCI: Synopsys' DWC3 and DWC2, platform xHCI/EHCI/OHCI.
+    "dwc3", "dwc3_of_simple", "dwc3_qcom", "dwc2", "xhci_plat_hcd", "ehci_platform", "ohci_platform",
+    // PCIe host bridges: ECAM (servers, Ampere), Qualcomm, Rockchip, Broadcom (Raspberry Pi), Tegra.
+    "pci_host_generic", "pcie_qcom", "pcie_rockchip_host", "pcie_dw_rockchip", "pcie_brcmstb", "pcie_tegra194", "reset_raspberrypi",
+    // Their PHYs.
+    "phy_qcom_qmp_pcie", "phy_qcom_qmp_usb", "phy_qcom_qmp_combo", "phy_qcom_snps_eusb2", "phy_qcom_eusb2_repeater", "phy_qcom_qusb2",
+    "phy_rockchip_naneng_combphy", "phy_rockchip_snps_pcie3", "phy_rockchip_inno_usb2", "phy_rockchip_pcie",
+    // SD cards and eMMC: Arasan and DesignWare (Rockchip), Broadcom (Pi), Qualcomm; UFS (Qualcomm).
+    "sdhci_of_arasan", "sdhci_of_dwcmshc", "dw_mmc_rockchip", "sdhci_iproc", "sdhci_brcmstb", "sdhci_msm", "ufs_qcom", "ahci_platform",
+    // Snapdragon laptops' keyboards and touchpads (I2C HID through Qualcomm's GENI), and USB-C.
+    "i2c_qcom_geni", "i2c_hid_of", "hid_multitouch", "qcom_pmic_glink", "pmic_glink_altmode", "qcom_battmgr",
+];
+
+/// PCs' and their VMs' (an ARM kernel has none of these: module_order leaves them out). Disks
+/// and keyboards beyond the common ones, for reaching the root and typing the disk's password.
+const PC_MODULES: &[&str] = &[
+    // Hyper-V: its disks and keyboard.
+    "hv_vmbus", "hv_storvsc", "hyperv_keyboard",
+    // VMware's disks; Xen's.
+    "vmw_pvscsi", "xen_blkfront",
+    // Servers' disk controllers.
+    "mpt3sas", "megaraid_sas",
+    // Laptop keyboards and touchpads on I2C or SPI: Intel's bus parts, the touch protocol.
+    "intel_lpss_pci", "i2c_designware_pci", "pinctrl_sunrisepoint", "pinctrl_cannonlake", "pinctrl_icelake", "pinctrl_tigerlake", "pinctrl_alderlake", "pinctrl_meteorlake", "hid_multitouch",
+    // MacBooks' (2015-2017) keyboard, on SPI.
+    "spi_pxa2xx_platform", "spi_pxa2xx_pci", "applespi",
+    // Microsoft Surface keyboards.
+    "surface_aggregator", "surface_aggregator_registry", "surface_hid_core", "surface_hid", "surface_kbd", "8250_dw",
+    // Keyboards on a dock (Thunderbolt, USB-C).
+    "thunderbolt", "typec_ucsi", "ucsi_acpi",
+];
+
 const INIT: &str = r#"#!/bin/busybox sh
 /bin/busybox --install -s /bin
 mount -t proc proc /proc
@@ -41,6 +78,7 @@ store=
 live=
 unlocked=
 anyone=
+fsck=/bin/e2fsck
 for a in $(cat /proc/cmdline); do case $a in tray.system=*) system=${a#tray.system=};; tray.root=*) want=${a#tray.root=};; tray.luks=*) luks=${a#tray.luks=};; tray.store=*) store=${a#tray.store=};; tray.live=*) live=${a#tray.live=};; tray.rescue) anyone=1;; esac; done
 # Once the disk is open, the shell is only for someone who knows its password (asked again):
 # it could read everything on it. (tray.rescue in the boot entry: for anyone at the keyboard.)
@@ -134,6 +172,14 @@ if [ -n "$want" ]; then
   case $want in /dev/mapper/*) dev=$want;; *) wait_disk "$want";; esac
   root=$dev
   mkdir -p /newroot
+  # Checked before it's mounted (a power cut, a crash): repaired where that's safe (-p). 4 and
+  # up: what only someone can decide; said, with the shell to run e2fsck in.
+  if [ -x "$fsck" ]; then
+    checked=$("$fsck" -p "$root" 2>&1)
+    r=$?
+    [ $r = 0 ] || said "e2fsck $root: $r"
+    if [ $r -ge 4 ]; then echo "$checked"; rescue "the disk has errors to fix by hand (e2fsck $root)"; fi
+  fi
   until mount -t ext4 -o rw $root /newroot; do rescue "can't mount $root"; done
 fi
 # A VM's store, shared by its host (read-only): what the VM adds goes
@@ -163,7 +209,9 @@ pub fn build(store: &Store, modules: &str, busybox: &str, programs: &[(String, S
         .next()
         .ok_or_else(|| anyhow!("no kernel modules in {modules}"))?;
     let moddir = base.join(&version);
-    let wanted: Vec<&str> = MODULES.iter().copied().chain(extra.iter().map(String::as_str)).collect();
+    // The kind's own beside the common ones: ARM's (cross::arm), or PCs'.
+    let own: &[&str] = if crate::cross::arm() { ARM_MODULES } else { PC_MODULES };
+    let wanted: Vec<&str> = MODULES.iter().chain(own).copied().chain(extra.iter().map(String::as_str)).collect();
     let order = module_order(&std::fs::read_to_string(moddir.join("modules.dep"))?, &wanted);
 
     let mut c = Cpio::default();
@@ -409,6 +457,16 @@ mod tests {
         assert!(out.contains("a shell"), "{out}");
         let out = run("want=UUID=root luks= unlocked= anyone=", "rescue 'no system at /x'");
         assert!(out.contains("mounted -t ext4 -o rw /dev/sdz1 /newroot") && out.contains("a shell") && !out.contains("asked"), "{out}");
+        // The root checked before it's mounted: repaired (1) goes on; what needs someone (4), the shell first.
+        let fsck = |code: u8| {
+            script("e2fsck", &format!("echo \"checked $*\"; exit {code}"));
+            run(&format!("said() {{ echo \"said: $1\"; }}; fsck={}/e2fsck want=UUID=root luks= unlocked= anyone=", bin.display()), "")
+        };
+        let out = fsck(1);
+        assert!(out.contains("said: e2fsck /dev/sdz1: 1") && out.contains("mounted -t ext4 -o rw /dev/sdz1 /newroot") && !out.contains("a shell"), "{out}");
+        let out = fsck(4);
+        assert!(out.contains("checked -p /dev/sdz1") && out.contains("errors to fix by hand") && out.contains("a shell"), "{out}");
+        assert!(out.find("a shell").unwrap() < out.find("mounted -t ext4").unwrap(), "{out}");
         std::fs::remove_dir_all(&t).unwrap();
     }
 

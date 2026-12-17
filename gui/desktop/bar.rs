@@ -669,7 +669,7 @@ impl Render for Bar {
                 .role(gpui::Role::Button)
                 .aria_label(format!("Battery, {}%", b.percent))
                 .on_mouse_down(MouseButton::Left, |e, _, cx| crate::controls::menu(crate::controls::Menu::Battery, Some(f32::from(e.position.x)), true, cx)).on_mouse_down(MouseButton::Right, |e, _, cx| crate::controls::menu(crate::controls::Menu::Battery, Some(f32::from(e.position.x)), true, cx))
-                .tip(if b.charging { format!("Battery {}%, charging", b.percent) } else { format!("Battery {}%", b.percent) })
+                .tip(if b.charging { format!("Battery, {}%, charging", b.percent) } else { format!("Battery, {}%", b.percent) })
                 .child(glyph(if b.charging { "battery-charging" } else { "battery" }, 15., text))
                 .when(shown.battery_percent, |d| d.child(format!("{}%", b.percent)))
         });

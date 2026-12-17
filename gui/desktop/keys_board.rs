@@ -280,7 +280,7 @@ fn spawned(command: &[String]) -> Option<(String, String, Kind)> {
     let args: Vec<&str> = command.iter().skip(1).map(String::as_str).collect();
     use Kind::*;
     match (program, args.as_slice()) {
-        ("nami-desktop", ["launcher"]) => words("Search", "Search apps, files and settings", System),
+        ("nami-desktop", ["launcher"]) => words("Search", "Search apps, files, settings and commands", System),
         ("nami-desktop", ["all-apps"]) => words("All Apps", "Show all apps", Apps),
         ("nami-desktop", ["clipboard"]) => words("Clipboard", "Show clipboard history", System),
         ("nami-desktop", ["notifications"]) => words("Notifications", "Show notifications", System),
@@ -418,9 +418,9 @@ pub fn describe(action: &str, title: Option<&str>) -> (String, String, Kind) {
             let n = workspace_of(arg(0)).unwrap_or_default();
             Some((format!("Move to {n}"), format!("Move the window to workspace {n}"), Workspaces))
         }
-        "Screenshot" => words("Area Shot", "Take a screenshot of an area", Screenshots),
-        "ScreenshotScreen" => words("Screen Shot", "Take a screenshot of the screen", Screenshots),
-        "ScreenshotWindow" => words("Window Shot", "Take a screenshot of the window", Screenshots),
+        "Screenshot" => words("Area", "Take a screenshot of the selected area", Screenshots),
+        "ScreenshotScreen" => words("Screen", "Take a screenshot of the entire screen", Screenshots),
+        "ScreenshotWindow" => words("Window", "Take a screenshot of the window", Screenshots),
         "SwitchLayout" if arg(0) == "Prev" => words("Previous Layout", "Switch to the previous keyboard layout", System),
         "SwitchLayout" => words("Next Layout", "Switch to the next keyboard layout", System),
         "ZoomToggle" => words("Zoom", "Turn zoom on or off", System),
@@ -866,7 +866,7 @@ mod tests {
     #[test]
     fn niris_actions_in_plain_words() {
         let nami = r#"Spawn(["/run/current-system/sw/bin/nami-desktop", "launcher"])"#;
-        assert_eq!(describe(nami, Some("Find apps, files, settings, sums")), ("Search".into(), "Search apps, files and settings".into(), Kind::System));
+        assert_eq!(describe(nami, Some("Search apps, files, settings and commands")), ("Search".into(), "Search apps, files, settings and commands".into(), Kind::System));
         assert_eq!(describe(r#"Spawn(["ghostty"])"#, Some("Open a terminal")).0, "Terminal");
         assert_eq!(describe("CloseWindow", None), ("Close".into(), "Close the window".into(), Kind::Windows));
         assert_eq!(describe("FocusWorkspace(Index(3))", None), ("Go to 3".into(), "Go to workspace 3".into(), Kind::Workspaces));

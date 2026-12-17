@@ -1,0 +1,106 @@
+Drawing without a GPU (namiOS's).
+
+niri skips software renderers (llvmpipe). On the primary GPU it now takes one when nothing
+else can draw: no driver for the card, a VM without 3D, or only the firmware's framebuffer
+(simpledrm). A primary GPU whose driver fails is tried again with Mesa's software driver
+(GBM_ALWAYS_SOFTWARE). Apps started from niri then draw in software too
+(LIBGL_ALWAYS_SOFTWARE), and $XDG_RUNTIME_DIR/niri-software-rendering tells the desktop.
+Other GPUs still skip software renderers.
+
+diff -ru niri-a/src/backend/tty.rs niri-b/src/backend/tty.rs
+--- niri-a/src/backend/tty.rs	2026-12-16 16:37:22.982269922 +0100
++++ niri-b/src/backend/tty.rs	2026-12-16 17:50:57.427340516 +0100
+@@ -789,12 +789,17 @@
+             let _span = tracy_client::span!("DrmDevice::new");
+             DrmDevice::new(device_fd.clone(), false)
+         }?;
+-        let gbm = {
++        // (Kept for a second, software GBM device: see below.)
++        let gbm_fd = device_fd.clone();
++        let mut gbm = {
+             let _span = tracy_client::span!("GbmDevice::new");
+             GbmDevice::new(device_fd)
+         }?;
+ 
+-        let mut try_initialize_gpu = || {
++        // namiOS: the primary GPU may draw in software (llvmpipe) when nothing else can: no
++        // driver for the card, a VM without 3D, or the firmware's framebuffer (simpledrm).
++        let is_primary = node == self.primary_node;
++        let mut try_initialize_gpu = |gbm: &GbmDevice<DrmDeviceFd>| {
+             let display = unsafe { EGLDisplay::new(gbm.clone())? };
+             let egl_device = EGLDevice::device_for_display(&display)?;
+ 
+@@ -802,15 +807,21 @@
+             // problems (segfault on importing dmabufs from other renderers) and need to be
+             // excluded from some places like DRM leasing.
+             ensure!(
+-                !egl_device.is_software(),
++                !egl_device.is_software() || is_primary,
+                 "software EGL renderers are skipped"
+             );
+-
+-            let render_node = egl_device
+-                .try_get_render_node()
+-                .ok()
+-                .flatten()
+-                .unwrap_or(node);
++            // (In software, under the primary's render node: a virtio-gpu without 3D has
++            // one, which niri looks the renderer up by.)
++            let render_node = if egl_device.is_software() {
++                software_rendering(node);
++                self.primary_render_node
++            } else {
++                egl_device
++                    .try_get_render_node()
++                    .ok()
++                    .flatten()
++                    .unwrap_or(node)
++            };
+             self.gpu_manager
+                 .as_mut()
+                 .add_node(render_node, gbm.clone())
+@@ -819,11 +830,27 @@
+             Ok(render_node)
+         };
+ 
+-        let render_node = match try_initialize_gpu() {
++        let render_node = match try_initialize_gpu(&gbm) {
+             Ok(render_node) => {
+                 debug!("got render node: {render_node}");
+                 Some(render_node)
+             }
++            // A driver that can't draw on the primary GPU: Mesa's software one instead.
++            Err(err) if is_primary && std::env::var_os("GBM_ALWAYS_SOFTWARE").is_none() => {
++                warn!("the primary GPU can't draw ({err:?}), drawing in software");
++                unsafe {
++                    std::env::set_var("GBM_ALWAYS_SOFTWARE", "1");
++                    std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
++                }
++                gbm = GbmDevice::new(gbm_fd)?;
++                match try_initialize_gpu(&gbm) {
++                    Ok(render_node) => Some(render_node),
++                    Err(err) => {
++                        warn!("drawing in software failed too: {err:?}");
++                        None
++                    }
++                }
++            }
+             Err(err) => {
+                 debug!("failed to initialize renderer, falling back to primary gpu: {err:?}");
+                 None
+@@ -3593,3 +3620,15 @@
+         "#);
+     }
+ }
++
++/// namiOS: drawing in software. Apps started from here draw in software too, and the
++/// desktop says so once (it reads $XDG_RUNTIME_DIR/niri-software-rendering).
++fn software_rendering(node: DrmNode) {
++    warn!("drawing in software on {node}: no GPU driver can draw here");
++    unsafe {
++        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
++    }
++    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
++        let _ = std::fs::write(Path::new(&dir).join("niri-software-rendering"), format!("{node}\n"));
++    }
++}

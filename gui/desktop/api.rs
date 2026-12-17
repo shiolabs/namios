@@ -361,7 +361,7 @@ fn night(asked: &Value, reply: UnixStream, cx: &mut App) {
     let s = cx.global::<settings::Now>().0.clone();
     if let Some(when) = asked["when"].as_str() {
         if !matches!(when, "off" | "always" | "sunset") {
-            return send(reply, error("invalid_args", format!("\"{when}\" isn't when Night Shift is on: off, always or sunset.")));
+            return send(reply, error("invalid_args", format!("\"{when}\" isn't a Night Light setting. Use off, always or sunset.")));
         }
         settings::set(&["namios", "night", "when"], json!(when));
         s.update(cx, |s, cx| {

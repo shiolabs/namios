@@ -11,7 +11,21 @@ use crate::bounded;
 /// In the locale's format ("8:57 AM", "Sun 1 Nov").
 pub fn now(clock: &str, seconds: bool) -> (String, String) {
     let tm = local_now();
-    (clock_of(&tm, clock, seconds), strftime(c"%a %-d %b", &tm))
+    (clock_of(&tm, clock, seconds), strftime(dated(c"%a %-d %b", c"%a %b %-d"), &tm))
+}
+
+/// Month before day for a locale ("en_US.UTF-8") whose country writes dates so.
+fn month_first_in(locale: &str) -> bool {
+    const MONTH_FIRST: [&str; 11] = ["US", "PH", "FM", "MH", "PW", "AS", "GU", "MP", "PR", "UM", "VI"];
+    let base = locale.split(['.', '@']).next().unwrap_or("");
+    base == "en_CA" || base.split_once('_').is_some_and(|(_, c)| MONTH_FIRST.contains(&c))
+}
+
+/// `day_first` ("%-d %b"), or `month_first` ("%b %-d") where the locale (LC_ALL, LC_TIME, LANG) wants it.
+pub fn dated(day_first: &'static CStr, month_first: &'static CStr) -> &'static CStr {
+    static FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let month = *FIRST.get_or_init(|| month_first_in(&["LC_ALL", "LC_TIME", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default()));
+    if month { month_first } else { day_first }
 }
 
 pub use crate::clock::{local, local_now};
@@ -467,6 +481,16 @@ pub fn say(title: &str, body: &str) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn dates_in_the_order_the_locale_writes_them() {
+        assert!(super::month_first_in("en_US.UTF-8"));
+        assert!(super::month_first_in("en_CA.UTF-8"));
+        assert!(!super::month_first_in("en_GB.UTF-8"));
+        assert!(!super::month_first_in("fr_CA.UTF-8"));
+        assert!(!super::month_first_in("da_DK.UTF-8"));
+        assert!(!super::month_first_in("C.UTF-8"));
+    }
     use super::*;
 
     #[test]

@@ -257,11 +257,10 @@ impl Writer<'_> {
         self.put("etc/dbus-1/system.conf", 0o444, system)?;
         let session = read("session.conf")?
             .replace("<include ignore_missing=\"yes\">/etc/dbus-1/session.conf</include>", "")
-            .replace("<includedir>session.d</includedir>", &format!("<includedir>{dbus}/share/dbus-1/session.d</includedir>"))
-            .replace("<standard_session_servicedirs />", &format!("<servicedir>{SW}/share/dbus-1/services</servicedir>"))
-            .replace("<standard_session_servicedirs/>", &format!("<servicedir>{SW}/share/dbus-1/services</servicedir>"))
-            // Where nami links Flathub apps' services.
-            .replace(&format!("<servicedir>{SW}/share/dbus-1/services</servicedir>"), &format!("<servicedir>{SW}/share/dbus-1/services</servicedir>\n  <standard_session_servicedirs/>"));
+            // The standard folders alone: ~/.local/share (where nami links Flathub apps'
+            // services) and XDG_DATA_DIRS, which has the system's (pam_env). Naming the system's
+            // too read each service twice ("Ignoring duplicate name", 30 a login).
+            .replace("<includedir>session.d</includedir>", &format!("<includedir>{dbus}/share/dbus-1/session.d</includedir>"));
         self.put("etc/dbus-1/session.conf", 0o444, session)?;
 
         // First login: /etc/nami/<login>/user.nami.yaml.
@@ -476,6 +475,46 @@ exit 1
         Ok(())
     }
 
+    /// The users and groups the computer will have: its passwd and group, and what sysusers.d
+    /// makes as it starts (the packages', systemd's, the file's own).
+    fn accounts(&self, spec: &Spec) -> (Vec<String>, Vec<String>) {
+        let names = |t: &str| t.lines().filter_map(|l| l.split(':').next()).filter(|n| !n.is_empty()).map(String::from).collect::<Vec<_>>();
+        let mut users = names(&std::fs::read_to_string(self.dir.join("users/passwd")).unwrap_or_default());
+        let mut groups = names(&std::fs::read_to_string(self.dir.join("users/group")).unwrap_or_default());
+        users.extend(spec.people.iter().map(|p| p.login.clone()));
+        groups.extend(spec.groups.iter().map(|(g, _)| g.clone()));
+        let mut texts: Vec<String> = Vec::new();
+        let mut dirs: Vec<PathBuf> = self.all().map(|p| self.phys(&format!("{p}/lib/sysusers.d"))).collect();
+        dirs.push(self.dir.join("etc/sysusers.d"));
+        if let Ok(systemd) = self.pkg("systemd") {
+            dirs.push(self.phys(&format!("{systemd}/example/sysusers.d")));
+        }
+        for d in dirs {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                // Links into the store, read where they really are.
+                let at = std::fs::read_link(e.path()).ok().filter(|l| l.is_absolute()).map(|l| self.phys(&l.to_string_lossy())).unwrap_or(e.path());
+                texts.extend(std::fs::read_to_string(at).ok());
+            }
+        }
+        for (k, v) in &spec.files {
+            if k.as_str().is_some_and(|k| k.starts_with("/etc/sysusers.d/")) {
+                texts.extend(v.as_str().map(String::from));
+            }
+        }
+        for line in texts.iter().flat_map(|t| t.lines()) {
+            let mut f = line.split_whitespace();
+            match (f.next(), f.next()) {
+                (Some("u" | "u!"), Some(n)) => {
+                    users.push(n.to_string());
+                    groups.push(n.to_string());
+                }
+                (Some("g"), Some(n)) => groups.push(n.to_string()),
+                _ => {}
+            }
+        }
+        (users, groups)
+    }
+
     pub(super) fn own_files(&self, spec: &Spec) -> Result<()> {
         let mut at_start = Vec::new();
         let mut watched = self.restart_on.borrow().clone();
@@ -544,6 +583,13 @@ exit 1
             if let Some(m) = mode {
                 std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(m))?;
             }
+        }
+        // An owner nobody is fails here, not at the next start with the file missing.
+        let (users, groups) = self.accounts(spec);
+        for s in &at_start {
+            let known = |name: &Option<String>, all: &[String]| name.as_ref().is_none_or(|n| n.parse::<u32>().is_ok() || all.contains(n));
+            ensure!(known(&s.owner, &users), "files.{}: owner: no user {} on this computer (a person's login, or one a package's service has)", s.name, s.owner.as_deref().unwrap_or_default());
+            ensure!(known(&s.group, &groups), "files.{}: group: no group {} on this computer", s.name, s.group.as_deref().unwrap_or_default());
         }
         let _ = std::fs::remove_file(self.dir.join("secrets.json"));
         self.put("secrets.json", 0o400, serde_json::to_vec_pretty(&at_start)?)?;

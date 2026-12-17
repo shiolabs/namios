@@ -20,6 +20,9 @@ services:
       per-person: true
   - namios-new-apps.path:
       per-person: true
+  # Per session: says once if the screen is drawn without a GPU.
+  - namios-software-graphics.service:
+      per-person: true
 files:
   # Shows each admin once an app an update offers (/var/lib/namios/new-default-apps,
   # from default_apps.rs). Add It installs it for everyone; Settings › Updates shows it too.
@@ -49,18 +52,25 @@ files:
       tab=$(printf '\t')
       while IFS="$tab" read -r app name v; do
         case $app in ''|*[!A-Za-z0-9._+-]*) continue ;; esac
-        grep -qsx "$app" "$told" "$later" && continue
+        grep -qsxF "$app" "$told" "$later" && continue
       # Listed since.
-        grep -Eq "^[[:space:]]*-[[:space:]]*$app([[:space:]@:#]|\$)" "$sys" && continue
+        re=$(printf %s "$app" | sed 's/[.+]/\\&/g')
+        grep -Eq "^[[:space:]]*-[[:space:]]*$re([[:space:]@:#]|\$)" "$sys" && continue
         shown || exit 0
         echo "$app" >> "$told"
         [ -n "$name" ] || name=$app
-        if [ -n "$v" ]; then said="namiOS $v adds $name"; else said="namiOS adds $name"; fi
+        ask="Add it for everyone on this computer?"
+        # (A driver for this computer's hardware: drivers.rs.)
+        case $v in
+          driver) said="A driver is available for the $name"; ask="Add it to this computer? It's used after you restart." ;;
+          '') said="namiOS adds $name" ;;
+          *) said="namiOS $v adds $name" ;;
+        esac
         echo "$said: telling $(id -un)"
         (
-          a=$(notify-send --app-name="Software Updates" --icon=system-software-update --hint=string:desktop-entry:nami-software-updates \
+          a=$(notify-send --app-name="Updates" --icon=system-software-update --hint=string:desktop-entry:nami-software-updates \
             --action=add="Add It" --action=later="Not Now" --action=default=Open --wait \
-            "$said" "Add it for everyone on this computer?")
+            "$said" "$ask")
           case $a in
             add) exec nami-gui --page "add-default:$app" ;;
             later) echo "$app" >> "$later" ;;
@@ -87,5 +97,40 @@ files:
     [Path]
     PathModified=/var/lib/namios/new-default-apps
     Unit=namios-new-apps.service
+    [Install]
+    WantedBy=graphical-session.target
+  # Says once, when niri draws in software (no GPU driver can: its patch 29), what that means
+  # and, in a VM, what to turn on. Again only if the graphics hardware changes.
+  /etc/namios/software-graphics:
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      state=${XDG_STATE_HOME:-$HOME/.local/state}/nami
+      told=$state/software-graphics-told
+      gpus=$(cat /sys/bus/pci/devices/*/class 2>/dev/null | grep -c '^0x03'; for d in /sys/bus/pci/devices/*; do grep -qs '^0x03' "$d/class" && cat "$d/vendor" "$d/device"; done | tr '\n' ' ')
+      [ "$(cat "$told" 2>/dev/null)" = "$gpus" ] && exit 0
+      i=0
+      until busctl --user status org.freedesktop.Notifications >/dev/null 2>&1; do
+        i=$((i + 1)); [ $i -lt 120 ] || exit 0; sleep 1
+      done
+      # (niri has the screen by now.)
+      [ -e "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/niri-software-rendering" ] || exit 0
+      if [ "$(systemd-detect-virt -v 2>/dev/null)" != none ] && [ -n "$(systemd-detect-virt -v 2>/dev/null)" ]; then
+        body="Turn on 3D acceleration in the virtual machine's settings for smoother graphics."
+      else
+        body="There's no driver for this computer's graphics card, so the processor draws the screen. Animations may be slower."
+      fi
+      mkdir -p "$state"
+      printf '%s' "$gpus" > "$told"
+      notify-send --app-name="Displays" --icon=video-display "Graphics aren't accelerated" "$body"
+  /etc/systemd/user/namios-software-graphics.service: |
+    [Unit]
+    Description=Says once when the screen is drawn without a GPU
+    PartOf=graphical-session.target
+    After=graphical-session.target
+    ConditionUser=!@system
+    [Service]
+    Type=oneshot
+    ExecStart=/etc/namios/software-graphics
     [Install]
     WantedBy=graphical-session.target

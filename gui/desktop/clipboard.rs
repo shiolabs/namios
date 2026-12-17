@@ -31,6 +31,8 @@ pub struct Clipboard {
     search: Entity<TextInput>,
     all: Vec<Copied>,
     unanswered: bool,
+    /// Until cliphist answers, "No Items" would be wrong.
+    listed: bool,
     found: Vec<usize>,
     selected: usize,
     scroll: ScrollHandle,
@@ -113,13 +115,14 @@ pub fn toggle(x: Option<f32>, arrive: bool, cx: &mut App) {
             cx.observe(&search, |this, _, cx| this.look(cx)).detach();
             let mut grown = surface::Grown::new(arrive, cx);
             grown.outside = outside;
-            let mut clipboard = Clipboard { search, all: Vec::new(), unanswered: false, found: Vec::new(), selected: 0, scroll: ScrollHandle::new(), grown, from_x: x, right };
+            let mut clipboard = Clipboard { search, all: Vec::new(), unanswered: false, listed: false, found: Vec::new(), selected: 0, scroll: ScrollHandle::new(), grown, from_x: x, right };
             clipboard.look(cx);
             cx.spawn(async move |this, cx| {
                 let listed = cx.background_executor().spawn(async { list() }).await;
                 let pictures: Vec<String> = listed.iter().flatten().filter(|c| c.is_picture).take(20).map(|c| c.line.clone()).collect();
                 let shown = this.update(cx, |this, cx| {
                     this.unanswered = listed.is_none();
+                    this.listed = true;
                     this.all = listed.unwrap_or_default();
                     this.look(cx);
                 });
@@ -175,6 +178,9 @@ impl Clipboard {
         std::thread::spawn(move || tell(&["cliphist", "delete"], &line));
         self.all.remove(at);
         self.look(cx);
+        // The next item takes its place, selected; not the first.
+        self.selected = index.min(self.found.len().saturating_sub(1));
+        self.scroll.scroll_to_item(self.selected);
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -233,7 +239,7 @@ impl Render for Clipboard {
                     })))
                 })
         });
-        let empty = self.found.is_empty().then(|| {
+        let empty = (self.found.is_empty() && self.listed).then(|| {
             let (icon, said, under) = if self.unanswered {
                 ("clipboard", "Clipboard History Unavailable", "Try again in a moment.")
             } else if self.all.is_empty() {

@@ -23,7 +23,7 @@ fn what_goes(program: &str) -> &'static str {
     match program {
         "swayidle" => "The screen won't lock or turn off automatically.",
         "wl-paste" => "Clipboard history won't be saved.",
-        "wlsunset" => "Night won't make the screen warmer.",
+        "wlsunset" => "Night Light won't make the screen warmer.",
         "systemd-inhibit" => "The computer may go to sleep automatically.",
         _ => "",
     }
@@ -344,13 +344,15 @@ impl Running {
         self.drives_soon = self.drives_soon.saturating_sub(1);
         let out = bounded::output(Command::new("lsblk").args(["-J", "-o", "PATH,HOTPLUG,RM,FSTYPE,MOUNTPOINT,LABEL,TYPE"]), Duration::from_secs(5));
         let Some(said) = out.map(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).unwrap_or_default()) else { return };
-        fn each(list: &serde_json::Value, found: &mut Vec<(String, String)>, there: &mut Vec<String>) {
+        // The bool: encrypted and still locked (Files asks for its password).
+        fn each(list: &serde_json::Value, found: &mut Vec<(String, String, bool)>, there: &mut Vec<String>) {
             for d in list.as_array().into_iter().flatten() {
                 let flag = |k: &str| d[k].as_bool().unwrap_or(false) || d[k].as_str() == Some("1");
                 there.extend(d["path"].as_str().map(str::to_string));
-                if (flag("hotplug") || flag("rm")) && d["fstype"].is_string() && d["fstype"] != "swap" && d["fstype"] != "crypto_LUKS" && d["mountpoint"].is_null() {
+                let locked = d["fstype"] == "crypto_LUKS" && d["children"].as_array().is_none_or(|c| c.is_empty());
+                if (flag("hotplug") || flag("rm")) && d["fstype"].is_string() && d["fstype"] != "swap" && (d["fstype"] != "crypto_LUKS" || locked) && d["mountpoint"].is_null() {
                     if let Some(path) = d["path"].as_str() {
-                        found.push((path.to_string(), d["label"].as_str().unwrap_or("A drive").to_string()));
+                        found.push((path.to_string(), d["label"].as_str().unwrap_or("A drive").to_string(), locked));
                     }
                 }
                 each(&d["children"], found, there);
@@ -362,13 +364,18 @@ impl Running {
         if said["blockdevices"].is_array() {
             self.drives.retain(|d| there.contains(d));
         }
-        for (path, label) in found {
+        for (path, label, locked) in found {
             if self.drives.insert(path.clone()) {
                 std::thread::spawn(move || {
-                    let mounted = bounded::output(Command::new("udisksctl").args(["mount", "--no-user-interaction", "-b", &path]), Duration::from_secs(60)).is_some_and(|o| o.status.success());
-                    if mounted {
-                        bounded::go(Command::new("notify-send").args(["-a", "Files", "-i", "drive-removable-media", "--", &label, "Ready to use in Files."]));
+                    let tell = |said: &str| {
+                        bounded::go(Command::new("notify-send").args(["-a", "Files", "-i", "drive-removable-media", "--", &label, said]));
+                    };
+                    // Never silent: a locked drive and one that won't open are said too.
+                    if locked {
+                        return tell("This drive is encrypted. Open it in Files to enter its password.");
                     }
+                    let mounted = bounded::output(Command::new("udisksctl").args(["mount", "--no-user-interaction", "-b", &path]), Duration::from_secs(60)).is_some_and(|o| o.status.success());
+                    tell(if mounted { "Ready to use in Files." } else { "This drive couldn't be opened. Its format may not be supported." });
                 });
             }
         }

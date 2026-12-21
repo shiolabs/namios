@@ -7,7 +7,8 @@ right now are:
   would send (your message, the versions, `nami doctor`'s output, your last
   ten changes and your nami files, secrets left out) and asks before sending.
   Or open an issue with what you did, what happened, and `nami --version`.
-- **Ideas and questions.** Open an issue, or email hi@shiolabs.dev.
+- **Ideas.** Post one in [Ideas](https://github.com/shiolabs/namios/discussions/categories/ideas), where others vote for it. A request you want built: [open one](https://github.com/shiolabs/namios/issues/new/choose), or give an existing one a 👍. The [Roadmap](https://github.com/orgs/shiolabs/projects/1) shows where each stands.
+- **Questions.** Open an issue, or email hi@shiolabs.dev.
 - **Security problems.** Don't open an issue; see [SECURITY.md](SECURITY.md).
 - **Something about nami itself** (installing apps, the catalog, nami on
   other distributions): [shiolabs/nami](https://github.com/shiolabs/nami).

@@ -78,8 +78,14 @@ computer as root. [CONTRIBUTING.md](CONTRIBUTING.md) says how to try changes.
 
 ## Problems and ideas
 
-On namiOS, `nami report` sends us what went wrong, with what it would send
-shown first. Or [open an issue](https://github.com/shiolabs/namios/issues).
+- **Problems:** on namiOS, `nami report` sends us what went wrong, with what it
+  would send shown first. Or [open an issue](https://github.com/shiolabs/namios/issues).
+- **Ideas:** post one in [Ideas](https://github.com/shiolabs/namios/discussions/categories/ideas)
+  and vote for others'. The most-wanted become requests.
+- **Requests:** [open one](https://github.com/shiolabs/namios/issues/new/choose),
+  or give an existing one a 👍. We build the most-wanted first.
+- **[Roadmap](https://github.com/orgs/shiolabs/projects/1):** every request for
+  nami and namiOS, and where it stands.
 Security problems: see [SECURITY.md](SECURITY.md).
 
 ## License

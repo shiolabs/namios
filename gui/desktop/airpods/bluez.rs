@@ -151,16 +151,11 @@ fn said(e: zbus::Error) -> String {
 }
 
 /// Trusts so it reconnects on its own; 60 s timeout since pairing waits for the user.
+/// AirPods show no code: one that asks to compare isn't them.
 pub fn pair(path: &str) -> Result<(), String> {
     let conn = bus(Duration::from_secs(60)).map_err(said)?;
-    match conn.call_method(Some(BLUEZ), path, Some(DEVICE), "Pair", &()) {
-        Err(zbus::Error::MethodError(name, _, _)) if name.as_str() == "org.bluez.Error.AlreadyExists" => {}
-        other => {
-            other.map_err(said)?;
-        }
-    }
-    conn.call_method(Some(BLUEZ), path, Some(PROPERTIES), "Set", &(DEVICE, "Trusted", Value::from(true))).map_err(said)?;
-    connect(&conn, path)
+    let device = OwnedObjectPath::try_from(path).map_err(|e| e.to_string())?;
+    crate::pairing::pair_on(&conn, &device, Box::new(|ask| if let crate::pairing::Ask::Compare(_, answer) = ask { answer.say(false) }))
 }
 
 pub fn connect(conn: &Connection, path: &str) -> Result<(), String> {

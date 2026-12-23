@@ -746,6 +746,7 @@ pub fn go(g: &mut Shell, part: Part, cx: &mut Context<Shell>) {
     g.os.settings.asking = None;
     g.os.settings.wifi_said = None;
     g.os.settings.bluetooth_said = None;
+    g.os.settings.bluetooth_asks = None;
     g.os.settings.capturing = None;
     g.os.settings.removing = None;
     g.problem = None;
@@ -1741,6 +1742,65 @@ fn ask_bluetooth(line: String, failed: String, cx: &mut Context<Shell>) {
     }).detach();
 }
 
+/// Pairs, trusts and connects, showing what the device asks on the way.
+fn pair_bluetooth(address: String, name: String, cx: &mut Context<Shell>) {
+    use futures::StreamExt;
+    let (tell, mut asked) = futures::channel::mpsc::unbounded();
+    cx.spawn(async move |this, cx| {
+        let work = cx.background_executor().spawn(async move {
+            let done = crate::pairing::pair(&address, move |ask| {
+                let _ = tell.unbounded_send(ask);
+            });
+            if let Err(e) = &done {
+                eprintln!("pairing: {e}");
+            }
+            (done.is_ok(), Live::read(Part::Bluetooth))
+        });
+        // (Ends as the pairing does: what tells of questions goes with it.)
+        while let Some(ask) = asked.next().await {
+            let _ = this.update(cx, |this, cx| {
+                // Left the page meanwhile: dropping the question says no to it.
+                if let Some((_, now)) = &mut this.os.settings.bluetooth_asks {
+                    *now = Some(ask);
+                    cx.notify();
+                }
+            });
+        }
+        let (done, live) = work.await;
+        let _ = this.update(cx, |this, cx| {
+            if this.os.settings.bluetooth_asks.take().is_some() {
+                this.os.settings.bluetooth_said = (!done).then(|| format!("Couldn't pair with {name}. Make sure it's in pairing mode."));
+            }
+            if this.os.settings_part == Part::Bluetooth {
+                this.os.settings.live = live;
+            }
+            cx.notify();
+        });
+    }).detach();
+}
+
+/// The code a device being paired asks about.
+fn pairing_card(name: &str, ask: &crate::pairing::Ask, cx: &mut Context<Shell>) -> Div {
+    use crate::pairing::Ask;
+    match ask {
+        Ask::Type(code) => card("", vec![row(&format!("Type {code} on {name}"), "Then press Return on it.", div().into_any_element(), true)]),
+        Ask::Compare(code, answer) => {
+            let (yes, no) = (answer.clone(), answer.clone());
+            let button = |id: &'static str, label: &'static str, answer: crate::pairing::Answer, say: bool, cx: &mut Context<Shell>| {
+                pill(id.into(), label, false).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
+                    answer.say(say);
+                    if let Some((_, ask)) = &mut this.os.settings.bluetooth_asks {
+                        *ask = None;
+                    }
+                    cx.notify();
+                }))
+            };
+            let buttons = div().flex().gap(px(6.)).child(button("bt-code-no", "Cancel", no, false, cx)).child(button("bt-code-yes", "Pair", yes, true, cx));
+            card("", vec![row(&format!("Does {name} show {code}?"), "Pair only if the codes are the same.", buttons.into_any_element(), true)])
+        }
+    }
+}
+
 /// "my_cat-2.png" is "My cat 2"; namiOS's own are title-cased.
 pub(crate) fn wall_name(path: &str) -> String {
     if path == crate::wall::OWN {
@@ -2285,6 +2345,8 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 let pairing = g.os.settings.pods_pairing.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(65));
                 let pods_near: Vec<Div> = g.os.settings.live.nearby.airpods.iter().map(|p| nearby_airpods(p, pairing, cx)).collect();
                 let paired: Vec<_> = devices.into_iter().filter(|d| d.2).collect();
+                let pairing_now = g.os.settings.bluetooth_asks.as_ref().map(|(name, _)| name.clone());
+                let asks = g.os.settings.bluetooth_asks.clone().and_then(|(name, ask)| Some(pairing_card(&name, &ask?, cx)));
                 let rows_of = |list: Vec<(String, String, bool, bool)>, more: bool| -> Vec<Div> {
                     let n = list.len();
                     list.into_iter().enumerate().map(|(i, (id, name, paired, connected))| {
@@ -2296,14 +2358,21 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                             ask_bluetooth(format!("timeout 10 bluetoothctl remove {two}"), format!("Couldn't forget {forget_name}."), cx);
                         })));
                         let press_name = shown.clone();
-                        let press = pill(ElementId::Name(format!("bt-{id}").into()), if connected { "Disconnect" } else if paired { "Connect" } else { "Pair" }, false).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
+                        let press = pill(ElementId::Name(format!("bt-{id}").into()), if connected { "Disconnect" } else if paired { "Connect" } else if pairing_now.as_deref() == Some(shown.as_str()) { "Pairing…" } else { "Pair" }, false).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                             this.os.settings.bluetooth_said = None;
+                            if !connected && !paired {
+                                // One at a time.
+                                if this.os.settings.bluetooth_asks.is_none() {
+                                    this.os.settings.bluetooth_asks = Some((press_name.clone(), None));
+                                    pair_bluetooth(one.clone(), press_name.clone(), cx);
+                                    cx.notify();
+                                }
+                                return;
+                            }
                             let (line, failed) = if connected {
                                 (format!("timeout 10 bluetoothctl disconnect {one}"), format!("Couldn't disconnect {press_name}."))
-                            } else if paired {
-                                (format!("timeout 20 bluetoothctl connect {one}"), format!("Couldn't connect to {press_name}. Make sure it's turned on and nearby."))
                             } else {
-                                (format!("timeout 40 bluetoothctl pair {one} && timeout 5 bluetoothctl trust {one} && timeout 20 bluetoothctl connect {one}"), format!("Couldn't pair with {press_name}. Make sure it's in pairing mode."))
+                                (format!("timeout 20 bluetoothctl connect {one}"), format!("Couldn't connect to {press_name}. Make sure it's turned on and nearby."))
                             };
                             ask_bluetooth(line, failed, cx);
                             cx.notify();
@@ -2326,7 +2395,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 let none = (on && yours.is_none() && near.is_none()).then(|| card("", vec![quiet_row(if looking { "Searching for devices…" } else { "No devices found. Put a device in pairing mode, then search." })]));
                 let said = g.os.settings.bluetooth_said.clone().map(|said| div().px(px(crate::look::shape::MODULE_INSET)).text_size(px(text::CALLOUT)).text_color(rgb(color::bad())).child(said));
                 let airpods: Vec<Div> = if on { g.os.settings.live.airpods.clone().iter().map(|p| airpods_card(g, p, cx)).collect() } else { Vec::new() };
-                body.child(power).children(said).children(airpods).children(yours).children(near).children(none)
+                body.child(power).children(asks).children(said).children(airpods).children(yours).children(near).children(none)
             }
         },
         Part::Shortcuts => {

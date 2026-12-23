@@ -6,6 +6,7 @@ pub mod pods;
 #[allow(dead_code)]
 pub mod pods_art;
 pub mod wifi;
+pub mod pairing;
 pub mod sound;
 #[allow(dead_code)]
 pub mod shortcuts;

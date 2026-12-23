@@ -48,6 +48,8 @@ pub struct Form {
     pub wifi_said: Option<String>,
     pub bluetooth_looking: bool,
     pub bluetooth_said: Option<String>,
+    /// A device being paired, by name, and what it asks.
+    pub bluetooth_asks: Option<(String, Option<crate::pairing::Ask>)>,
     pub pods_pairing: Option<std::time::Instant>,
     pub airpods_name: Entity<TextInput>,
     pub capturing: Option<&'static str>,
@@ -203,7 +205,7 @@ impl Form {
         cx.subscribe(&zone, |g, _, Chosen(z): &Chosen, cx| super::datetime::set_zone(g, z, cx)).detach();
         let another_layout = cx.new(|cx| Picker::action(cx, "Add Layout…", "Search for a keyboard layout", keyboards_and_variants()));
         cx.subscribe(&another_layout, |g, _, Chosen(layout): &Chosen, cx| super::preferences::add_layout(g, layout, cx)).detach();
-        Form { zone, zone_seen: String::new(), tailscale_busy: false, another_layout, search, live: Default::default(), trying: None, screen_drag: None, storage_busy: None, battery_days: false, balance_dragged: None, listening: None, live_part: super::preferences::Part::Appearance, lives: Vec::new(), sliding: None, slid: None, glance: None, reading_ahead: Vec::new(), overview_picture: None, previews: Default::default(), asking: None, wifi_password, wifi_identity, wifi_domain, plugin_adding: false, wifi_joining: None, wifi_said: None, bluetooth_looking: false, bluetooth_said: None, pods_pairing: None, airpods_name: cx.new(|cx| TextInput::new(cx, "Name", "", false)), capturing: None, capture: cx.focus_handle(), weather_place: cx.new(|cx| TextInput::new(cx, "City", "", false)), plugin_address: cx.new(|cx| TextInput::new(cx, "https://…", "", false)), port, port_udp: false, removing: None, name, pickers, known_name: String::new() }
+        Form { zone, zone_seen: String::new(), tailscale_busy: false, another_layout, search, live: Default::default(), trying: None, screen_drag: None, storage_busy: None, battery_days: false, balance_dragged: None, listening: None, live_part: super::preferences::Part::Appearance, lives: Vec::new(), sliding: None, slid: None, glance: None, reading_ahead: Vec::new(), overview_picture: None, previews: Default::default(), asking: None, wifi_password, wifi_identity, wifi_domain, plugin_adding: false, wifi_joining: None, wifi_said: None, bluetooth_looking: false, bluetooth_said: None, bluetooth_asks: None, pods_pairing: None, airpods_name: cx.new(|cx| TextInput::new(cx, "Name", "", false)), capturing: None, capture: cx.focus_handle(), weather_place: cx.new(|cx| TextInput::new(cx, "City", "", false)), plugin_address: cx.new(|cx| TextInput::new(cx, "https://…", "", false)), port, port_udp: false, removing: None, name, pickers, known_name: String::new() }
     }
 }
 

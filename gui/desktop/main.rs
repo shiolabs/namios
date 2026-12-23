@@ -58,6 +58,9 @@ mod pictures;
 mod widget_layout;
 #[path = "../shared/widget_faces.rs"]
 mod widget_faces;
+#[path = "../shared/pairing.rs"]
+#[allow(dead_code)]
+mod pairing;
 #[path = "../shared/wifi.rs"]
 #[allow(dead_code)]
 mod wifi;

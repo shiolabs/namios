@@ -10,7 +10,7 @@ packages:
   - gnome-online-accounts
   # Microsoft 365 and Exchange calendars (namios-accounts points EDS at it).
   - evolution-ews
-  # Online Accounts sign-in without GNOME Settings, mail off.
+  # Online Accounts sign-in without GNOME Settings.
   - namios-accounts
   # Each person's own Flathub apps.
   - flatpak

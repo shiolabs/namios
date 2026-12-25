@@ -44,30 +44,6 @@ failed (GError *error)
   finish (2, said);
 }
 
-/* Mail off for this account, synchronously so it lands before exit. */
-static void
-mail_off (GoaObject *object)
-{
-  GoaAccount *account = goa_object_peek_account (object);
-  if (account == NULL || goa_object_peek_mail (object) == NULL || goa_account_get_mail_disabled (account))
-    return;
-  GDBusProxy *proxy = G_DBUS_PROXY (account);
-  g_autoptr (GVariant) reply = g_dbus_connection_call_sync (g_dbus_proxy_get_connection (proxy),
-                                                            g_dbus_proxy_get_name (proxy),
-                                                            g_dbus_proxy_get_object_path (proxy),
-                                                            "org.freedesktop.DBus.Properties",
-                                                            "Set",
-                                                            g_variant_new ("(ssv)",
-                                                                           "org.gnome.OnlineAccounts.Account",
-                                                                           "MailDisabled",
-                                                                           g_variant_new_boolean (TRUE)),
-                                                            NULL,
-                                                            G_DBUS_CALL_FLAGS_NONE,
-                                                            5000,
-                                                            NULL,
-                                                            NULL);
-}
-
 static void
 added (GObject *source, GAsyncResult *result, gpointer user_data)
 {
@@ -78,7 +54,6 @@ added (GObject *source, GAsyncResult *result, gpointer user_data)
       failed (error);
       return;
     }
-  mail_off (object);
   g_autofree char *said = g_strdup_printf ("added %s", goa_account_get_id (goa_object_peek_account (object)));
   finish (0, said);
 }
@@ -155,7 +130,8 @@ main (int argc, char **argv)
     }
   verb = argv[1];
   what = argv[2];
-  /* nixpkgs' goa reads the relative path etc/goa.conf, so run from / to get /etc/goa.conf. */
+  /* nixpkgs' goa reads the relative path etc/goa.conf, so run from / to get an administrator's
+   * /etc/goa.conf. */
   if (chdir ("/") != 0)
     perror ("chdir");
   g_set_prgname ("namios-accounts");

@@ -1247,9 +1247,14 @@ fn run(program: &str, args: &[&str]) -> String {
 
 /// Off the UI thread, then re-reads the page.
 pub(super) fn act(part: Part, program: &'static str, args: Vec<String>, cx: &mut Context<Shell>) {
+    acted(part, move || { crate::bounded::output(std::process::Command::new(program).args(args), std::time::Duration::from_secs(30)); }, cx);
+}
+
+/// Off the UI thread, then the page read again.
+fn acted(part: Part, what: impl FnOnce() + Send + 'static, cx: &mut Context<Shell>) {
     cx.spawn(async move |this, cx| {
         let live = cx.background_executor().spawn(async move {
-            crate::bounded::output(std::process::Command::new(program).args(args), std::time::Duration::from_secs(30));
+            what();
             Live::read(part)
         }).await;
         let _ = this.update(cx, |this, cx| {
@@ -1362,17 +1367,15 @@ pub fn open(g: &mut Shell, part: Part, cx: &mut Context<Shell>) {
     go(g, part, cx);
 }
 
-/// Via `sound::output_names`.
+/// Via `sound::outputs`, with those a card would change profile for.
 fn named_outputs(mut outputs: Vec<(String, String, bool)>) -> Vec<(String, String, bool)> {
-    if outputs.is_empty() {
-        return outputs;
-    }
-    let names = crate::sound::output_names();
+    let (names, offers) = crate::sound::outputs();
     for d in &mut outputs {
         if let Some(name) = d.0.parse::<u32>().ok().and_then(|i| names.get(&i)) {
             d.1 = name.clone();
         }
     }
+    outputs.extend(offers.into_iter().map(|(id, name)| (id, name, false)));
     outputs
 }
 
@@ -2576,7 +2579,8 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                         div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child("In use").into_any_element()
                     } else {
                         pill(ElementId::Name(format!("sound-{id}").into()), if on { "In use" } else { "Use" }, on).stop(cx).on_click(cx.listener(move |_, _, _, cx| {
-                            act(Part::Sound, "wpctl", vec!["set-default".into(), device.clone()], cx);
+                            let device = device.clone();
+                            acted(Part::Sound, move || { crate::sound::choose(&device); }, cx);
                         })).into_any_element()
                     };
                     row(&name, "", choose, i + 1 == n)

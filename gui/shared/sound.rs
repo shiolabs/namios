@@ -38,10 +38,117 @@ fn run(program: &str, args: &[&str]) -> String {
     crate::bounded::text(program, args, Duration::from_secs(3))
 }
 
-/// Runs pw-dump: call off the UI thread.
-pub fn output_names() -> std::collections::HashMap<u32, String> {
+/// Runs pw-dump: call off the UI thread. Names by node id, and the outputs a card has but
+/// doesn't have on (`offers_in`), as (id for `choose`, name).
+pub fn outputs() -> (std::collections::HashMap<u32, String>, Vec<(String, String)>) {
     let dump: serde_json::Value = serde_json::from_str(&run("pw-dump", &["--no-colors"])).unwrap_or_default();
-    names_in(&dump, computer_name().as_deref()).0
+    let computer = computer_name();
+    let names = names_in(&dump, computer.as_deref()).0;
+    let offers = offers_in(&dump, computer.as_deref(), &names).into_iter().map(|o| (o.id(), o.name)).collect();
+    (names, offers)
+}
+
+/// An output that needs its card in another profile: a laptop's headphones where the card
+/// plays either them or the speakers, or a second screen's HDMI.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    device: u64,
+    route: u64,
+    profile: u64,
+    /// The `card.profile.device`s its sink can have.
+    devices: Vec<u64>,
+    pub name: String,
+}
+
+impl Offer {
+    fn id(&self) -> String {
+        format!("card:{}:{}", self.device, self.route)
+    }
+}
+
+fn numbers(v: &serde_json::Value) -> Vec<u64> {
+    v.as_array().into_iter().flatten().filter_map(serde_json::Value::as_u64).collect()
+}
+
+/// PipeWire says some ids as numbers and some as strings.
+fn number(v: &serde_json::Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+
+/// `info` is flat: a count, then key, value, key, value...
+fn route_info(route: &serde_json::Value, key: &str) -> Option<String> {
+    let info = route["info"].as_array()?;
+    info.iter().skip(1).collect::<Vec<_>>().chunks(2).find(|kv| kv.first().and_then(|k| k.as_str()) == Some(key)).and_then(|kv| kv.get(1)?.as_str().map(str::to_string))
+}
+
+/// Plugged in, but only in a profile that isn't on. Speakers never say they're plugged in.
+/// Not for a card someone turned off or set to Pro Audio, nor USB ones (a device each).
+pub fn offers_in(dump: &serde_json::Value, computer: Option<&str>, names: &std::collections::HashMap<u32, String>) -> Vec<Offer> {
+    let mut taken: Vec<String> = names.values().cloned().collect();
+    let mut offers = Vec::new();
+    for card in dump.as_array().into_iter().flatten().filter(|o| o["type"] == "PipeWire:Interface:Device") {
+        let (props, params) = (&card["info"]["props"], &card["info"]["params"]);
+        let (Some(device), Some(now)) = (card["id"].as_u64(), params["Profile"][0]["index"].as_u64()) else { continue };
+        if props["device.api"] != "alsa" || props["device.bus"] == "usb" || params["Profile"][0]["name"] == "off" || params["Profile"][0]["name"] == "pro-audio" {
+            continue;
+        }
+        let routes: Vec<&serde_json::Value> = params["EnumRoute"].as_array().into_iter().flatten().collect();
+        // What stays on with a profile: the microphone, the other outputs.
+        let kept = |profile: u64| routes.iter().filter(|r| r["available"] != "no").map(|r| numbers(&r["profiles"])).filter(|p| p.contains(&now) && p.contains(&profile)).count();
+        for route in routes.iter().filter(|r| r["direction"] == "Output") {
+            let (profiles, devices) = (numbers(&route["profiles"]), numbers(&route["devices"]));
+            let there = route["available"] == "yes" || route["available"] == "unknown" && route_info(route, "port.type").as_deref() == Some("speaker");
+            if !there || profiles.contains(&now) {
+                continue;
+            }
+            let best = params["EnumProfile"].as_array().into_iter().flatten().filter(|p| p["available"] != "no").filter_map(|p| {
+                let index = p["index"].as_u64().filter(|i| profiles.contains(i))?;
+                Some((kept(index), p["priority"].as_u64().unwrap_or(0), index))
+            }).max();
+            let (Some((_, _, profile)), Some(first), Some(index)) = (best, devices.first(), route["index"].as_u64()) else { continue };
+            let mut on = (*route).clone();
+            on["device"] = (*first).into();
+            let mut as_if = card.clone();
+            as_if["info"]["params"]["Route"] = serde_json::json!([on]);
+            let node = serde_json::json!({ "device.api": "alsa", "card.profile.device": first, "node.description": route["description"], "node.nick": route_info(route, "device.product.name") });
+            let name = output_name(&node, Some(&as_if), computer);
+            let same = taken.iter().filter(|t| **t == name).count();
+            taken.push(name.clone());
+            offers.push(Offer { device, route: index, profile, devices, name: if same == 0 { name } else { format!("{name} {}", same + 1) } });
+        }
+    }
+    offers
+}
+
+/// The sink a card's profile made for `offer`.
+fn sink_of(dump: &serde_json::Value, offer: &Offer) -> Option<u64> {
+    dump.as_array()?.iter().find(|o| {
+        let props = &o["info"]["props"];
+        props["media.class"] == "Audio/Sink" && number(&props["device.id"]) == Some(offer.device) && number(&props["card.profile.device"]).is_some_and(|d| offer.devices.contains(&d))
+    })?["id"].as_u64()
+}
+
+/// Plays through an output: a node's id, or an `Offer`'s, whose card changes profile first.
+/// Blocks for up to a few seconds: call off the UI thread.
+pub fn choose(id: &str) -> bool {
+    let default = |id: &str| crate::bounded::output(std::process::Command::new("wpctl").args(["set-default", id]), Duration::from_secs(3)).is_some_and(|o| o.status.success());
+    if !id.starts_with("card:") {
+        return default(id);
+    }
+    let dump = || -> serde_json::Value { serde_json::from_str(&run("pw-dump", &["--no-colors"])).unwrap_or_default() };
+    let Some(offer) = offers_in(&dump(), None, &Default::default()).into_iter().find(|o| o.id() == id) else { return false };
+    // Saved, so WirePlumber goes back to it when it's plugged in again.
+    let pod = format!("{{ index: {}, save: true }}", offer.profile);
+    if !crate::bounded::output(std::process::Command::new("pw-cli").args(["set-param", &offer.device.to_string(), "Profile", &pod]), Duration::from_secs(3)).is_some_and(|o| o.status.success()) {
+        return false;
+    }
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Some(sink) = sink_of(&dump(), &offer) {
+            return default(&sink.to_string());
+        }
+    }
+    false
 }
 
 // Used by nami-desktop.
@@ -85,12 +192,7 @@ pub fn output_name(node: &serde_json::Value, device: Option<&serde_json::Value>,
     }
     let card_device = text(node, "card.profile.device").or_else(|| node["card.profile.device"].as_u64().map(|d| d.to_string()));
     let route = device.and_then(|d| d["info"]["params"]["Route"].as_array()).into_iter().flatten().find(|r| card_device.as_deref().is_some_and(|c| r["device"].as_u64().map(|d| d.to_string()).as_deref() == Some(c)) && r["direction"] != "Input");
-    let route_info = |key: &str| -> Option<String> {
-        // `info` is flat: a count, then key, value, key, value...
-        let info = route?["info"].as_array()?;
-        info.iter().skip(1).collect::<Vec<_>>().chunks(2).find(|kv| kv.first().and_then(|k| k.as_str()) == Some(key)).and_then(|kv| kv.get(1)?.as_str().map(str::to_string))
-    };
-    let port = route_info("port.type").unwrap_or_default();
+    let port = route.and_then(|r| route_info(r, "port.type")).unwrap_or_default();
     let route_name = route.and_then(|r| r["name"].as_str()).unwrap_or_default().to_string();
     let profile = text(node, "device.profile.name").unwrap_or_default();
     let hdmi = |s: &str| s.contains("HDMI") || s.contains("DisplayPort") || s.contains("hdmi");
@@ -342,6 +444,54 @@ mod tests {
         assert_eq!(output_name(&usb("USB Audio", "headset"), None, None), "USB Headphones");
         assert_eq!(output_name(&serde_json::json!({ "node.name": "auto_null", "node.description": "Dummy Output" }), None, None), "No Output");
         assert_eq!(output_name(&serde_json::json!({ "node.name": "effect_input.eq", "node.description": "Easy Effects Sink" }), None, None), "Easy Effects Sink");
+    }
+
+    /// A ThinkPad X1 Carbon's card (sof-hda-dsp), as pw-dump says it: speakers or headphones.
+    fn either_or(now: u64, jack: &str) -> serde_json::Value {
+        let route = |index: u64, name: &str, kind: &str, available: &str, profiles: serde_json::Value, device: u64| serde_json::json!({ "index": index, "direction": if kind == "mic" { "Input" } else { "Output" }, "name": name, "description": name.trim_start_matches("[Out] "), "available": available, "profiles": profiles, "devices": [device], "info": [1, "port.type", kind] });
+        let profiles = [("off", 0, "yes"), ("HiFi (HDMI1, Headphones, Mic1)", 9000, jack), ("HiFi (HDMI1, Mic1, Speaker)", 8000, "yes"), ("pro-audio", 1, "yes")];
+        let profiles: Vec<_> = profiles.iter().enumerate().map(|(i, (n, p, a))| serde_json::json!({ "index": i, "name": n, "priority": p, "available": a })).collect();
+        serde_json::json!({ "id": 48, "type": "PipeWire:Interface:Device", "info": { "props": { "device.api": "alsa", "device.bus": "pci", "device.description": "Alder Lake PCH-P High Definition Audio Controller" }, "params": {
+            "EnumProfile": profiles, "Profile": [profiles[now as usize]],
+            "EnumRoute": [
+                route(0, "[Out] Headphones", "headphones", jack, serde_json::json!([1]), 1),
+                route(1, "[Out] HDMI1", "hdmi", "yes", serde_json::json!([1, 2]), 2),
+                route(2, "[Out] Speaker", "speaker", "unknown", serde_json::json!([2]), 3),
+                route(3, "[In] Mic1", "mic", "unknown", serde_json::json!([1, 2]), 4),
+            ],
+        } } })
+    }
+
+    #[test]
+    fn headphones_the_card_would_change_profile_for_are_offered() {
+        let offers = |dump: serde_json::Value| offers_in(&dump, Some("ThinkPad"), &names_in(&dump, Some("ThinkPad")).0).into_iter().map(|o| (o.id(), o.name, o.profile)).collect::<Vec<_>>();
+        let is = |id: &str, name: &str, profile| vec![(id.to_string(), name.to_string(), profile)];
+        assert_eq!(offers(serde_json::json!([either_or(2, "yes")])), is("card:48:0", "Headphones", 1));
+        assert_eq!(offers(serde_json::json!([either_or(2, "no")])), vec![], "nothing in the jack");
+        assert_eq!(offers(serde_json::json!([either_or(1, "yes")])), is("card:48:2", "ThinkPad Speakers", 2), "and back");
+        assert_eq!(offers(serde_json::json!([either_or(0, "yes")])), vec![], "turned off by someone");
+        assert_eq!(offers(serde_json::json!([either_or(3, "yes")])), vec![]);
+        let mut usb = either_or(2, "yes");
+        usb["info"]["props"]["device.bus"] = "usb".into();
+        assert_eq!(offers(serde_json::json!([usb])), vec![]);
+        let offer = offers_in(&serde_json::json!([either_or(2, "yes")]), None, &Default::default()).remove(0);
+        let made = |device: &str, on: u64| sink(70, serde_json::json!({ "device.id": 48, "card.profile.device": device, "node.name": on.to_string() }));
+        assert_eq!(sink_of(&serde_json::json!([made("2", 1), sink(71, serde_json::json!({ "device.id": "48", "card.profile.device": 1 }))]), &offer), Some(71));
+        assert_eq!(sink_of(&serde_json::json!([made("3", 1)]), &offer), None);
+    }
+
+    #[test]
+    fn a_second_screen_on_a_card_with_one_at_a_time_is_offered_by_its_name() {
+        let route = |index: u64, available: &str, profiles: serde_json::Value, device: u64, screen: &str| serde_json::json!({ "index": index, "direction": "Output", "name": format!("hdmi-output-{index}"), "description": "HDMI / DisplayPort", "available": available, "profiles": profiles, "devices": [device], "info": [2, "port.type", "hdmi", "device.product.name", screen] });
+        let profile = |index: u64, name: &str, priority: u64| serde_json::json!({ "index": index, "name": name, "priority": priority, "available": "yes" });
+        let card = serde_json::json!({ "id": 47, "type": "PipeWire:Interface:Device", "info": { "props": { "device.api": "alsa", "device.bus": "pci" }, "params": {
+            "EnumProfile": [profile(1, "output:hdmi-stereo", 5900), profile(2, "output:hdmi-stereo-extra1", 5700), profile(3, "output:hdmi-surround-extra1", 600)], "Profile": [profile(1, "output:hdmi-stereo", 5900)],
+            "EnumRoute": [route(0, "yes", serde_json::json!([1]), 4, "LG HDR 4K"), route(1, "yes", serde_json::json!([2, 3]), 7, "DELL U2722DE"), route(2, "no", serde_json::json!([4]), 8, "")],
+        } } });
+        let names = std::collections::HashMap::from([(55, "DELL U2722DE".to_string())]);
+        let offers = offers_in(&serde_json::json!([card]), None, &Default::default());
+        assert_eq!(offers.iter().map(|o| (o.name.as_str(), o.profile)).collect::<Vec<_>>(), vec![("DELL U2722DE", 2)]);
+        assert_eq!(offers_in(&serde_json::json!([card]), None, &names)[0].name, "DELL U2722DE 2");
     }
 
     #[test]

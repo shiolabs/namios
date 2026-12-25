@@ -1,7 +1,7 @@
-# Internet Accounts for Calendar and Contacts (Google, Microsoft, iCloud, Nextcloud, CalDAV) via
+# Internet Accounts for calendars, contacts and mail (Google, Microsoft, iCloud, Nextcloud, CalDAV) via
 # GNOME Online Accounts, with browser sign-in that works without GNOME Settings.
 #
-# Mail is off for every account: namiOS has no mail app. evolution-ews adds Microsoft calendars.
+# namiOS has no mail app: mail is for the one someone installs. evolution-ews adds Microsoft calendars.
 name: namios-accounts
 version: "1.0"
 source:
@@ -34,7 +34,3 @@ install: |
   ln -s $ews/lib/evolution-data-server $out/lib/namios-eds/lib/evolution-data-server
 env:
   EDS_EXTRA_PREFIXES: /run/current-system/sw/lib/namios-eds
-files:
-  /etc/goa.conf: |
-    [all]
-    mail=false

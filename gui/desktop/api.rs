@@ -205,7 +205,9 @@ fn output(asked: &Value, reply: UnixStream) {
             let Some(d) = now.outputs.iter().find(|d| d.id == w).or_else(|| now.outputs.iter().find(|d| d.name.to_lowercase() == lower)).or_else(|| now.outputs.iter().find(|d| d.name.to_lowercase().contains(&lower))) else {
                 return error("not_found", format!("No sound output called \"{w}\". `nami desktop output` lists them."));
             };
-            run("wpctl", &["set-default", &d.id]);
+            if !crate::sound::choose(&d.id) {
+                return error("failed", format!("\"{}\" couldn't be turned on. Try again.", d.name));
+            }
             crate::system::sound_changed();
         }
         ok(sound_of(&list()))

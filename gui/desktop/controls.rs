@@ -56,7 +56,7 @@ pub struct Level {
 /// Not a NetworkManager connection id.
 const TAILSCALE: &str = "tailscale";
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -171,6 +171,16 @@ fn go(program: &str, args: &[&str]) {
     }
 }
 
+fn play_through(id: String) {
+    if demo() {
+        return;
+    }
+    std::thread::spawn(move || {
+        crate::sound::choose(&id);
+        crate::system::sound_changed();
+    });
+}
+
 /// Screen brightness has its own queue (`screen_light::set`).
 #[derive(Default)]
 struct Asked {
@@ -273,15 +283,13 @@ pub fn devices_in(status: &str, section: &str) -> Vec<Device> {
 }
 
 fn named(mut outputs: Vec<Device>) -> Vec<Device> {
-    if outputs.is_empty() {
-        return outputs;
-    }
-    let names = crate::sound::output_names();
+    let (names, offers) = crate::sound::outputs();
     for d in &mut outputs {
         if let Some(name) = d.id.parse::<u32>().ok().and_then(|i| names.get(&i)) {
             d.name = name.clone();
         }
     }
+    outputs.extend(offers.into_iter().map(|(id, name)| Device { id, name, ..Default::default() }));
     outputs
 }
 
@@ -2792,7 +2800,7 @@ impl Controls {
             let id = d.id.clone();
             let icon = pods.map_or_else(|| output_glyph(&d.name), |p| crate::pods::glyph(&p.kind()));
             self.device_row(i, icon, d.name.clone(), d.on, right, move |this, _, cx| {
-                go("wpctl", &["set-default", &id]);
+                play_through(id.clone());
                 this.set_here(cx);
             }, cx)
         }).collect()

@@ -1,5 +1,5 @@
 //! Settings › Internet Accounts: calendar and contact accounts stored by GNOME Online
-//! Accounts (goa-daemon) and read by Evolution Data Server. Mail is disabled for every account.
+//! Accounts (goa-daemon) and read by Evolution Data Server. Mail is for the mail app someone installs (namiOS has none).
 //! Google and Microsoft sign in via GOA's browser flow (`namios-accounts`); the rest take a
 //! password checked with a WebDAV PROPFIND. Accounts are never written to a nami file.
 
@@ -109,6 +109,7 @@ pub struct Account {
     /// `None` if the provider has none.
     pub calendar: Option<bool>,
     pub contacts: Option<bool>,
+    pub mail: Option<bool>,
     /// Set up by an administrator; can't be removed here.
     pub locked: bool,
 }
@@ -193,7 +194,7 @@ fn boolean(props: &HashMap<String, OwnedValue>, key: &str) -> bool {
     props.get(key).and_then(|v| bool::try_from(v).ok()).unwrap_or(false)
 }
 
-/// goa-daemon is D-Bus activated. Also disables mail on any account.
+/// goa-daemon is D-Bus activated.
 pub fn read() -> Goa {
     let Ok(conn) = session() else { return Goa::Absent };
     let reply = match conn.call_method(Some(GOA), "/org/gnome/OnlineAccounts", Some("org.freedesktop.DBus.ObjectManager"), "GetManagedObjects", &()) {
@@ -212,9 +213,6 @@ pub fn read() -> Goa {
             }
             let (id, provider) = (string(a, "Id"), string(a, "ProviderType"));
             let (has_calendar, has_contacts, has_mail) = features(&provider);
-            if has_mail && !boolean(a, "MailDisabled") {
-                let _ = set_on(&conn, path.as_str(), "MailDisabled", true);
-            }
             let caldav = conf.get(&id).and_then(|c| c.get("CalDavUri")).cloned().unwrap_or_default();
             Some(Account {
                 label: label_of(&provider, &string(a, "ProviderName"), &caldav),
@@ -222,6 +220,7 @@ pub fn read() -> Goa {
                 attention: boolean(a, "AttentionNeeded"),
                 calendar: has_calendar.then(|| !boolean(a, "CalendarDisabled")),
                 contacts: has_contacts.then(|| !boolean(a, "ContactsDisabled")),
+                mail: has_mail.then(|| !boolean(a, "MailDisabled")),
                 locked: boolean(a, "IsLocked"),
                 path: path.to_string(),
                 id,
@@ -652,13 +651,58 @@ fn take_off(g: &mut Shell, path: String, cx: &mut Context<Shell>) {
     cx.notify();
 }
 
-fn turn(g: &mut Shell, path: String, calendar: bool, on: bool, cx: &mut Context<Shell>) {
+/// What an account can be used for, each with a switch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Feature {
+    Mail,
+    Calendars,
+    Contacts,
+}
+
+impl Feature {
+    const ALL: [Feature; 3] = [Feature::Mail, Feature::Calendars, Feature::Contacts];
+
+    fn label(self) -> &'static str {
+        match self {
+            Feature::Mail => "Mail",
+            Feature::Calendars => "Calendars",
+            Feature::Contacts => "Contacts",
+        }
+    }
+
+    /// Used in element and test ids.
+    fn id(self) -> &'static str {
+        match self {
+            Feature::Mail => "account-mail",
+            Feature::Calendars => "account-calendar",
+            Feature::Contacts => "account-contacts",
+        }
+    }
+
+    fn property(self) -> &'static str {
+        match self {
+            Feature::Mail => "MailDisabled",
+            Feature::Calendars => "CalendarDisabled",
+            Feature::Contacts => "ContactsDisabled",
+        }
+    }
+
+    fn of(self, a: &mut Account) -> &mut Option<bool> {
+        match self {
+            Feature::Mail => &mut a.mail,
+            Feature::Calendars => &mut a.calendar,
+            Feature::Contacts => &mut a.contacts,
+        }
+    }
+}
+
+fn turn(g: &mut Shell, path: String, feature: Feature, on: bool, cx: &mut Context<Shell>) {
     if let Goa::Here(list) = &mut g.os.settings.live.accounts
         && let Some(a) = list.iter_mut().find(|a| a.path == path)
     {
-        if calendar { a.calendar = Some(on) } else { a.contacts = Some(on) }
+        *feature.of(a) = Some(on);
     }
-    let property = if calendar { "CalendarDisabled" } else { "ContactsDisabled" };
+    let property = feature.property();
     cx.spawn(async move |this, cx| {
         let done = crate::bounded::apart(move || set_feature(&path, property, !on)).await.unwrap_or_else(|| Err(unavailable()));
         let _ = this.update(cx, |g, cx| {
@@ -735,7 +779,7 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
         Goa::Here(list) => list,
     };
     let busy = g.os.accounts.signing.is_some() || g.os.accounts.sheet.is_some();
-    let mut body = body.child(crate::ui::intro("Add your accounts to see their calendars in Calendar and the menu bar."));
+    let mut body = body.child(crate::ui::intro("Add your accounts to use them in Calendar, Contacts and your mail app."));
     for (i, a) in accounts.iter().enumerate() {
         let path = a.path.clone();
         let control = if a.attention {
@@ -763,17 +807,17 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
         } else {
             div().into_any_element()
         };
-        let features: Vec<(&str, bool, bool)> = [("Calendars", true, a.calendar), ("Contacts", false, a.contacts)].into_iter().filter_map(|(label, cal, on)| Some((label, cal, on?))).collect();
+        let features: Vec<(Feature, bool)> = Feature::ALL.into_iter().filter_map(|f| Some((f, (*f.of(&mut a.clone()))?))).collect();
         let mut rows = vec![heading_row(a, control, features.is_empty())];
         let n = features.len();
-        for (j, (label, cal, on)) in features.into_iter().enumerate() {
+        for (j, (feature, on)) in features.into_iter().enumerate() {
             let p = path.clone();
-            let toggle = said_switch(switch(ElementId::Name(format!("account-{}-{i}", if cal { "calendar" } else { "contacts" }).into()), on), label, on)
+            let toggle = said_switch(switch(ElementId::Name(format!("{}-{i}", feature.id()).into()), on), feature.label(), on)
                 .relative()
-                .child(crate::look::placed(if cal { "account-calendar" } else { "account-contacts" }))
+                .child(crate::look::placed(feature.id()))
                 .stop(cx)
-                .on_click(cx.listener(move |g, _, _, cx| turn(g, p.clone(), cal, !on, cx)));
-            rows.push(row(label, "", toggle.into_any_element(), j + 1 == n));
+                .on_click(cx.listener(move |g, _, _, cx| turn(g, p.clone(), feature, !on, cx)));
+            rows.push(row(feature.label(), "", toggle.into_any_element(), j + 1 == n));
         }
         body = body.child(card("", rows));
     }
@@ -943,7 +987,7 @@ mod tests {
         for k in Kind::ALL {
             assert_eq!(Kind::by_id(k.id()), Some(k));
         }
-        // Mail is disabled for all, so every kind needs calendars.
+        // Every kind has calendars.
         for k in Kind::ALL {
             assert!(features(k.provider()).0, "{k:?}");
         }
@@ -1060,7 +1104,7 @@ mod tests {
 
     #[test]
     fn an_account_already_here_isnt_added_twice() {
-        let a = Account { id: "a".into(), path: "/a".into(), provider: "webdav".into(), label: "CalDAV".into(), identity: "ada@dav.example.com".into(), attention: false, calendar: Some(true), contacts: None, locked: false };
+        let a = Account { id: "a".into(), path: "/a".into(), provider: "webdav".into(), label: "CalDAV".into(), identity: "ada@dav.example.com".into(), attention: false, calendar: Some(true), contacts: None, mail: None, locked: false };
         assert!(already(std::slice::from_ref(&a), Kind::CalDav, "Ada@dav.example.com"));
         assert!(!already(std::slice::from_ref(&a), Kind::Nextcloud, "ada@dav.example.com"));
         assert!(!already(std::slice::from_ref(&a), Kind::ICloud, "ada@dav.example.com"));

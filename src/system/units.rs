@@ -13,6 +13,11 @@ pub(super) fn exec_program(exec: &str) -> Option<String> {
 }
 
 /// Same as install.sh's: most of the memory but never all (builds run in it).
+/// The store read-only from the start on (store_lock.rs).
+pub(super) fn store_unit(nami: &str) -> String {
+    format!("[Unit]\nDescription=The program store, read-only for everyone but nami\nDefaultDependencies=no\nRequiresMountsFor=/nix/store\nBefore=sysinit.target nami-daemon.service\n[Service]\nType=oneshot\nRemainAfterExit=true\nExecStart={nami} store-lock\nExecStop={nami} store-lock --off\n[Install]\nWantedBy=sysinit.target\n")
+}
+
 pub(super) fn daemon_unit(nami: &str) -> String {
     format!("[Unit]\nDescription=nami daemon (store access for people without root)\n[Service]\nExecStart={nami} daemon\nRestart=on-failure\nPrivateTmp=true\nMemoryMax=80%\n[Install]\nWantedBy=multi-user.target\n")
 }
@@ -74,11 +79,12 @@ impl Writer<'_> {
         self.put(&format!("{s}/nscd.service"), 0o444, format!("[Unit]\nDescription=Name Service Cache Daemon (nsncd)\nBefore=nss-lookup.target nss-user-lookup.target\nWants=nss-lookup.target nss-user-lookup.target\n[Service]\nType=notify\nExecStart={}/bin/nsncd\nEnvironment=LD_LIBRARY_PATH={}\nRuntimeDirectory=nscd\nRuntimeDirectoryPreserve=yes\nRestart=always\n[Install]\nWantedBy=multi-user.target\n", self.pkg("nsncd")?, self.nss_path()?))?;
         let nami = "/nami/bin/nami";
         self.put(&format!("{s}/nami-daemon.service"), 0o444, daemon_unit(nami))?;
+        self.put(&format!("{s}/nami-store.service"), 0o444, store_unit(nami))?;
         self.put(&format!("{u}/nami-first-login.service"), 0o444, format!("[Unit]\nDescription=your nami setup: your user.nami in the folder the computer was made from\nConditionUser=!@system\nConditionPathExists=!%h/user.nami\nConditionPathExists=!%h/.config/nami/user.nami\n[Service]\nType=oneshot\nTimeoutStartSec=2h\nExecStart={}/first-login\n[Install]\nWantedBy=default.target\n", self.sys))?;
         let wants: Vec<(&str, Vec<&str>)> = vec![
             ("units/system/multi-user.target.wants", vec!["nscd.service", "dbus-broker.service", "nami-daemon.service", "systemd-resolved.service", "systemd-timesyncd.service"]),
             ("units/system/getty.target.wants", vec!["getty@tty1.service", if crate::cross::arm() { "serial-getty@ttyAMA0.service" } else { "serial-getty@ttyS0.service" }]),
-            ("units/system/sysinit.target.wants", vec!["systemd-repart.service"]),
+            ("units/system/sysinit.target.wants", vec!["systemd-repart.service", "nami-store.service"]),
             ("units/user/default.target.wants", vec!["nami-first-login.service"]),
         ];
         let entries: Vec<Entry> = self.pkgs.iter().map(|(a, p)| Entry { attr: a.clone(), name: a.clone(), paths: p.clone() }).collect();

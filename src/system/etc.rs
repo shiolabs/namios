@@ -393,6 +393,12 @@ exit 1
             }
         }
         self.put("etc/sysusers.d/zz-nami-people.conf", 0o444, joins)?;
+        // bash stays the shell in passwd, so a missing or broken shell never keeps someone out;
+        // an interactive one becomes theirs.
+        let shells: String = spec.people.iter().filter_map(|p| Some(format!("{})\n{};;\n", p.login, crate::home::login_switch(p.login_shell.as_deref()?)))).collect();
+        if !shells.is_empty() {
+            self.put("etc/bashrc.d/zz-nami-login-shell.sh", 0o444, format!("case \"$(id -un)\" in\n{shells}esac\n"))?;
+        }
         // In the system, not their home: a key taken out of the file is out with the next version.
         for p in spec.people.iter().filter(|p| !p.ssh_keys.is_empty()) {
             self.put(&format!("etc/ssh/authorized_keys.d/{}", p.login), 0o444, p.ssh_keys.iter().map(|k| format!("{}\n", k.trim())).collect::<String>())?;

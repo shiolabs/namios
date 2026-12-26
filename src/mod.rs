@@ -282,6 +282,11 @@ pub fn check_whole(os: &Os) -> Vec<String> {
     if !os.packages.iter().any(|p| p == "systemd") {
         out.push("nothing here starts the computer: list base (or a package that lists it, like namios)".into());
     }
+    for (name, sh) in os.users.iter().filter_map(|(n, u)| Some((n, u.login_shell.as_ref()?))) {
+        if !os.packages.iter().any(|p| p == sh) {
+            out.push(format!("os.users.{name}.login-shell: {sh} isn't installed: list {sh} under packages"));
+        }
+    }
     if !os.desktop.is_empty() && os.login_screen.is_none() {
         out.push(format!("os.desktop: {} needs a login screen: list namios-greeter or gdm", os.desktop.join(", ")));
     }
@@ -372,6 +377,7 @@ fn people(os: &Os, passwords: Passwords, host: &str, passwd: &str) -> Result<Vec
             password,
             groups: u.groups.clone(),
             ssh_keys: u.ssh_key.clone(),
+            login_shell: u.login_shell.clone(),
             child: u.child,
             hours: u.hours.as_deref().and_then(parse_hours),
             without: u.without.clone(),

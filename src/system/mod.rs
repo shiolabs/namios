@@ -141,6 +141,8 @@ pub struct Person {
     pub groups: Vec<String>,
     /// The keys they log in with over SSH (os.users.<them>.ssh-key).
     pub ssh_keys: Vec<String>,
+    /// zsh or fish, in place of bash (os.users.<them>.login-shell).
+    pub login_shell: Option<String>,
     /// A child (parental controls): in the children group.
     pub child: bool,
     /// A child's hours, as seconds after midnight (from, to).
@@ -850,7 +852,7 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let store = Store::open_direct_readonly(&tmp).unwrap();
         let w = Writer { store: &store, dir: tmp.join("sys"), sys: "/nami/os/system-1".into(), pkgs: Vec::new(), tools: Vec::new(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), modules: Vec::new(), libraries: Vec::new(), restart_on: Default::default() };
-        let person = |login: &str, uid, admin| Person { login: login.into(), name: login.to_uppercase(), uid, admin, password: format!("$6$x${login}"), groups: if login == "bob" { vec!["docker".into()] } else { Vec::new() }, ssh_keys: if login == "ann" { vec!["ssh-ed25519 AAAA one".into(), "ssh-ed25519 AAAA two".into()] } else { Vec::new() }, child: login == "bob", hours: None, without: Vec::new() };
+        let person = |login: &str, uid, admin| Person { login: login.into(), name: login.to_uppercase(), uid, admin, password: format!("$6$x${login}"), groups: if login == "bob" { vec!["docker".into()] } else { Vec::new() }, ssh_keys: if login == "ann" { vec!["ssh-ed25519 AAAA one".into(), "ssh-ed25519 AAAA two".into()] } else { Vec::new() }, login_shell: (login == "ann").then(|| "zsh".into()), child: login == "bob", hours: None, without: Vec::new() };
         let files = serde_yaml::Mapping::new();
         let spec = Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
@@ -921,7 +923,7 @@ mod tests {
         let spec = |files: &str| Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
             desktops: Vec::new(), login_screen: None, distribution: None, packages: Vec::new(),
-            people: vec![Person { login: "ada".into(), name: "Ada".into(), uid: 1000, admin: true, password: "$6$x$y".into(), groups: Vec::new(), ssh_keys: Vec::new(), child: false, hours: None, without: Vec::new() }],
+            people: vec![Person { login: "ada".into(), name: "Ada".into(), uid: 1000, admin: true, password: "$6$x$y".into(), groups: Vec::new(), ssh_keys: Vec::new(), login_shell: None, child: false, hours: None, without: Vec::new() }],
             settings: None, files: serde_yaml::from_str(files).unwrap(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
         };
         let e = w.own_files(&spec("/run/x.conf: { content: 'a', owner: grace }\n")).unwrap_err().to_string();

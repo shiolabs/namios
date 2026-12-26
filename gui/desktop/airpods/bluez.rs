@@ -153,9 +153,9 @@ fn said(e: zbus::Error) -> String {
 /// Trusts so it reconnects on its own; 60 s timeout since pairing waits for the user.
 /// AirPods show no code: one that asks to compare isn't them.
 pub fn pair(path: &str) -> Result<(), String> {
-    let conn = bus(Duration::from_secs(60)).map_err(said)?;
+    let bus = zbus::blocking::connection::Builder::system().map_err(said)?.method_timeout(Duration::from_secs(60));
     let device = OwnedObjectPath::try_from(path).map_err(|e| e.to_string())?;
-    crate::pairing::pair_on(&conn, &device, Box::new(|ask| if let crate::pairing::Ask::Compare(_, answer) = ask { answer.say(false) }))
+    crate::pairing::pair_on(bus, &device, Box::new(|ask| if let crate::pairing::Ask::Compare(_, answer) = ask { answer.say(false) }))
 }
 
 pub fn connect(conn: &Connection, path: &str) -> Result<(), String> {

@@ -238,8 +238,7 @@ fn serve() -> (mpsc::UnboundedReceiver<Heard>, mpsc::UnboundedSender<Heard>, Sen
     let (say, said) = channel();
     std::thread::spawn(move || {
         let run = || -> zbus::Result<()> {
-            let conn = Connection::session()?;
-            conn.object_server().at(PATH, Server { next: AtomicU32::new(1), heard })?;
+            let conn = zbus::blocking::connection::Builder::session()?.serve_at(PATH, Server { next: AtomicU32::new(1), heard })?.build()?;
             conn.request_name_with_flags(NAME, zbus::fdo::RequestNameFlags::ReplaceExisting.into())?;
             for what in said {
                 let said = match what {

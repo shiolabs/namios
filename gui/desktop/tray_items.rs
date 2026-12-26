@@ -147,9 +147,9 @@ fn listen(conn: &Connection, look: &Sender<Do>, services: &Arc<Mutex<Vec<String>
 
 fn run(send: mpsc::UnboundedSender<Vec<Item>>, asked: Receiver<Do>, nudge: Sender<Do>) -> zbus::Result<()> {
     // So a stuck app doesn't block the others.
-    let conn = zbus::blocking::connection::Builder::session()?.method_timeout(std::time::Duration::from_secs(3)).build()?;
     let ours = Arc::new(Mutex::new(Vec::new()));
-    conn.object_server().at(WATCHER_PATH, Watcher { items: ours.clone(), look: nudge.clone() })?;
+    let watcher = Watcher { items: ours.clone(), look: nudge.clone() };
+    let conn = zbus::blocking::connection::Builder::session()?.method_timeout(std::time::Duration::from_secs(3)).serve_at(WATCHER_PATH, watcher)?.build()?;
     let looked_at = Arc::new(Mutex::new(Vec::new()));
     listen(&conn, &nudge, &looked_at);
     let own = conn.request_name_with_flags(WATCHER, zbus::fdo::RequestNameFlags::DoNotQueue.into()).is_ok_and(|r| matches!(r, zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner));

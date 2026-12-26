@@ -140,15 +140,17 @@ fn device_at(conn: &Connection, address: &str) -> Result<OwnedObjectPath, String
 
 /// Pairs with the device of this address, trusts it so it reconnects by itself, and connects.
 pub fn pair(address: &str, asks: impl Fn(Ask) + Send + Sync + 'static) -> Result<(), String> {
-    let conn = zbus::blocking::connection::Builder::system().and_then(|b| b.method_timeout(WAIT).build()).map_err(said)?;
-    let device = device_at(&conn, address)?;
-    pair_on(&conn, &device, Box::new(asks))
+    let bus = || zbus::blocking::connection::Builder::system().map(|b| b.method_timeout(WAIT)).map_err(said);
+    let device = device_at(&bus()?.build().map_err(said)?, address)?;
+    pair_on(bus()?, &device, Box::new(asks))
 }
 
-/// [`pair`] for a device known by its object.
-pub fn pair_on(conn: &Connection, device: &OwnedObjectPath, asks: Asks) -> Result<(), String> {
+/// [`pair`] for a device known by its object, on a connection of the pairing's own. The agent is
+/// there as it's built: one added to an open connection may miss what BlueZ asks first (zbus
+/// starts to listen a moment after), and the pairing hangs.
+pub fn pair_on(bus: zbus::blocking::connection::Builder<'_>, device: &OwnedObjectPath, asks: Asks) -> Result<(), String> {
     let agent = ObjectPath::from_static_str_unchecked(AGENT);
-    conn.object_server().at(&agent, Agent { device: device.clone(), asks }).map_err(said)?;
+    let conn = bus.serve_at(&agent, Agent { device: device.clone(), asks }).and_then(|b| b.build()).map_err(said)?;
     let done = (|| {
         conn.call_method(Some(BLUEZ), "/org/bluez", Some(MANAGER), "RegisterAgent", &(&agent, "KeyboardDisplay")).map_err(said)?;
         let paired = conn.call_method(Some(BLUEZ), device, Some(DEVICE), "Pair", &());
@@ -163,7 +165,6 @@ pub fn pair_on(conn: &Connection, device: &OwnedObjectPath, asks: Asks) -> Resul
         conn.call_method(Some(BLUEZ), device, Some(DEVICE), "Connect", &()).map(|_| ()).map_err(said)
     })();
     let _ = conn.call_method(Some(BLUEZ), "/org/bluez", Some(MANAGER), "UnregisterAgent", &(&agent,));
-    let _ = conn.object_server().remove::<Agent, _>(&agent);
     done
 }
 
@@ -256,8 +257,7 @@ mod tests {
         let heard = Arc::new(Mutex::new(Heard::default()));
         let to = |b: &Bus| zbus::blocking::connection::Builder::address(b.1.as_str()).unwrap();
         let _bluez = to(&bus).name(BLUEZ).unwrap().serve_at("/org/bluez", Manager(heard.clone())).unwrap().serve_at("/org/bluez/hci0/dev_AA", Device(heard.clone(), kind)).unwrap().build().unwrap();
-        let conn = to(&bus).method_timeout(Duration::from_secs(10)).build().unwrap();
-        let done = pair_on(&conn, &OwnedObjectPath::try_from("/org/bluez/hci0/dev_AA").unwrap(), Box::new(asks));
+        let done = pair_on(to(&bus).method_timeout(Duration::from_secs(10)), &OwnedObjectPath::try_from("/org/bluez/hci0/dev_AA").unwrap(), Box::new(asks));
         let h = heard.lock().unwrap();
         assert!(h.agent.is_none(), "the agent goes with the pairing");
         Some((done, h.log.clone()))

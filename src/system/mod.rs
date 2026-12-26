@@ -437,6 +437,10 @@ fn paths_of(store: &Store, index: &Index, builder: &crate::build::Builder, name:
     } else if !pkg.unfree && !all_had(store, &paths)? {
         // nixpkgs' own build of it failed, so no cache has it: built here if
         // the catalog knows how, else left out (as `nami apply` does).
+        if pkg.closure.is_none() && let Some(earlier) = index.newest_had(store, name, None) {
+            crate::say!("{name} is at {}: no binary cache has {} yet, and nami can't build it here", crate::query::version_of(&earlier.name), crate::query::version_of(&pkg.name));
+            return Ok(earlier.install_paths());
+        }
         ensure!(pkg.closure.is_some(), "no binary cache has it (nixpkgs couldn't build it), and the catalog has no way to build it here; a later catalog may have it");
         crate::say!("building {attr} (no binary cache has it)");
         builder.ensure_catalog(attr)?;

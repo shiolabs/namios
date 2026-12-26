@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::bounded;
+use crate::newer;
 use crate::settings::Settings;
 
 #[derive(Default)]
@@ -172,6 +173,9 @@ fn away_line(s: &Settings, awake: bool) -> Vec<String> {
     when(if power.lock_with_screen { screen } else { None }, "nami-desktop lock");
     when(screen, "niri msg action power-off-monitors");
     when(sleep, "systemctl suspend");
+    // An update's desktop takes this one's place while nobody's looking (newer.rs), before it locks.
+    let quiet = screen.map_or(newer::QUIET, |m| newer::QUIET.min(m * 30));
+    line.splice(2..2, ["timeout".to_string(), quiet.to_string(), "nami-desktop newer".to_string()]);
     line.extend(["lock".to_string(), "nami-desktop lock".to_string()]);
     if power.lock_on_sleep {
         line.extend(["before-sleep".to_string(), "nami-desktop lock".to_string()]);
@@ -557,7 +561,7 @@ mod tests {
         let line = away_line(&s, false).join(" ");
         assert!(line.contains("timeout 600 nami-desktop lock") && line.contains("timeout 1800 systemctl suspend"), "{line}");
         let line = away_line(&s, true).join(" ");
-        assert!(!line.contains("timeout"), "{line}");
+        assert!(line.contains("timeout 180 nami-desktop newer") && line.matches("timeout").count() == 1, "{line}");
         assert!(line.contains("lock nami-desktop lock") && line.contains("before-sleep nami-desktop lock"), "{line}");
     }
 

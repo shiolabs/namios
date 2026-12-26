@@ -45,6 +45,10 @@ impl NamiOs for Impl {
         super::switch(store, file, config, dry_run, super::When::Now)
     }
 
+    fn go_live(&self, root: &Path) -> Result<()> {
+        super::go_live(root)
+    }
+
     fn daily_update(&self, store: &Store) -> Result<()> {
         super::cmd::os_update(store)
     }

@@ -134,6 +134,7 @@ mod login;
 mod menu;
 mod meters;
 mod monitor;
+mod newer;
 mod niri;
 mod notifications;
 mod osd;
@@ -301,6 +302,7 @@ fn main() {
     // Locale for the clock's 12/24-hour format.
     unsafe { libc::setlocale(libc::LC_ALL, c"".as_ptr()) };
     // Every display can disappear (monitor sleep, unplug) and the desktop keeps running.
+    newer::started();
     mark("asked");
     switcher::start();
     keys::start();
@@ -421,6 +423,7 @@ fn main() {
                         "desktop-menu" => wallpaper::menu_by_keys(cx),
                         "menu-bar" => bar_keys::toggle(cx),
                         "lock" => power::lock(),
+                        "newer" => newer::take_over(cx),
                         "capture" => capture::panel(cx),
                         "connect" => connect::show(cx),
                         other if other.starts_with("share ") => share_sheet::show(serde_json::from_str(&other["share ".len()..]).unwrap_or_default(), cx),

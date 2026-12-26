@@ -133,6 +133,11 @@ pub(crate) fn os_update(store: &Store) -> Result<()> {
         }
         return Err(e);
     }
+    // In use at once, by a unit of its own: this one's /tmp is, and it may be one of what changes.
+    let live = std::process::Command::new("systemd-run").args(["--quiet", "--collect", "--wait", "--pipe", "--unit=nami-go-live", "/nami/bin/nami", "os-go-live"]).status();
+    if !live.is_ok_and(|s| s.success()) {
+        eprintln!("{}", style::err().line("warning: the update is used from the next start (above)"));
+    }
     // Apps namiOS added since: offered (Settings › Updates, a notification), never installed by themselves.
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     // With what its own packages bring (./packages/mine listing an app): not offered again.

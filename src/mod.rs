@@ -951,6 +951,162 @@ pub enum When {
 /// In a system: the system file's text it was made from (root's alone: it may hold secrets).
 pub const MADE_FROM: &str = "made-from.nami";
 
+/// The running computer onto `dir`: its files and links, its changed services started again, what's
+/// new started. Whether it went well, and what it said of each service and file.
+fn go_to(root: &Path, current: Option<&Path>, dir: &Path) -> Result<(bool, Vec<String>)> {
+    let mut out = Vec::new();
+    // Files with `reload:`/`restart:` (old system's too), to tell what the switch changes.
+    let watched = system::watch(root, &[current, Some(dir)].into_iter().flatten().collect::<Vec<_>>());
+    let changed = current.map(|c| system::changed_units(root, c, dir)).unwrap_or_default();
+    let status = std::process::Command::new(dir.join("activate")).status()?;
+    let _ = crate::services::systemctl().arg("daemon-reload").status();
+    // Old tray-* units the new system has under nami's name: stopped. Not the daemon,
+    // which may be running this switch; it goes at the next start.
+    for u in current.map(|c| system::renamed_units(c, dir)).unwrap_or_default() {
+        let _ = crate::services::systemctl().args(["stop", "--no-block", &u]).status();
+        let _ = crate::services::systemctl().args(["reset-failed", &u]).stderr(std::process::Stdio::null()).status();
+    }
+    out.extend(system::run_changed(root, &watched));
+    for u in &changed {
+        out.extend(crate::etc::run_on_change(u, &crate::etc::OnChange { reload: Vec::new(), restart: vec![u.clone()] }));
+        // A timer enabled again (`updates: auto` after `manual`) starts now;
+        // masked, it's "failed", which try-restart skips.
+        let enabled = || crate::services::systemctl().args(["is-enabled", u]).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "enabled");
+        if u.ends_with(".timer") && enabled() {
+            let _ = crate::services::systemctl().args(["reset-failed", u]).stderr(std::process::Stdio::null()).status();
+            let _ = crate::services::systemctl().args(["start", "--no-block", u]).status();
+        }
+    }
+    let _ = crate::services::systemctl().args(["start", "--no-block", "default.target"]).status();
+    Ok((status.success(), out))
+}
+
+/// How a computer is doing, to tell whether a switch broke something: its services that have failed,
+/// and whether it has a way out to the network.
+struct Health {
+    failed: BTreeSet<String>,
+    network: bool,
+}
+
+impl Health {
+    fn now() -> Health {
+        let out = crate::services::systemctl().args(["list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"]).output();
+        let failed = out.map(|o| Health::units(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default();
+        Health { failed, network: crate::after_apply::has_default_route() }
+    }
+
+    fn units(list: &str) -> BTreeSet<String> {
+        list.lines().filter_map(|l| l.split_whitespace().next()).map(String::from).collect()
+    }
+
+    /// What's wrong in `now` that wasn't before: a service that had failed already isn't the update's.
+    fn worse(&self, now: &Health) -> Option<String> {
+        let new: Vec<&str> = now.failed.difference(&self.failed).map(String::as_str).collect();
+        match (new.is_empty(), self.network && !now.network) {
+            (false, _) => Some(format!("{} failed", new.join(", "))),
+            (_, true) => Some("the network went".to_string()),
+            _ => None,
+        }
+    }
+
+    /// Watched for `long`: a failed service ends it at once, a network has until then to be back.
+    fn worse_after(&self, long: std::time::Duration) -> Option<String> {
+        let end = std::time::Instant::now() + long;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let now = Health::now();
+            let wrong = self.worse(&now);
+            if wrong.is_none() && std::time::Instant::now() < end {
+                continue;
+            }
+            if now.failed.is_subset(&self.failed) && std::time::Instant::now() < end {
+                continue;
+            }
+            return wrong;
+        }
+    }
+}
+
+/// Whether niri isn't the same program in the two systems (one that has none is no reason to
+/// wait). Its store path says nothing, nor do all its bytes: both change with the libraries beside
+/// it, whose places are patched in as it's installed. Its code doesn't.
+fn waits_for_restart(current: &Path, new: &Path) -> bool {
+    let niri = |system: &Path| std::fs::canonicalize(system.join("sw/bin/niri")).ok();
+    let (Some(a), Some(b)) = (niri(current), niri(new)) else { return false };
+    if a == b {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (std::fs::read(&a), std::fs::read(&b)) else { return true };
+    match (code_of(&a), code_of(&b)) {
+        (Some(a), Some(b)) => a != b,
+        _ => a != b,
+    }
+}
+
+/// A 64-bit little-endian ELF program's code and its constants (`.text`, `.rodata`); None for
+/// anything else.
+fn code_of(b: &[u8]) -> Option<[&[u8]; 2]> {
+    let int = |at: usize, len: usize| -> Option<usize> { usize::try_from(b.get(at..at.checked_add(len)?)?.iter().rev().fold(0u64, |n, x| n << 8 | u64::from(*x))).ok() };
+    if b.get(..6)? != b"\x7fELF\x02\x01" {
+        return None;
+    }
+    let (table, size, count, names) = (int(0x28, 8)?, int(0x3a, 2)?, int(0x3c, 2)?, int(0x3e, 2)?);
+    let header = |i: usize| table.checked_add(i.checked_mul(size)?);
+    let content = |i: usize| -> Option<&[u8]> {
+        let (from, len) = (int(header(i)? + 0x18, 8)?, int(header(i)? + 0x20, 8)?);
+        b.get(from..from.checked_add(len)?)
+    };
+    let names = content(names)?;
+    let section = |name: &[u8]| (0..count).find(|&i| header(i).and_then(|h| int(h, 4)).and_then(|at| names.get(at..)).is_some_and(|n| n.starts_with(name) && n.get(name.len()) == Some(&0))).and_then(content);
+    Some([section(b".text")?, section(b".rodata")?])
+}
+
+/// `nami os-go-live`: the daily update, in the boot menu already, on the running computer too, with
+/// no restart. Apps that are open go on as they are, and are the new ones as they're next opened. A
+/// new kernel waits for the restart (its modules stay the running one's: /run/booted-system). An
+/// update with a new niri waits for it whole: the niri that runs reads the system's niri.kdl as it
+/// changes, and may not know what a newer one is told there. If the switch goes wrong, the system
+/// before it is put back.
+pub(crate) fn go_live(root: &Path) -> Result<()> {
+    let here = |l: &str| std::fs::read_link(root.join(l)).ok().map(|p| root.join(p.to_string_lossy().trim_start_matches('/')));
+    let current = here("run/current-system").ok_or_else(|| anyhow!("no system is running here"))?;
+    let entries: Vec<u64> = system::boot_menu::entries(&root.join("boot")).iter().map(|e| e.generation).collect();
+    let Some(newest) = newest_made(&system::generations(root), &entries, root.join("boot/loader").is_dir()) else { return Ok(()) };
+    let now = image::generation_of(&current.to_string_lossy()).ok();
+    if now.is_some_and(|n| n >= newest) {
+        println!("the newest system is in use");
+        return Ok(());
+    }
+    let dir = system::os_dir(root).join(format!("system-{newest}"));
+    if waits_for_restart(&current, &dir) {
+        println!("namiOS change {newest} has a new niri: it's used from the next start");
+        return Ok(());
+    }
+    let before = Health::now();
+    let went = go_to(root, Some(&current), &dir).and_then(|(ok, lines)| {
+        ensure!(ok, "its files couldn't all be put in place");
+        // (What it broke may take a moment to say so, and a network a moment to be back.)
+        match before.worse_after(std::time::Duration::from_secs(20)) {
+            Some(what) => bail!("{what}"),
+            None => Ok(lines),
+        }
+    });
+    let lines = match went {
+        Ok(lines) => lines,
+        Err(e) => {
+            let back = go_to(root, Some(&dir), &current).is_ok_and(|(ok, _)| ok);
+            let now = if back { "the computer is back on the system before it" } else { "going back went wrong too: restart the computer" };
+            bail!("the update wasn't kept: {e:#}. {}, and nami tries the update again at the next start", now);
+        }
+    };
+    for l in lines {
+        println!("{l}");
+    }
+    let kernel = std::fs::read_link(root.join("run/booted-system/kernel")).ok() != std::fs::read_link(dir.join("kernel")).ok();
+    println!("{}", crate::style::out().line(&format!("✓ namiOS change {newest} is in use{}", if kernel { " · its new kernel after a restart" } else { "" })));
+    Ok(())
+}
+
 /// The system file has edits not applied yet: the newest system was made from other text.
 /// Those are an admin's, so the daily update waits. Unknown (an older system): false.
 pub(crate) fn not_applied(root: &Path, file: &Path) -> bool {
@@ -1148,30 +1304,9 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
     };
     let status = if when == When::Now {
         crate::log::status("Switching to it");
-        // Files with `reload:`/`restart:` (old system's too), to tell what the switch changes.
-        let watched = system::watch(root, &[current.as_deref(), Some(dir.as_path())].into_iter().flatten().collect::<Vec<_>>());
-        let changed = current.as_deref().map(|c| system::changed_units(root, c, &dir)).unwrap_or_default();
-        let status = std::process::Command::new(dir.join("activate")).status()?;
-        let _ = crate::services::systemctl().arg("daemon-reload").status();
-        // Old tray-* units the new system has under nami's name: stopped. Not the daemon,
-        // which may be running this switch; it goes at the next start.
-        for u in current.as_deref().map(|c| system::renamed_units(c, &dir)).unwrap_or_default() {
-            let _ = crate::services::systemctl().args(["stop", "--no-block", &u]).status();
-            let _ = crate::services::systemctl().args(["reset-failed", &u]).stderr(std::process::Stdio::null()).status();
-        }
-        said(system::run_changed(root, &watched));
-        for u in &changed {
-            said(crate::etc::run_on_change(u, &crate::etc::OnChange { reload: Vec::new(), restart: vec![u.clone()] }));
-            // A timer enabled again (`updates: auto` after `manual`) starts now;
-            // masked, it's "failed", which try-restart skips.
-            let enabled = || crate::services::systemctl().args(["is-enabled", u]).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "enabled");
-            if u.ends_with(".timer") && enabled() {
-                let _ = crate::services::systemctl().args(["reset-failed", u]).stderr(std::process::Stdio::null()).status();
-                let _ = crate::services::systemctl().args(["start", "--no-block", u]).status();
-            }
-        }
-        let _ = crate::services::systemctl().args(["start", "--no-block", "default.target"]).status();
-        status.success()
+        let (ok, lines) = go_to(root, current.as_deref(), &dir)?;
+        said(lines);
+        ok
     } else {
         true
     };
@@ -1661,6 +1796,68 @@ mod tests {
         assert_eq!(super::dictionaries("da_DK.UTF-8"), ["hunspellDicts.da_DK", "hunspellDicts.da-dk", "hunspellDicts.da_ANY", "hunspellDicts.da-any"]);
         assert_eq!(super::dictionaries("fr_BE.UTF-8@euro")[3], "hunspellDicts.fr-any");
         assert!(super::dictionaries("").is_empty());
+    }
+
+    /// A small ELF with this code, and this patched in where a program's libraries are named.
+    fn elf(code: &str, libraries: &str) -> Vec<u8> {
+        let names = b"\0.text\0.rodata\0.dynstr\0.shstrtab\0";
+        let sections: [(u32, &[u8]); 5] = [(0, b""), (7, b"constants"), (15, libraries.as_bytes()), (1, code.as_bytes()), (23, names)];
+        let mut b = vec![0u8; 64];
+        b[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        let mut headers = Vec::new();
+        for (name, content) in sections {
+            let mut h = [0u8; 64];
+            h[..4].copy_from_slice(&name.to_le_bytes());
+            h[0x18..0x20].copy_from_slice(&(b.len() as u64).to_le_bytes());
+            h[0x20..0x28].copy_from_slice(&(content.len() as u64).to_le_bytes());
+            headers.extend(h);
+            b.extend(content);
+        }
+        let table = b.len() as u64;
+        b[0x28..0x30].copy_from_slice(&table.to_le_bytes());
+        for (at, n) in [(0x3a, 64u16), (0x3c, 5), (0x3e, 4)] {
+            b[at..at + 2].copy_from_slice(&n.to_le_bytes());
+        }
+        b.extend(headers);
+        b
+    }
+
+    #[test]
+    fn a_new_niri_waits_for_the_restart() {
+        let d = std::env::temp_dir().join(format!("nami-new-niri-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let system = |name: &str, niri: Option<Vec<u8>>| {
+            let s = d.join(name);
+            std::fs::create_dir_all(s.join("sw/bin")).unwrap();
+            if let Some(n) = niri {
+                std::fs::write(d.join(format!("niri-{name}")), n).unwrap();
+                std::os::unix::fs::symlink(d.join(format!("niri-{name}")), s.join("sw/bin/niri")).unwrap();
+            }
+            s
+        };
+        let a = system("1", Some(elf("draws", "/nix/store/a-mesa-26.1/lib")));
+        // The same niri, on another mesa; another niri; one that's a script; none.
+        let same = system("2", Some(elf("draws", "/nix/store/b-mesa-26.1.2/lib")));
+        let newer = system("3", Some(elf("draws better", "/nix/store/a-mesa-26.1/lib")));
+        let (script, none) = (system("4", Some(b"#!/bin/sh".to_vec())), system("5", None));
+        assert!(!waits_for_restart(&a, &a) && !waits_for_restart(&a, &same));
+        assert!(waits_for_restart(&a, &newer) && waits_for_restart(&a, &script));
+        assert!(!waits_for_restart(&a, &none) && !waits_for_restart(&none, &a));
+        // Cut short: not read past its end.
+        let whole = elf("draws", "x");
+        assert!((0..whole.len() - 64).all(|n| code_of(&whole[..n]).is_none()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_update_that_breaks_something_is_worse() {
+        let h = |failed: &str, network| Health { failed: Health::units(failed), network };
+        let before = h("old.service loaded failed failed Something old\n", true);
+        assert_eq!(before.worse(&h("old.service loaded failed failed Something old\n", true)), None, "it had failed already");
+        assert_eq!(before.worse(&h("", true)), None);
+        assert_eq!(before.worse(&h("old.service x\ncups.service loaded failed failed CUPS\n", true)).unwrap(), "cups.service failed");
+        assert_eq!(before.worse(&h("", false)).unwrap(), "the network went");
+        assert_eq!(h("", false).worse(&h("", false)), None, "there was none before");
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! A `namios` folder on a drive: `system.nami.yaml`, per-person `<login>/user.nami.yaml` (or
-//! `user.nami.yaml` for the first person), or `source` (a config repo address). The ISO's
+//! A `namios` folder on a drive: `system.nami`, per-person `<login>/user.nami` (or
+//! `user.nami` for the first person), or `source` (a config repo address). The ISO's
 //! session installs it (live.rs, install.rs); a USB drive's first start applies it (seed.rs),
 //! boot partition first. Only USB and removable drives are read, read-only.
 
@@ -24,9 +24,9 @@ pub fn readme(stage: &Path) -> Result<()> {
     Ok(())
 }
 
-const README: &str = "Put your system.nami.yaml in this folder, and namiOS becomes that computer: its apps
+const README: &str = "Put your system.nami in this folder, and namiOS becomes that computer: its apps
 and settings, as the file says. Each person's own file goes in a folder of their
-login name: namios/ada/user.nami.yaml.
+login name: namios/ada/user.nami.
 
 Then start the computer from this drive.
 ";
@@ -63,7 +63,7 @@ pub fn take(top: &Path, to: &Path) -> Result<bool> {
 pub fn take_dir(dir: &Path, to: &Path) -> Result<bool> {
     let mut files: Vec<(PathBuf, PathBuf)> = Vec::new();
     for name in [COMPUTER, USER, SOURCE] {
-        // Older names (system.nami, computer.nami) are copied as system.nami.yaml.
+        // Older names (system.nami, computer.nami) are copied as system.nami.
         let found = nami_file(dir, name);
         if let Some(f) = found {
             ensure!(small(&f), "{}: not a file of up to 1 MB", f.display());
@@ -95,7 +95,7 @@ pub fn take_dir(dir: &Path, to: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// `<login>/` first, else the first person's `user.nami.yaml`, else the only one.
+/// `<login>/` first, else the first person's `user.nami`, else the only one.
 pub fn user_for(dir: &Path, login: &str) -> Option<String> {
     let read = |f: PathBuf| std::fs::read_to_string(f).ok().filter(|t| !t.trim().is_empty());
     let file = |d: PathBuf| crate::oldnames::find(&d.join(USER));
@@ -184,23 +184,23 @@ mod tests {
         std::fs::write(top.join("NAMIOS/README.txt"), "hi").unwrap();
         assert!(!take(&top, &to).unwrap());
         std::fs::write(top.join("NAMIOS/Computer.nami"), "packages: [namios, gimp]\n").unwrap();
-        std::fs::write(top.join("NAMIOS/Ada/user.nami.yaml"), "packages: [blender]\n").unwrap();
+        std::fs::write(top.join("NAMIOS/Ada/user.nami"), "packages: [blender]\n").unwrap();
         std::fs::create_dir_all(top.join("NAMIOS/not a login")).unwrap();
-        std::fs::write(top.join("NAMIOS/not a login/user.nami.yaml"), "x").unwrap();
+        std::fs::write(top.join("NAMIOS/not a login/user.nami"), "x").unwrap();
         assert!(take(&top, &to).unwrap());
-        assert_eq!(std::fs::read_to_string(to.join("system.nami.yaml")).unwrap(), "packages: [namios, gimp]\n");
-        assert_eq!(std::fs::read_to_string(to.join("ada/user.nami.yaml")).unwrap(), "packages: [blender]\n");
+        assert_eq!(std::fs::read_to_string(to.join("system.nami")).unwrap(), "packages: [namios, gimp]\n");
+        assert_eq!(std::fs::read_to_string(to.join("ada/user.nami")).unwrap(), "packages: [blender]\n");
         assert_eq!(std::fs::read_dir(&to).unwrap().count(), 2);
         assert_eq!(logins(&to), ["ada"]);
-        // system.nami.yaml wins over the pre-0.19 Computer.nami.
-        std::fs::write(top.join("NAMIOS/system.nami.yaml"), "packages: [namios, krita]\n").unwrap();
+        // system.nami wins over the pre-0.19 Computer.nami.
+        std::fs::write(top.join("NAMIOS/system.nami"), "packages: [namios, krita]\n").unwrap();
         assert!(take(&top, &to).unwrap());
-        assert_eq!(std::fs::read_to_string(to.join("system.nami.yaml")).unwrap(), "packages: [namios, krita]\n");
-        std::fs::remove_file(top.join("NAMIOS/system.nami.yaml")).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("system.nami")).unwrap(), "packages: [namios, krita]\n");
+        std::fs::remove_file(top.join("NAMIOS/system.nami")).unwrap();
         assert!(take(&top, &to).unwrap());
         assert_eq!(user_for(&to, "ada").as_deref(), Some("packages: [blender]\n"));
         assert_eq!(user_for(&to, "bob").as_deref(), Some("packages: [blender]\n"));
-        std::fs::write(top.join("NAMIOS/user.nami.yaml"), "packages: [krita]\n").unwrap();
+        std::fs::write(top.join("NAMIOS/user.nami"), "packages: [krita]\n").unwrap();
         std::fs::write(top.join("NAMIOS/source"), "github:ada/config/laptop\n").unwrap();
         assert!(take(&top, &to).unwrap());
         assert_eq!(user_for(&to, "ada").as_deref(), Some("packages: [blender]\n"));

@@ -1,7 +1,7 @@
 //! Install namiOS (`nami-gui --install-namios`), run in the ISO's live session (live.rs);
 //! needs no network. Opens by itself (`--ask`) with Try or Install, then Where (next to
 //! Windows or erase), You (account; session's language, keyboard, zone, Wi-Fi), Encrypt
-//! (LUKS2) and Install (`nami install-to` as root). A drop-in system.nami.yaml is passed on
+//! (LUKS2) and Install (`nami install-to` as root). A drop-in system.nami is passed on
 //! with `--seed`; the first person is made at first start (seed.rs).
 
 use std::time::{Duration, Instant};
@@ -40,7 +40,7 @@ struct DropIn {
     from: String,
     /// People with their own file there; the first is offered.
     logins: Vec<String>,
-    /// system.nami.yaml, or the config repo address from `source`.
+    /// system.nami, or the config repo address from `source`.
     what: String,
 }
 
@@ -181,16 +181,16 @@ fn drop_in() -> Option<DropIn> {
     let dir = std::path::Path::new(DROP_IN);
     let source = std::fs::read_to_string(dir.join("source")).ok().and_then(|s| s.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string));
     let what = match source {
-        _ if crate::nami::existing(dir.join("system.nami.yaml")).is_file() => crate::nami::existing(dir.join("system.nami.yaml")).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        _ if crate::nami::existing(dir.join("system.nami")).is_file() => crate::nami::existing(dir.join("system.nami")).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         Some(s) => s,
         // Only a personal file: installed as theirs; the computer is plain namiOS.
-        None if crate::nami::existing(dir.join("user.nami.yaml")).is_file() => String::new(),
+        None if crate::nami::existing(dir.join("user.nami")).is_file() => String::new(),
         None => return None,
     };
     let from = std::fs::read_to_string(dir.join("from")).map(|s| s.trim().to_string()).unwrap_or_default();
-    let mut logins: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| crate::nami::existing(e.path().join("user.nami.yaml")).is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut logins: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| crate::nami::existing(e.path().join("user.nami")).is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     logins.sort();
-    if what.is_empty() && logins.is_empty() && !crate::nami::existing(dir.join("user.nami.yaml")).is_file() {
+    if what.is_empty() && logins.is_empty() && !crate::nami::existing(dir.join("user.nami")).is_file() {
         return None;
     }
     Some(DropIn { from, logins, what })

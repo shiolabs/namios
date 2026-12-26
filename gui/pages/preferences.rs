@@ -1,5 +1,5 @@
 //! Settings' category pages and search. Desktop settings live under `namios:` in
-//! user.nami.yaml, which the desktop watches.
+//! user.nami, which the desktop watches.
 
 use crate::namios::OsPage;
 use crate::look::Type as _;
@@ -1005,7 +1005,7 @@ fn add_plugin(g: &mut Shell, cx: &mut Context<Shell>) {
                     Some(_) => None,
                     None => {
                         let _ = std::fs::remove_dir_all(&t);
-                        Some(crate::Problem::from("This repository isn't a plugin. It needs a plugin.nami.yaml file."))
+                        Some(crate::Problem::from("This repository isn't a plugin. It needs a plugin.nami file."))
                     }
                 },
                 Ok(o) => Some(crate::Problem::of("The plugin couldn't be fetched.", String::from_utf8_lossy(&o.stderr))),
@@ -2291,7 +2291,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                         div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child("Not Connected").into_any_element()
                     } else {
                         let joining = state.starts_with("connecting");
-                        connected_or(up, pill(ElementId::Name(format!("cable-{device}").into()), if up { "Disconnect" } else if joining { "Connecting…" } else { "Connect" }, false).stop(cx).on_click(cx.listener(move |_, _, _, cx| {
+                        connected_or(up, pill(ElementId::Name(format!("cable-{device}").into()), if up { "Disconnect" } else if joining { "Connecting…" } else { "Connect" }, false).stop(cx).child(crate::look::placed("cable-connect")).on_click(cx.listener(move |_, _, _, cx| {
                             act(Part::Network, "nmcli", vec!["device".into(), (if up { "disconnect" } else { "connect" }).into(), device.clone()], cx);
                         })))
                     };
@@ -2299,7 +2299,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 }).collect())
             });
             let turned_off = off.then(|| {
-                let on = pill("network-on".into(), "Turn On", false).stop(cx).on_click(cx.listener(|_, _, _, cx| {
+                let on = pill("network-on".into(), "Turn On", false).stop(cx).child(crate::look::placed("network-on")).on_click(cx.listener(|_, _, _, cx| {
                     act(Part::Network, "nmcli", ["networking", "on"].map(String::from).to_vec(), cx);
                 }));
                 card("", vec![row("Networking is off", "Wi-Fi and Ethernet are turned off, so there's no internet connection.", on.into_any_element(), true)])
@@ -2541,7 +2541,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .child(card("Add a Plugin", vec![
                     row("Git address", "https://… Plugins run commands as you, so only add ones you trust.", div().flex().items_center().gap(px(8.)).child(div().w(px(240.)).child(field)).child(add).into_any_element(), true),
                 ]))
-                .child(crate::look::footnote(format!("To make your own, create a folder with a plugin.nami.yaml file in {folder}.")))
+                .child(crate::look::footnote(format!("To make your own, create a folder with a plugin.nami file in {folder}.")))
         }
         Part::Dock => {
             let now = setup::windows_mode();

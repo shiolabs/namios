@@ -1,0 +1,14 @@
+// namiOS, barebones: the system and desktop with Ghostty, Files and Firefox.
+from nami import {
+	namios-base
+	namios-desktop
+}
+from nixpkgs import firefox
+
+package namios-bare {
+	packages {
+		namios-base
+		namios-desktop
+		firefox
+	}
+}

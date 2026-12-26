@@ -8,7 +8,7 @@ fn example(rel: &str) -> &'static str {
 }
 
 fn package(name: &str) -> serde_yaml::Value {
-    serde_yaml::from_str(example(&format!("packages/{name}/package.nami.yaml"))).unwrap()
+    crate::lang::read(example(&format!("packages/{name}/package.nami"))).unwrap()
 }
 
 /// As written on the computer.
@@ -61,7 +61,7 @@ fn the_firewall_lets_nothing_in_by_its_source_port() {
 /// Joining Wi-Fi is everyone's; hostname, DNS for everyone and the like stay admin-only.
 #[test]
 fn everyone_joins_wifi_and_nothing_more() {
-    let rules = file("desktop", "/etc/polkit-1/rules.d/20-desktop.rules");
+    let rules = file("graphical-base", "/etc/polkit-1/rules.d/20-desktop.rules");
     let everyone = rules.lines().find(|l| l.contains("isInGroup(\"networkmanager\")")).unwrap();
     assert!(everyone.contains("action.id == \"org.freedesktop.NetworkManager.settings.modify.system\"") && !everyone.contains("indexOf"), "{everyone}");
     let admins = rules.find("isInGroup(\"wheel\")").unwrap();
@@ -71,23 +71,23 @@ fn everyone_joins_wifi_and_nothing_more() {
 /// Never an empty password from the network; the port open only while sharing is on.
 #[test]
 fn screen_sharing_asks_a_real_password_and_opens_its_port_while_on() {
-    let p = package("namios-look");
+    let p = package("namios-screen-sharing");
     let pam = p["login"]["wayvnc"].as_str().unwrap();
     assert!(pam.contains("pam_unix.so") && !pam.contains("nullok") && pam != "password", "{pam}");
     assert!(p["files"]["/etc/firewall/allow.d/screen-sharing.conf"].is_null(), "5900 open always");
-    let unit = file("namios-look", "/etc/systemd/user/nami-screen-sharing.service");
+    let unit = file("namios-screen-sharing", "/etc/systemd/user/nami-screen-sharing.service");
     // Each person's own port unit: one stopping never closes another's; never a loop of starts.
     assert!(unit.contains("start --no-ask-password nami-screen-sharing-port@%u.service") && unit.contains("stop --no-ask-password nami-screen-sharing-port@%u.service"), "{unit}");
     assert!(unit.contains("StartLimitBurst=") && !unit.contains("StartLimitIntervalSec=0") && unit.contains("RestartPreventExitStatus=3"), "{unit}");
-    let port = file("namios-look", "/etc/systemd/system/nami-screen-sharing-port@.service");
+    let port = file("namios-screen-sharing", "/etc/systemd/system/nami-screen-sharing-port@.service");
     assert!(port.contains("Screen Sharing = tcp 5900") && port.contains("screen-sharing-%i.conf"), "{port}");
-    let script = file("namios-look", "/etc/namios/screen-sharing");
+    let script = file("namios-screen-sharing", "/etc/namios/screen-sharing");
     assert!(script.contains("unix_chkpwd \"$(id -un)\" nullok") && script.contains("sport = :5900"), "{script}");
     assert!(pam.contains("pam_faildelay.so delay="), "{pam}");
-    let receiving = file("namios-look", "/etc/systemd/user/nami-receiving.service");
+    let receiving = file("namios-shell", "/etc/systemd/user/nami-receiving.service");
     assert!(receiving.contains("nami-receiving-port@%u.service") && receiving.contains("StartLimitBurst="), "{receiving}");
-    for (rules, unit) in [("20-namios-screen-sharing.rules", "nami-screen-sharing-port"), ("20-namios-receiving.rules", "nami-receiving-port")] {
-        let r = file("namios-look", &format!("/etc/polkit-1/rules.d/{rules}"));
+    for (of, rules, unit) in [("namios-screen-sharing", "20-namios-screen-sharing.rules", "nami-screen-sharing-port"), ("namios-shell", "20-namios-receiving.rules", "nami-receiving-port")] {
+        let r = file(of, &format!("/etc/polkit-1/rules.d/{rules}"));
         assert!(r.contains(&format!("\"{unit}@\" + subject.user + \".service\"")) && r.contains("(verb == \"start\" || verb == \"stop\") && subject.local && subject.active") && !r.contains("verb == \"stop\" ||"), "{r}");
     }
 }
@@ -97,7 +97,7 @@ fn screen_sharing_asks_a_real_password_and_opens_its_port_while_on() {
 /// portal to start.
 #[test]
 fn the_lock_screen_opens_the_keyring_with_the_right_password_only() {
-    let p = package("namios-look");
+    let p = package("namios-shell");
     let lock = p["login"]["namios-lock"].as_str().unwrap();
     let unix = lock.find("auth requisite /run/current-system/sw/lib/security/pam_unix.so").expect(lock);
     let keyring = lock.find("auth optional /run/current-system/sw/lib/security/pam_gnome_keyring.so").expect(lock);

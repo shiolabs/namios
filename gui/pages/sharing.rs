@@ -1,5 +1,5 @@
 //! Settings' Sharing page: Receiving (LocalSend, `crate::receiving`) and Screen Sharing.
-//! Screen Sharing is VNC via namios-look's `nami-screen-sharing` user unit; viewers sign in
+//! Screen Sharing is VNC via namios-screen-sharing's `nami-screen-sharing` user unit; viewers sign in
 //! with the user's name and password.
 
 use std::path::Path;
@@ -27,7 +27,7 @@ pub struct Status {
     pub tailnet: Option<String>,
     pub viewers: Vec<String>,
     pub user: String,
-    /// In the words of namios-look's screen-sharing script.
+    /// In the words of namios-screen-sharing's screen-sharing script.
     pub problem: Option<String>,
     pub receiving: crate::receiving::Status,
 }

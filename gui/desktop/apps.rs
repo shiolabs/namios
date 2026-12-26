@@ -257,7 +257,7 @@ fn menus_changed() -> Option<std::time::SystemTime> {
     data_dirs().iter().filter_map(|d| std::fs::metadata(d.join("applications")).ok()?.modified().ok()).max()
 }
 
-/// namios-look's nami-apps.desktop: opens Settings at Apps.
+/// namios-shell's nami-apps.desktop: opens Settings at Apps.
 pub const APPS: &str = "nami-apps";
 
 /// Settings' window titled "Apps" counts as Apps.

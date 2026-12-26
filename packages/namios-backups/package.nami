@@ -1,0 +1,109 @@
+// Hourly backups of each person's files with restic, kept hourly for a day, daily for a month,
+// then weekly; on this computer and optionally on a chosen drive.
+//
+// Set in Settings › Backups or user.nami:
+//   namios {
+//   	backups {
+//   		on true
+//   		to "disk:Backups"
+//   		leave-out {
+//   			~/.cache
+//   			node_modules
+//   		}
+//   	}
+//   }
+// Each person's backup runs as them at idle priority; skipped under 20% battery or 10% free disk.
+from nixpkgs import restic
+
+package namios-backups {
+	packages {
+		restic
+	}
+	services {
+		namios-backups.timer
+	}
+	files {
+		/etc/systemd/system/namios-backups.slice `
+			[Unit]
+			Description=Backups of people's files, kept out of the way
+			[Slice]
+			CPUWeight=10
+			IOWeight=10
+			MemoryHigh=1G
+			`
+		/etc/systemd/system/namios-backups.service `
+			[Unit]
+			Description=Backs up each person's files (when an hour has gone by)
+			After=local-fs.target
+			[Service]
+			Type=oneshot
+			Slice=namios-backups.slice
+			ExecStart=/nix/var/nami/bin/nami backup run
+			Environment=PATH=/run/current-system/sw/bin
+			Nice=19
+			CPUSchedulingPolicy=batch
+			IOSchedulingClass=idle
+			# For `systemctl show namios-backups -p IOReadBytes`.
+			IOAccounting=yes
+			`
+		/etc/systemd/system/namios-backups.timer `
+			[Unit]
+			Description=Backs up each person's files every hour
+			[Timer]
+			OnBootSec=3min
+			OnCalendar=hourly
+			RandomizedDelaySec=4min
+			Persistent=true
+			[Install]
+			WantedBy=timers.target
+			`
+		/etc/nami-os/share/nautilus-python/extensions/namios-backups.py `
+			from gi.repository import Nautilus, GObject, Gio
+
+
+			def go(_item, args):
+			    Gio.Subprocess.new(["nami-gui"] + args, Gio.SubprocessFlags.NONE)
+
+
+			def path_of(f):
+			    loc = f.get_location()
+			    return loc.get_path() if loc else None
+
+
+			class NamiBackups(GObject.GObject, Nautilus.MenuProvider):
+			    def get_file_items(self, files):
+			        if len(files) != 1:
+			            return []
+			        f = files[0]
+			        path = path_of(f)
+			        if not path:
+			            return []
+			        if f.is_directory():
+			            item = Nautilus.MenuItem(name="NamiBackups::browse-folder", label="Browse Backups…", icon="document-revert")
+			            item.connect("activate", go, ["--go-back", path])
+			        else:
+			            item = Nautilus.MenuItem(name="NamiBackups::versions", label="Restore an Earlier Version…", icon="document-revert")
+			            item.connect("activate", go, ["--versions", path])
+			        return [item]
+
+			    def get_background_items(self, folder):
+			        path = path_of(folder)
+			        if not path:
+			            return []
+			        item = Nautilus.MenuItem(name="NamiBackups::browse", label="Browse Backups…", icon="document-revert")
+			        item.connect("activate", go, ["--go-back", path])
+			        return [item]
+			`
+		/etc/nami-os/share/applications/namios-go-back.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Go Back in Time
+			Comment=Restore earlier versions of your files
+			Keywords=backup;backups;restore;time machine;history;earlier version;undelete;
+			Exec=nami-gui --go-back
+			Icon=nami-go-back
+			Categories=Utility;
+			StartupWMClass=nami-go-back
+			`
+	}
+}

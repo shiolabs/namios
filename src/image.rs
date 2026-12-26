@@ -268,8 +268,10 @@ pub fn boot_files(esp: &Path, generation: u64, kernel: &Path, initrd: &Path, sys
     // Kernel and initrd on the disk before the entry that names them: a power cut between
     // must never leave an entry whose files are half there. (FAT: sync the filesystem.)
     sync_fs(esp);
+    // (Its initrd is in the system's folder.)
+    let name = initrd.parent().map_or_else(|| "namiOS".to_string(), super::system::boot_menu::name_of);
     let mut entry = format!(
-        "title namiOS (version {generation})\nsort-key tray\nversion {generation}\nlinux /{BOOT_DIR}/{generation}/kernel\ninitrd /{BOOT_DIR}/{generation}/initrd\noptions tray.system={system} {disk} {} console=tty0 quiet splash loglevel=3 rd.udev.log_level=3{}\n",
+        "title {name} (version {generation})\nsort-key tray\nversion {generation}\nlinux /{BOOT_DIR}/{generation}/kernel\ninitrd /{BOOT_DIR}/{generation}/initrd\noptions tray.system={system} {disk} {} console=tty0 quiet splash loglevel=3 rd.udev.log_level=3{}\n",
         serial_console(),
         options.iter().map(|o| format!(" {o}")).collect::<String>()
     );

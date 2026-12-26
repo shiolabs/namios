@@ -1,4 +1,4 @@
-//! Widgets section of Desktop & Dock, stored under `namios: widgets:` in user.nami.yaml.
+//! Widgets section of Desktop & Dock, stored under `namios: widgets:` in user.nami.
 
 use std::rc::Rc;
 

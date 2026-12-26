@@ -127,7 +127,7 @@ pub fn hint_is_fine(hint: &str) -> bool {
     hint.chars().count() <= 120 && !hint.chars().any(char::is_control)
 }
 
-/// The edits to system.nami.yaml that make `p` its first person and admin.
+/// The edits to system.nami that make `p` its first person and admin.
 /// Only while nobody is on it; the password goes to the apply that follows.
 pub fn first_person(file: &Path, p: &FirstPerson) -> Result<Vec<crate::config_edit::Op>> {
     let os = crate::config::load(file)?.os.unwrap_or_default();
@@ -297,7 +297,7 @@ fn os_of(file: &Path, config: &Config) -> Result<Os> {
         }
         bail!("{} has {} problem(s)", file.display(), problems.len());
     }
-    ensure!(config.home.is_none() && config.settings.is_none(), "{}: home: and settings: are each person's own (their config repo); settings for everyone go under os.settings", file.display());
+    ensure!(config.home.is_none() && config.settings.is_none(), "{}: `home` and `settings` are each person's own (their config repo); settings for everyone go under os.settings", file.display());
     Ok(os)
 }
 
@@ -309,7 +309,7 @@ fn people(os: &Os, passwords: Passwords, host: &str, passwd: &str) -> Result<Vec
         return Ok(Vec::new());
     }
     if users.is_empty() {
-        ensure!(matches!(passwords, Passwords::Ask) && crate::errors::may_ask(), "os.users: nobody to log in as; add someone under users:, like `you:` with `admin: true` under it");
+        ensure!(matches!(passwords, Passwords::Ask) && crate::errors::may_ask(), "os.users: nobody to log in as; add someone in `users`, like `you {{ admin true }}`");
         let name = loop {
             eprint!("nobody to log in as yet (os.users); a login name for the new computer: ");
             std::io::stderr().flush()?;
@@ -371,6 +371,7 @@ fn people(os: &Os, passwords: Passwords, host: &str, passwd: &str) -> Result<Vec
             admin: u.admin,
             password,
             groups: u.groups.clone(),
+            ssh_keys: u.ssh_key.clone(),
             child: u.child,
             hours: u.hours.as_deref().and_then(parse_hours),
             without: u.without.clone(),
@@ -380,7 +381,7 @@ fn people(os: &Os, passwords: Passwords, host: &str, passwd: &str) -> Result<Vec
 }
 
 /// In /etc/nami: the config repo the computer was made from; each person's
-/// <login>/user.nami.yaml in it is applied at their first login.
+/// <login>/user.nami in it is applied at their first login.
 pub const REPO_FILE: &str = "repo";
 
 /// The config repo named, the one a folder is a clone of, or the one a computer nami made came from.
@@ -437,6 +438,7 @@ fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'
         keyboard: os.keyboard.clone().unwrap_or_else(host_keyboard),
         desktops: os.desktop.clone(),
         login_screen: login_screen(file, os),
+        distribution: os.distribution.clone(),
         people,
         packages: for_kernel(&system::package_names(&extra, &os.without), &set),
         built: recipes(store, index, config, base, whole)?,
@@ -617,7 +619,7 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
         os.language.get_or_insert_with(|| "en_US.UTF-8".into());
         os.timezone.get_or_insert_with(|| "UTC".into());
         os.keyboard.get_or_insert_with(|| "us".into());
-        ensure!(os.users.is_empty(), "{}: an image for anyone has nobody on it (its first start asks who); take out users:", file.display());
+        ensure!(os.users.is_empty(), "{}: an image for anyone has nobody on it (its first start asks who); take out `users`", file.display());
         ensure!(!config.files.values().chain(os.files.values()).any(crate::secrets::contains), "{}: an image for anyone can't hold secrets (anyone could open them)", file.display());
         ensure!(flags.system_only.is_some() || flags.to.is_some() || flags.out.is_some(), "an image for anyone: --out <file> (or --to a USB drive)");
     }
@@ -668,6 +670,13 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
     let built = system::build(store, index, &spec, &sys_dir)?;
     for l in &built.left_out {
         eprintln!("leaving out {l}");
+    }
+    // namiOS as anyone downloads it has all it names; someone's own is told.
+    if flags.for_anyone && !built.missing.is_empty() {
+        anyhow::bail!("this system names what it doesn't have:\n  {}", built.missing.join("\n  "));
+    }
+    for l in &built.missing {
+        eprintln!("note: {l}");
     }
     // No Secure Boot: a VM started from its kernel has no firmware to check it.
     if let Some(dir) = &flags.system_only {
@@ -800,10 +809,10 @@ pub fn keep_flat_private(root: &Path) -> Result<()> {
 pub const AUTOMATIC_TIMEZONE: &str = "/var/lib/namios/automatic-timezone";
 
 fn timezone_in(text: &str) -> Option<String> {
-    serde_yaml::from_str::<serde_yaml::Value>(text).ok()?.get("timezone")?.as_str().map(str::to_string)
+    crate::lang::read::<serde_yaml::Value>(text).ok()?.get("timezone")?.as_str().map(str::to_string)
 }
 
-/// The time zone changed in system.nami.yaml: set the clock now, since nothing else does
+/// The time zone changed in system.nami: set the clock now, since nothing else does
 /// after the first start. `auto` hands it to namios-timezone.service.
 pub fn follow_timezone(before: &str, after: &str) {
     let (was, now) = (timezone_in(before), timezone_in(after));
@@ -912,7 +921,7 @@ pub fn pick_systems(root: &Path, policy: &crate::profile::Prune) -> Vec<u64> {
     crate::profile::pick_by(&system_steps(root), &systems_that_stay(root), policy, crate::cleanup::now())
 }
 
-/// `cleanup:` in system.nami.yaml, applied: the systems that went.
+/// `cleanup:` in system.nami, applied: the systems that went.
 pub fn clean_up_systems(root: &Path, policy: &crate::cleanup::Policy, now: u64, low: bool) -> Vec<u64> {
     let gone: Vec<u64> = crate::cleanup::pick(&system_steps(root), &systems_that_stay(root), policy, now, low)
         .into_iter()
@@ -940,7 +949,7 @@ pub enum When {
 }
 
 /// In a system: the system file's text it was made from (root's alone: it may hold secrets).
-pub const MADE_FROM: &str = "made-from.nami.yaml";
+pub const MADE_FROM: &str = "made-from.nami";
 
 /// The system file has edits not applied yet: the newest system was made from other text.
 /// Those are an admin's, so the daily update waits. Unknown (an older system): false.
@@ -1017,6 +1026,9 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
     for l in &built.left_out {
         crate::say!("leaving out {l}");
     }
+    for l in &built.missing {
+        crate::say!("note: {l}");
+    }
     // The file as it was made from: the daily update leaves an admin's later edits alone.
     if let Ok(text) = std::fs::read(file) {
         use std::os::unix::fs::OpenOptionsExt;
@@ -1058,7 +1070,14 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
     if settings.is_empty() && apps.is_empty() && !same_files {
         settings.push("~ the system's own files".to_string());
     }
-    let changes = crate::tell::grouped(&[("Apps", apps), ("Settings", settings)]);
+    // (`nami install` asked.)
+    let sets_up = if crate::tell::has_intent() || when == When::NextStart {
+        Vec::new()
+    } else {
+        let names: Vec<String> = apps.iter().filter_map(|l| l.strip_prefix("+ ")?.split_whitespace().next().map(String::from)).collect();
+        crate::effects::set_up(&std::fs::read_to_string(file).unwrap_or_default(), &names)
+    };
+    let changes = crate::tell::grouped(&[("Apps", apps), ("Settings", settings), (crate::plan::SETS_UP, sets_up)]);
     let file_name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
     if dry_run {
         crate::store::remove_tree(&tmp)?;
@@ -1207,7 +1226,7 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
     if crate::tell::has_intent() {
         let (size_added, size_removed) = closure_sizes(store, &old.iter().cloned().collect::<Vec<_>>(), &built.roots);
         crate::tell::set_outcome(crate::tell::Outcome { generation: Some(next), added: added.clone(), removed: removed.clone(), size_added, size_removed, ..Default::default() });
-        let mut said = crate::tell::finish("system.nami.yaml", true);
+        let mut said = crate::tell::finish("system.nami", true);
         if let Some(first) = said.first_mut() {
             *first += &format!(" · change {next}");
             if kernel {
@@ -1220,8 +1239,8 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
         return Ok(());
     }
     let done = match (kernel, changes.is_empty()) {
-        (true, _) => format!("✓ Applied system.nami.yaml · change {next} · restart to use the new kernel"),
-        (false, _) => format!("✓ Applied system.nami.yaml · change {next}"),
+        (true, _) => format!("✓ Applied system.nami · change {next} · restart to use the new kernel"),
+        (false, _) => format!("✓ Applied system.nami · change {next}"),
     };
     println!("{}", paint.line(&done));
     println!("{}", paint.line("  Undo with sudo nami undo"));
@@ -1625,7 +1644,7 @@ mod tests {
         std::fs::create_dir_all(&sys).unwrap();
         std::fs::create_dir_all(root.join("boot/loader/entries")).unwrap();
         std::fs::write(root.join("boot/loader/entries/nami-2.conf"), "").unwrap();
-        let file = root.join("system.nami.yaml");
+        let file = root.join("system.nami");
         std::fs::write(&file, "packages: [git]\n").unwrap();
         assert!(!super::not_applied(&root, &file), "an older system, made before: unknown");
         std::fs::write(sys.join(super::MADE_FROM), "packages: [git]\n").unwrap();
@@ -1669,7 +1688,7 @@ mod tests {
         use crate::config_edit::Op;
         let dir = std::env::temp_dir().join(format!("nami-first-person-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let f = dir.join("system.nami.yaml");
+        let f = dir.join("system.nami");
         let person = |json: &str| -> FirstPerson { serde_json::from_str(json).unwrap() };
         std::fs::write(&f, "hostname: namios\npackages: [htop]\n").unwrap();
         let ops = first_person(&f, &person(r#"{"login":"ada","name":"Ada L","password":"pw","hostname":"adas-laptop","keyboard":"dk","timezone":"Europe/Copenhagen","language":"da_DK.UTF-8"}"#)).unwrap();
@@ -1697,7 +1716,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nami-login-screen-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let screen = |text: &str| {
-            let f = dir.join("system.nami.yaml");
+            let f = dir.join("system.nami");
             std::fs::write(&f, listing(text)).unwrap();
             let os = crate::config::load(&f).unwrap().os.unwrap();
             (login_screen(&f, &os), os.packages.iter().any(|p| p == "gdm"))
@@ -1709,7 +1728,7 @@ mod tests {
         assert_eq!(screen("packages: [namios-bare, ./desk]\nlogin-screen: gdm\n"), (Some("gdm".into()), true));
         // desk under namiOS's greeter: still a desktop, without GDM.
         assert_eq!(screen("packages: [namios-bare, ./desk]\nlogin-screen: greetd\n"), (Some("greetd".into()), false));
-        let f = dir.join("system.nami.yaml");
+        let f = dir.join("system.nami");
         let os = crate::config::load(&f).unwrap().os.unwrap();
         assert!(os.desktop.iter().any(|d| d == "desk") && os.packages.iter().any(|p| p == "foot"), "{:?} {:?}", os.desktop, os.packages);
         assert_eq!(screen("packages: [namios-bare, ./desk, gdm]\nlogin-screen: greetd\n").1, true);
@@ -1718,7 +1737,7 @@ mod tests {
         // namios-bare's greeter is a step further than desk's GDM.
         assert_eq!(screen("packages: [namios-bare, ./desk]\n").0, Some("gdm".into()));
         // Equally near: the file must say.
-        let f = dir.join("system.nami.yaml");
+        let f = dir.join("system.nami");
         std::fs::write(&f, listing("packages: [namios-base, namios-desktop, ./desk]\n")).unwrap();
         let e = crate::config::load(&f).unwrap_err().to_string();
         assert!(e.contains("two login screens are listed as near"), "{e}");
@@ -1727,7 +1746,7 @@ mod tests {
 
     #[test]
     fn package_sets_compose() {
-        let c = crate::config::load_text(&listing("packages: [base, desktop, gdm, niri, htop, systemd]\nwithout: [nautilus]\n"), "t", Path::new(".")).unwrap();
+        let c = crate::config::load_text(&listing("packages: [base, graphical-base, gdm, niri-desktop, htop, systemd]\nwithout: [nautilus]\n"), "t", Path::new(".")).unwrap();
         let os = c.os.unwrap();
         let names = system::package_names(&os.packages, &os.without);
         assert_eq!(names[0], "systemd");

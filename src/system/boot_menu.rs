@@ -69,7 +69,7 @@ pub fn when(day: u32, month: u32, hour: u32, minute: u32) -> String {
 }
 
 /// Change words are cut ("...") to fit `MAX_TITLE`.
-pub fn title(release: Option<&str>, when: Option<&str>, what: &str, mark: Mark) -> String {
+pub fn title(name: &str, release: Option<&str>, when: Option<&str>, what: &str, mark: Mark) -> String {
     let tail = match mark {
         Mark::None => "",
         Mark::Newest => " · newest",
@@ -77,8 +77,9 @@ pub fn title(release: Option<&str>, when: Option<&str>, what: &str, mark: Mark) 
         Mark::Instead => " · starts instead",
     };
     let name = match release {
-        Some(r) => format!("namiOS {r}"),
-        None => "namiOS".to_string(),
+        // (nami's own number is namiOS's; another's would be taken for theirs.)
+        Some(r) if name == NAMIOS => format!("{name} {r}"),
+        _ => name.to_string(),
     };
     let head = match when {
         Some(w) => format!("{name} · {w} · "),
@@ -112,6 +113,15 @@ pub fn what_changed(step: &Step, first: bool) -> String {
 }
 
 pub const RELEASE_FILE: &str = "nami-version";
+/// In each system: whose it is, for its title (none in ones from before, which are namiOS's).
+pub const DISTRIBUTION_FILE: &str = "distribution";
+
+/// The name of the system in `dir`, as its boot entry has it.
+pub fn name_of(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join(DISTRIBUTION_FILE)).ok().map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && !n.contains(char::is_control)).unwrap_or_else(|| NAMIOS.into())
+}
+
+const NAMIOS: &str = "namiOS";
 
 /// None for older versions or non-release text (the firmware menu shows it).
 pub fn release(text: &str) -> Option<String> {
@@ -183,7 +193,8 @@ pub fn relabel(root: &Path, esp: &Path) -> Result<()> {
         let step = steps.iter().find(|s| s.generation == e.generation);
         let what = step.map_or_else(|| format!("version {}", e.generation), |s| what_changed(s, Some(s.generation) == first));
         let when = step.filter(|s| s.created > 0).and_then(|s| local(s.created));
-        let made_by = std::fs::read_to_string(super::os_dir(root).join(format!("system-{}", e.generation)).join(RELEASE_FILE)).ok().and_then(|t| release(&t));
+        let system = super::os_dir(root).join(format!("system-{}", e.generation));
+        let made_by = std::fs::read_to_string(system.join(RELEASE_FILE)).ok().and_then(|t| release(&t));
         let text = match std::fs::read(&e.path) {
             Ok(t) => t,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
@@ -196,7 +207,7 @@ pub fn relabel(root: &Path, esp: &Path) -> Result<()> {
             problems.push(format!("{} isn't text", e.path.display()));
             continue;
         };
-        let new = with_title(&text, &title(made_by.as_deref(), when.as_deref(), &what, mark));
+        let new = with_title(&text, &title(&name_of(&system), made_by.as_deref(), when.as_deref(), &what, mark));
         if new != text {
             // (write_atomic takes its own <name>.tmp.<pid> away when it fails.)
             if let Err(err) = crate::store::write_atomic(&e.path, new.as_bytes()) {
@@ -269,18 +280,30 @@ mod tests {
     }
 
     #[test]
+    fn a_distribution_has_its_own_name_there() {
+        let d = std::env::temp_dir().join(format!("nami-distribution-name-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(name_of(&d), "namiOS", "one from before");
+        std::fs::write(d.join(DISTRIBUTION_FILE), "Acme OS\n").unwrap();
+        assert_eq!(name_of(&d), "Acme OS");
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(title("Acme OS", Some("0.40.0"), None, "added htop", Mark::Newest), "Acme OS · added htop · newest");
+        assert_eq!(title("namiOS", Some("0.40.0"), None, "added htop", Mark::Newest), "namiOS 0.40.0 · added htop · newest");
+    }
+
+    #[test]
     fn titles_say_when_and_what_changed() {
-        assert_eq!(title(None, Some(&when(30, 10, 8, 3)), "added htop", Mark::Newest), "namiOS · 30 Nov 08:03 · added htop · newest");
-        assert_eq!(title(None, Some(&when(2, 0, 17, 45)), "uninstalled vim", Mark::None), "namiOS · 2 Jan 17:45 · uninstalled vim");
-        assert_eq!(title(None, None, "initial setup", Mark::None), "namiOS · initial setup");
-        assert_eq!(title(None, Some(&when(12, 10, 9, 0)), "added htop", Mark::DidntStart), "namiOS · 12 Nov 09:00 · added htop · didn't start");
-        assert_eq!(title(None, Some(&when(11, 10, 9, 0)), "added vim", Mark::Instead), "namiOS · 11 Nov 09:00 · added vim · starts instead");
+        assert_eq!(title("namiOS", None, Some(&when(30, 10, 8, 3)), "added htop", Mark::Newest), "namiOS · 30 Nov 08:03 · added htop · newest");
+        assert_eq!(title("namiOS", None, Some(&when(2, 0, 17, 45)), "uninstalled vim", Mark::None), "namiOS · 2 Jan 17:45 · uninstalled vim");
+        assert_eq!(title("namiOS", None, None, "initial setup", Mark::None), "namiOS · initial setup");
+        assert_eq!(title("namiOS", None, Some(&when(12, 10, 9, 0)), "added htop", Mark::DidntStart), "namiOS · 12 Nov 09:00 · added htop · didn't start");
+        assert_eq!(title("namiOS", None, Some(&when(11, 10, 9, 0)), "added vim", Mark::Instead), "namiOS · 11 Nov 09:00 · added vim · starts instead");
     }
 
     #[test]
     fn titles_say_the_release_that_made_it() {
-        assert_eq!(title(Some("0.26.0"), Some(&when(8, 11, 8, 3)), "added htop", Mark::Newest), "namiOS 0.26.0 · 8 Dec 08:03 · added htop · newest");
-        assert_eq!(title(Some("0.26.0"), None, "initial setup", Mark::None), "namiOS 0.26.0 · initial setup");
+        assert_eq!(title("namiOS", Some("0.26.0"), Some(&when(8, 11, 8, 3)), "added htop", Mark::Newest), "namiOS 0.26.0 · 8 Dec 08:03 · added htop · newest");
+        assert_eq!(title("namiOS", Some("0.26.0"), None, "initial setup", Mark::None), "namiOS 0.26.0 · initial setup");
         assert_eq!(release("0.26.0\n").as_deref(), Some("0.26.0"));
         assert_eq!(release("0.27.0-dev").as_deref(), Some("0.27.0-dev"));
         assert_eq!(release(""), None);
@@ -295,14 +318,14 @@ mod tests {
         for mark in [Mark::None, Mark::Newest, Mark::DidntStart, Mark::Instead] {
             // Release is the longest it gets: only the change words are cut.
             for made_by in [None, Some("0.26.0"), Some("10.100.1-dev")] {
-                let t = title(made_by, Some(&when(30, 10, 23, 59)), many, mark);
+                let t = title("namiOS", made_by, Some(&when(30, 10, 23, 59)), many, mark);
                 assert!(t.chars().count() <= MAX_TITLE, "{t}");
                 assert!(t.contains("· added g") && t.contains("...") && !t.contains(",..."), "{t}");
                 assert!(t.starts_with(&format!("namiOS{} · 30 Nov 23:59 · ", made_by.map(|r| format!(" {r}")).unwrap_or_default())), "{t}");
             }
         }
         // Firmware fonts: ASCII and Latin-1 only, so "..." not "…".
-        assert!(title(None, Some(&when(1, 0, 0, 0)), many, Mark::Newest).chars().all(|c| (c as u32) < 0x100));
+        assert!(title("namiOS", None, Some(&when(1, 0, 0, 0)), many, Mark::Newest).chars().all(|c| (c as u32) < 0x100));
     }
 
     #[test]
@@ -348,7 +371,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("nami-boot-menu-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let os = super::super::os_dir(&root);
-        for (g, packages) in [(2u64, "  - bash  # system.nami.yaml\n"), (3, "  - bash  # system.nami.yaml\n  - htop  # system.nami.yaml\n")] {
+        for (g, packages) in [(2u64, "  - bash  # system.nami\n"), (3, "  - bash  # system.nami\n  - htop  # system.nami\n")] {
             let dir = os.join(format!("system-{g}"));
             std::fs::create_dir_all(dir.join("copy/nami")).unwrap();
             std::fs::write(dir.join(super::super::FLAT_FILE), format!("packages:\n{packages}")).unwrap();
@@ -399,7 +422,7 @@ mod tests {
     #[test]
     fn no_boot_menu_is_nothing_to_title() {
         // No /boot: VM started from its kernel, or no boot partition mounted.
-        let root = computer("none", &[(1, "  - bash  # system.nami.yaml\n")], None);
+        let root = computer("none", &[(1, "  - bash  # system.nami\n")], None);
         let said = at_start(&root);
         assert!(said.contains("nothing to title"), "{said}");
         // Next to Windows its entries are on /efi, not /boot.
@@ -416,7 +439,7 @@ mod tests {
     fn a_fresh_install_has_one_version_the_newest() {
         // Just installed: one version, counted or blessed.
         for name in ["nami-1+3.conf", "nami-1.conf"] {
-            let root = computer("fresh", &[(1, "  - bash  # system.nami.yaml\n")], Some(&[(name, &entry_text(1))]));
+            let root = computer("fresh", &[(1, "  - bash  # system.nami\n")], Some(&[(name, &entry_text(1))]));
             let said = at_start(&root);
             let text = std::fs::read_to_string(root.join("boot/loader/entries").join(name)).unwrap();
             let left: Vec<String> = std::fs::read_dir(root.join("boot/loader/entries")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -430,7 +453,7 @@ mod tests {
 
     #[test]
     fn several_versions_and_one_that_didnt_start() {
-        let v = [(3u64, "  - bash  # system.nami.yaml\n"), (4, "  - bash  # system.nami.yaml\n  - htop  # system.nami.yaml\n"), (5, "  - htop  # system.nami.yaml\n")];
+        let v = [(3u64, "  - bash  # system.nami\n"), (4, "  - bash  # system.nami\n  - htop  # system.nami\n"), (5, "  - htop  # system.nami\n")];
         let root = computer("several", &v, Some(&[("nami-3.conf", &entry_text(3)), ("nami-4.conf", &entry_text(4)), ("nami-5+0-3.conf", &entry_text(5))]));
         assert_eq!(at_start(&root), "the boot menu's titles are up to date");
         let first = |n: &str| std::fs::read_to_string(root.join("boot/loader/entries").join(n)).unwrap().lines().next().unwrap().to_string();
@@ -447,7 +470,7 @@ mod tests {
     #[test]
     fn one_it_cant_change_keeps_its_title_and_the_rest_are_titled() {
         // Not text, and a version gone from the computer: titled by its number.
-        let root = computer("odd", &[(2, "  - bash  # system.nami.yaml\n")], Some(&[("nami-2.conf", &entry_text(2)), ("nami-9.conf", &entry_text(9))]));
+        let root = computer("odd", &[(2, "  - bash  # system.nami\n")], Some(&[("nami-2.conf", &entry_text(2)), ("nami-9.conf", &entry_text(9))]));
         std::fs::write(root.join("boot/loader/entries/nami-1.conf"), b"title \xff\xfe\n").unwrap();
         let said = at_start(&root);
         let read = |n: &str| std::fs::read(root.join("boot/loader/entries").join(n)).unwrap();
@@ -466,7 +489,7 @@ mod tests {
             return;
         }
         use std::os::unix::fs::PermissionsExt;
-        let root = computer("read-only", &[(1, "  - bash  # system.nami.yaml\n")], Some(&[("nami-1.conf", &entry_text(1))]));
+        let root = computer("read-only", &[(1, "  - bash  # system.nami\n")], Some(&[("nami-1.conf", &entry_text(1))]));
         let entries = root.join("boot/loader/entries");
         std::fs::set_permissions(&entries, std::fs::Permissions::from_mode(0o555)).unwrap();
         let said = at_start(&root);

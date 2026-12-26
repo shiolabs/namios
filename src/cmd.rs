@@ -227,7 +227,7 @@ fn config_top() -> Option<PathBuf> {
 }
 
 /// Removes from the first-login copy `copy` what's now admins' or someone else's alone
-/// (system.nami.yaml for non-admins, others' folders), only where `top` has it too.
+/// (system.nami for non-admins, others' folders), only where `top` has it too.
 /// Returns what went.
 pub(crate) fn tidy_first_login_copy(copy: &std::path::Path, top: &std::path::Path, me: &str, admin: bool) -> Result<Vec<String>> {
     let mut gone = Vec::new();
@@ -328,7 +328,7 @@ fn seed_attempt(root: &std::path::Path, s: &super::seed::Seed, p: &super::FirstP
         if theirs.is_some() || mine_before.is_some() {
             let mine = config::person_file(used.parent().unwrap(), &p.login);
             std::fs::create_dir_all(mine.parent().unwrap())?;
-            std::fs::write(&mine, seed::user_file(theirs.as_deref().or(mine_before.as_deref()), &p.look)?)?;
+            std::fs::write(&mine, seed::user_file(&p.login, theirs.as_deref().or(mine_before.as_deref()), &p.look)?)?;
             user = theirs.is_some();
         }
     } else if let Some(c) = &s.computer {
@@ -397,14 +397,14 @@ fn seed_apply(root: &std::path::Path, me: &std::path::Path, file: &std::path::Pa
 
 pub(crate) fn os_users(root: &std::path::Path, system: PathBuf) -> Result<()> {
     super::sync_people(&system)?;
-    // Older computers get system.nami.yaml made private here, at start.
+    // Older computers get system.nami made private here, at start.
     if let Err(e) = Store::open_direct(root, false).and_then(|s| keep_system_file_private(&s)) {
-        eprintln!("system.nami.yaml: {e:#}");
+        eprintln!("system.nami: {e:#}");
     }
     Ok(())
 }
 
-/// Only on namiOS, and only while /etc/passwd has nobody (whatever system.nami.yaml says).
+/// Only on namiOS, and only while /etc/passwd has nobody (whatever system.nami says).
 fn may_add_first(root: &std::path::Path, on_namios: bool) -> Result<()> {
     anyhow::ensure!(on_namios, "this is namiOS's own setup: on namiOS alone");
     anyhow::ensure!(super::seed::nobody_yet(root), "this computer has people already: an administrator adds more");
@@ -484,12 +484,12 @@ pub(crate) fn first_person(root: &std::path::Path, store: &Store, profiles: &Pro
     Ok(())
 }
 
-/// The `speech` package folder and orca, in system.nami.yaml.
+/// The `speech` package folder and orca, in system.nami.
 fn add_screen_reader(root: &std::path::Path, store: &Store, profiles: &Profiles, file: &std::path::Path) -> Result<()> {
     use crate::config_edit::Op;
     let dir = file.parent().context("the computer's folder")?;
     let text = std::fs::read_to_string(file)?;
-    let listed: serde_yaml::Value = serde_yaml::from_str(&text).unwrap_or(serde_yaml::Value::Null);
+    let listed: serde_yaml::Value = crate::lang::read(&text).unwrap_or(serde_yaml::Value::Null);
     let has = |name: &str| listed["packages"].as_sequence().is_some_and(|l| l.iter().any(|e| e.as_str() == Some(name) || e.get(name).is_some()));
     if !has("speech") && !dir.join("speech").exists() {
         crate::cmd::project::new(root, Some(dir.to_path_buf()), Some("speech".into()), false, false)?;
@@ -597,12 +597,12 @@ mod tests {
             std::fs::write(p, text).unwrap();
         };
         for at in [&top, &copy] {
-            put(at.join("laptop/system.nami.yaml"), "users: { ann: { password: x } }\n");
-            put(at.join("laptop/bob/user.nami.yaml"), "env: { DIARY: his }\n");
+            put(at.join("laptop/system.nami"), "users: { ann: { password: x } }\n");
+            put(at.join("laptop/bob/user.nami"), "env: { DIARY: his }\n");
             put(at.join("laptop/bob/files/notes"), "his\n");
-            put(at.join("laptop/ann/user.nami.yaml"), "env: { DIARY: hers }\n");
-            put(at.join("shared/user.nami.yaml"), "packages: [git]\n");
-            put(at.join("packages/x/package.nami.yaml"), "packages: [jq]\n");
+            put(at.join("laptop/ann/user.nami"), "env: { DIARY: hers }\n");
+            put(at.join("shared/user.nami"), "packages: [git]\n");
+            put(at.join("packages/x/package.nami"), "packages: [jq]\n");
         }
         assert_eq!(config::person_of(&top.join("laptop/bob")).as_deref(), Some("bob"));
         assert_eq!(config::person_of(&top.join("shared")), None);
@@ -615,8 +615,8 @@ mod tests {
         assert!(tidy_first_login_copy(&copy, &top, "ann", false).unwrap().is_empty());
         std::fs::remove_dir(copy.join(".git")).unwrap();
         let gone = tidy_first_login_copy(&copy, &top, "ann", false).unwrap();
-        assert_eq!(gone, ["laptop/bob/files/notes", "laptop/bob/user.nami.yaml", "laptop/system.nami.before", "laptop/system.nami.yaml"]);
-        for kept in ["laptop/ann/user.nami.yaml", "laptop/ann/mine.txt", "laptop/bob/hers-too.txt", "shared/user.nami.yaml", "packages/x/package.nami.yaml"] {
+        assert_eq!(gone, ["laptop/bob/files/notes", "laptop/bob/user.nami", "laptop/system.nami", "laptop/system.nami.before"]);
+        for kept in ["laptop/ann/user.nami", "laptop/ann/mine.txt", "laptop/bob/hers-too.txt", "shared/user.nami", "packages/x/package.nami"] {
             assert!(copy.join(kept).is_file(), "{kept}");
         }
         assert!(!copy.join("laptop/bob/files").exists());
@@ -627,7 +627,7 @@ mod tests {
     #[test]
     fn without_leaves_out_names_when_the_system_is_made() {
         let ex = crate::config::tests::ex;
-        let without = config::load_text(&format!("packages: [{}]\nhostname: x\nwithout: [plymouth, printing]\n", ex(crate::config::tests::a_computer())), "system.nami.yaml", std::path::Path::new(".")).unwrap();
+        let without = config::load_text(&format!("packages: [{}]\nhostname: x\nwithout: [plymouth, printing]\n", ex(crate::config::tests::a_computer())), "system.nami", std::path::Path::new(".")).unwrap();
         let b = without.os.unwrap();
         assert_eq!(super::super::system::package_names(&b.packages, &b.without).iter().filter(|p| *p == "plymouth" || *p == "printing").count(), 0);
     }

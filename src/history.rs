@@ -72,7 +72,7 @@ pub fn history(root: &Path) -> Result<Vec<Step>> {
     Ok(out)
 }
 
-/// Compares the systems' flat files (computer.flat.nami). `nami undo` edits system.nami.yaml
+/// Compares the systems' flat files (computer.flat.nami). `nami undo` edits system.nami
 /// to bring back a step's own apps, makes a new system, and keeps the previous one; what
 /// packages pulled in and version changes aren't restored.
 pub(crate) fn diff(from: Option<u64>, to: Option<u64>, raw: bool, json: bool) -> Result<()> {
@@ -95,8 +95,8 @@ pub(crate) fn diff(from: Option<u64>, to: Option<u64>, raw: bool, json: bool) ->
     };
     let label = |g: u64| if Some(g) == current { "now".to_string() } else { format!("change {g}") };
     let (a, b) = (flat(from)?, flat(to)?);
-    let mut d = file_diff::file("system.nami.yaml", &a, &b, &label(from), &label(to));
-    // Undo restores only apps system.nami.yaml lists itself; ones its packages bring are shown apart.
+    let mut d = file_diff::file("system.nami", &a, &b, &label(from), &label(to));
+    // Undo restores only apps system.nami lists itself; ones its packages bring are shown apart.
     if Some(from) == current {
         d.restores = vec!["packages".into()];
         let own = |text: &str, name: &str| query::flat_packages(text).iter().any(|(p, src)| p.split(':').next().unwrap_or(p).trim() == name && std::path::Path::new(src).file_name().is_some_and(|f| oldnames::is_named(f, config::SYSTEM_FILE)));
@@ -135,13 +135,13 @@ pub(crate) fn undo(store: &Store, profiles: &Profiles, generation: Option<u64>) 
         Some(g) => g,
         None => match steps.iter().map(|s| s.generation).filter(|g| *g < current).max() {
             Some(g) => g,
-            None if current > 1 => anyhow::bail!("nothing to undo: the changes before {current} were cleaned up (`cleanup:` in system.nami.yaml says when old changes go)"),
+            None if current > 1 => anyhow::bail!("nothing to undo: the changes before {current} were cleaned up (`cleanup` in system.nami says when old changes go)"),
             None => anyhow::bail!("nothing to undo: this is the first change"),
         },
     };
     let os_dir = system::os_dir(root);
     let newest = steps.first().map(|s| s.generation);
-    // Booted into an earlier version: system.nami.yaml is still the newest's, so keeping means going back.
+    // Booted into an earlier version: system.nami is still the newest's, so keeping means going back.
     let current = match newest {
         Some(n) if target == current && n > current => n,
         _ => current,
@@ -182,7 +182,7 @@ mod tests {
         let os = system::os_dir(&root);
         let systems = [
             (1, "  - bash  # base\n", "/nix/store/00000000000000000000000000000000-bash-5.2\n"),
-            (2, "  - bash  # base\n  - firefox  # system.nami.yaml\n", "/nix/store/00000000000000000000000000000000-bash-5.3\n"),
+            (2, "  - bash  # base\n  - firefox  # system.nami\n", "/nix/store/00000000000000000000000000000000-bash-5.3\n"),
         ];
         for (g, packages, paths) in systems {
             let dir = os.join(format!("system-{g}"));

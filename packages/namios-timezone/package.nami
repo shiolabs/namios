@@ -1,0 +1,55 @@
+// The time zone, found by itself when the system file says `timezone auto`.
+package namios-timezone {
+	// Runs when the system file says `timezone auto`.
+	services {
+		namios-timezone.timer
+	}
+	files {
+		// Automatic time zone (`timezone auto`; nami keeps /var/lib/namios/automatic-timezone
+		// meanwhile): from the public IP address, at start and every few hours.
+		/etc/systemd/system/namios-timezone.service `
+			[Unit]
+			Description=The time zone, found by itself from where this computer is
+			ConditionPathExists=/var/lib/namios/automatic-timezone
+			After=network-online.target
+			Wants=network-online.target
+			[Service]
+			Type=oneshot
+			ExecStart=/run/current-system/sw/bin/sh /etc/namios/timezone-auto
+			`
+		/etc/systemd/system/namios-timezone.timer `
+			[Unit]
+			Description=Looking for the time zone now and then, if it's found by itself
+			# By the clock, not since its last run: a run its flag skipped never re-armed that, and a
+			# laptop that travelled asleep looks again once it wakes (Persistent).
+			[Timer]
+			OnBootSec=1min
+			OnCalendar=00/3:00
+			Persistent=true
+			RandomizedDelaySec=5min
+			[Install]
+			WantedBy=timers.target
+			`
+		/etc/namios/timezone-auto {
+			mode "0755"
+			content `
+				#!/bin/sh
+				# ipapi.co, else ipinfo.io (they see only the address); set if the zone is known here.
+				set -u
+				PATH=/run/current-system/sw/bin
+				flag=/var/lib/namios/automatic-timezone
+				[ -e "$flag" ] || exit 0
+				for url in ${NAMI_TIMEZONE_URL:-https://ipapi.co/timezone https://ipinfo.io/timezone}; do
+				  z=$(curl -fsS --max-time 15 "$url" 2>/dev/null | tr -d ' \r\n')
+				  case $z in ''|*..*|/*|*[!A-Za-z0-9/_+-]*) continue ;; esac
+				  [ -f "/etc/zoneinfo/$z" ] || continue
+				  [ "$(timedatectl show -p Timezone --value)" = "$z" ] || timedatectl set-timezone "$z"
+				  printf '%s\n' "$z" > "$flag"
+				  echo "the time zone is $z"
+				  exit 0
+				done
+				echo "couldn't tell where this computer is: the time zone is unchanged"
+				`
+		}
+	}
+}

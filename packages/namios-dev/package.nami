@@ -1,0 +1,130 @@
+// namiOS for developers: zsh with suggestions and highlighting, starship, zoxide, fzf, eza, bat,
+// ripgrep, fd, git with delta, lazygit and jq, and project tools on cd via `nami hook`.
+//
+// bash gets the prompt, zoxide, fzf and the hook, but no aliases: scripts expect the real commands.
+from nixpkgs import {
+	zsh
+	git
+	zsh-autosuggestions
+	zsh-syntax-highlighting
+	starship
+	zoxide
+	fzf
+	eza
+	bat
+	ripgrep
+	fd
+	delta
+	lazygit
+	jq
+}
+
+package namios-dev {
+	packages {
+		zsh
+		zsh-autosuggestions
+		zsh-syntax-highlighting
+		starship
+		zoxide
+		fzf
+		eza
+		bat
+		ripgrep
+		fd
+		git
+		delta
+		lazygit
+		jq
+	}
+	environment {
+		STARSHIP_CONFIG "/etc/starship.toml"
+		MANPAGER "sh -c 'col -bx | bat -l man -p'"
+	}
+	files {
+		// Included by namios-shell's Ghostty config.
+		/etc/namios/ghostty/dev `
+			command = zsh
+			`
+		/etc/zshrc.d/namios-dev.zsh `
+			eval "$(starship init zsh)"
+			eval "$(zoxide init zsh)"
+			source <(fzf --zsh)
+			(( $+commands[nami] )) && eval "$(nami hook zsh)"
+			alias ls='eza --group-directories-first' ll='eza -l --git --group-directories-first' la='eza -la --git --group-directories-first' tree='eza --tree' cat='bat -pp'
+			for f in /run/current-system/sw/share/zsh-autosuggestions/zsh-autosuggestions.zsh /run/current-system/sw/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh; do [[ -r $f ]] && source $f; done; unset f
+			ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=#6f6f78'
+			`
+		/etc/bashrc.d/namios-dev.sh `
+			eval "$(starship init bash)"
+			eval "$(zoxide init bash)"
+			eval "$(fzf --bash)"
+			command -v nami >/dev/null && eval "$(nami hook bash)"
+			`
+		/etc/starship.toml {
+			add_newline false
+			format "$directory$git_branch$git_status$nodejs$python$rust$golang$java$nix_shell$cmd_duration$line_break$character"
+			character {
+				success_symbol "[›](bold white)"
+				error_symbol "[›](bold red)"
+			}
+			directory {
+				style "bold #ececef"
+				truncation_length 3
+				read_only ""
+			}
+			git_branch {
+				format "[$branch]($style) "
+				style "#a1a1aa"
+			}
+			git_status {
+				style "#a1a1aa"
+			}
+			cmd_duration {
+				format "[$duration]($style) "
+				style "#8b8b94"
+			}
+			nodejs {
+				format "[node $version]($style) "
+				style "#8b8b94"
+			}
+			python {
+				format "[py $version]($style) "
+				style "#8b8b94"
+			}
+			rust {
+				format "[rust $version]($style) "
+				style "#8b8b94"
+			}
+			golang {
+				format "[go $version]($style) "
+				style "#8b8b94"
+			}
+			java {
+				format "[java $version]($style) "
+				style "#8b8b94"
+			}
+			nix_shell {
+				disabled true
+			}
+		}
+		/etc/gitconfig {
+			core {
+				pager "delta"
+			}
+			interactive {
+				diffFilter "delta --color-only"
+			}
+			delta {
+				navigate true
+				line-numbers true
+				syntax-theme "Visual Studio Dark+"
+			}
+			merge {
+				conflictStyle "zdiff3"
+			}
+			init {
+				defaultBranch "main"
+			}
+		}
+	}
+}

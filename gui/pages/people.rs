@@ -1,4 +1,4 @@
-//! People (admins only): the users in system.nami.yaml, children's limits, and everyone's own
+//! People (admins only): the users in system.nami, children's limits, and everyone's own
 //! picture and hint (AccountsService). Passwords go to `nami apply`, never into the file.
 
 use gpui::prelude::*;
@@ -374,7 +374,7 @@ fn child_limits(g: &mut Shell, login: &str, u: &Value, cx: &mut Context<Shell>) 
         )
 }
 
-/// For when system.nami.yaml is unreadable: logins from /etc/passwd (UID 1000+), admins by
+/// For when system.nami is unreadable: logins from /etc/passwd (UID 1000+), admins by
 /// wheel, sudo or admin group.
 pub fn seen(passwd: &str, group: &str) -> serde_json::Map<String, Value> {
     let members = |names: &[&str]| -> Vec<String> {
@@ -515,7 +515,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
         if login == me {
             list = list.child(yours(g, has_picture, cx));
         }
-        // Limits live in system.nami.yaml, so shown only once unlocked.
+        // Limits live in system.nami, so shown only once unlocked.
         if child && may {
             list = list.child(child_limits(g, &login, &u, cx));
         }

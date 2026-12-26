@@ -1,0 +1,51 @@
+// Internet Accounts for calendars, contacts and mail (Google, Microsoft, iCloud, Nextcloud, CalDAV) via
+// GNOME Online Accounts, with browser sign-in that works without GNOME Settings.
+//
+// namiOS has no mail app: mail is for the one someone installs. evolution-ews adds Microsoft calendars.
+from nixpkgs import {
+	pkg-config
+	wrapGAppsHook4
+	gnome-online-accounts
+	gtk4
+	libadwaita
+	glib-networking
+	dconf.lib
+	gsettings-desktop-schemas
+	evolution-ews
+}
+
+package namios-accounts {
+	version 1.0
+	source ./src
+	requires {
+		pkg-config
+		wrapGAppsHook4
+		gnome-online-accounts
+		gtk4
+		libadwaita
+		// For wrapGAppsHook4's wrapper: HTTPS for the OAuth answer, GTK settings.
+		glib-networking
+		dconf.lib
+		gsettings-desktop-schemas
+		evolution-ews
+	}
+	build `
+		cc -O2 -Wall -o namios-accounts namios-accounts.c $(pkg-config --cflags --libs goa-backend-1.0 goa-1.0 gtk4 libadwaita-1)
+		`
+	install `
+		install -Dm755 namios-accounts $out/bin/namios-accounts
+		# Names the window in the menu bar; NoDisplay.
+		install -Dm644 namios-accounts.desktop $out/share/applications/namios-accounts.desktop
+		# A prefix with only evolution-ews: the merged /run/current-system/sw would make EDS load
+		# its own modules twice.
+		for d in $buildInputs; do
+		  [ -e $d/lib/evolution-data-server/calendar-backends/libecalbackendmicrosoft365.so ] && ews=$d
+		done
+		[ -n "${ews:-}" ] || { echo "evolution-ews isn't among the deps"; exit 1; }
+		mkdir -p $out/lib/namios-eds/lib
+		ln -s $ews/lib/evolution-data-server $out/lib/namios-eds/lib/evolution-data-server
+		`
+	environment {
+		EDS_EXTRA_PREFIXES "/run/current-system/sw/lib/namios-eds"
+	}
+}

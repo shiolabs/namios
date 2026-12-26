@@ -110,7 +110,7 @@ pub(crate) enum OsCommand {
         #[arg(long)]
         person_stdin: bool,
         /// From namiOS's ISO: install the computer in this folder (its
-        /// system.nami.yaml, and <login>/user.nami.yaml): the installed computer
+        /// system.nami, and <login>/user.nami): the installed computer
         /// becomes it, with its apps from the network once it has one
         #[arg(long)]
         seed: Option<PathBuf>,
@@ -166,14 +166,14 @@ pub(crate) enum OsCommand {
     /// Take the namiOS Installer's seed
     ///
     /// A seed the namiOS Installer left on the boot partition (nami-seed/:
-    /// system.nami.yaml, user.nami.yaml or a config repo's address): taken into
+    /// system.nami, user.nami or a config repo's address): taken into
     /// /var/lib/nami/seed for the first start (root, as the computer starts)
     #[command(hide = true)]
     SeedTake,
     /// Set up namiOS's session from its ISO
     ///
     /// namiOS started from its ISO: its session's person, logged in at once,
-    /// and a system.nami.yaml on a USB drive to install (root, as it starts:
+    /// and a system.nami on a USB drive to install (root, as it starts:
     /// namios-live.service)
     #[command(hide = true)]
     LiveStart,
@@ -220,7 +220,7 @@ pub(crate) enum OsCommand {
     BootMessage,
     /// Apply the seed after the first start
     ///
-    /// After the first start: the seed's system.nami.yaml (or config repo) with
+    /// After the first start: the seed's system.nami (or config repo) with
     /// the first person's answers on it, applied once there's a network;
     /// then the seed goes (root; nami-seed.service)
     #[command(hide = true)]

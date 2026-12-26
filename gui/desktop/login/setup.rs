@@ -1001,7 +1001,7 @@ impl Setup {
             self.first = None;
             return;
         }
-        // Read by namios-look and by the welcome in their session.
+        // Read by namios-shell and by the welcome in their session.
         let dark = first.look.dark();
         let looks = Path::new(PICTURES_AT);
         let _ = std::fs::write(looks.join(&first.login), if dark { "dark" } else { "light" });
@@ -2135,7 +2135,7 @@ mod tests {
     #[test]
     fn the_bar_follows_what_nami_says() {
         let mut s = Steps::default();
-        s.hear("updated system.nami.yaml");
+        s.hear("updated system.nami");
         assert_eq!(s.says, "Saving your settings");
         s.hear("fetching 2 paths");
         let before = s.progress;

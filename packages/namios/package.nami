@@ -1,0 +1,17 @@
+// namiOS, batteries included: the system, its desktop, the apps for each job
+// and a developer terminal. `namios` also gets apps namiOS adds later.
+from nami import {
+	namios-base
+	namios-desktop
+	namios-apps
+	namios-dev
+}
+
+package namios {
+	packages {
+		namios-base
+		namios-desktop
+		namios-apps
+		namios-dev
+	}
+}

@@ -1,0 +1,10 @@
+// Run by tests/usb.sh and tests/vm-quick.sh.
+test "sleep: namios-sleep runs around each sleep" {
+	command `echo "$(systemctl is-enabled namios-sleep.service) $(test -x /etc/namios/sleep && echo there)"`
+	expect "^enabled there$"
+}
+
+test "sleep: nothing it noted is left from a sleep that didn't wake (it puts back what it changed)" {
+	command "ls /run/namios/sleep/quieted /run/namios/sleep/before 2>/dev/null | wc -l"
+	expect "^0$"
+}

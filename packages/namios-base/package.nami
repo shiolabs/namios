@@ -1,0 +1,38 @@
+// namiOS's system: boot, login screen, time zone, firewall and hourly backups.
+from nami import {
+	base
+	graphical-base
+	niri
+	namios-greeter
+	namios-timezone
+	nami-gui
+	update-notify
+	namios-boot
+	firewall
+	namios-backups
+}
+from nixpkgs import networkmanager-openvpn
+
+package namios-base {
+	provides distribution {
+		id "nami"
+		name "namiOS"
+		homepage "https://namios.dev"
+	}
+	packages {
+		base
+		graphical-base
+		// niri draws namios-greeter.
+		niri
+		namios-greeter
+		namios-timezone
+		// nami's window: apps, people, settings, history, making a USB drive.
+		nami-gui
+		update-notify
+		// VPN connections (OpenVPN's, in Settings' VPN).
+		networkmanager-openvpn
+		namios-boot
+		firewall
+		namios-backups
+	}
+}

@@ -1,9 +1,0 @@
-# namiOS's system: boot, login screen, firewall and hourly backups.
-packages:
-  - base
-  # niri draws namios-greeter, which is nearer than niri's GDM, so it wins as login screen.
-  - niri
-  - namios-greeter
-  - namios-boot
-  - firewall
-  - namios-backups

@@ -1,4 +1,4 @@
-//! The `namios:` section of user.nami.yaml, parsed into `Settings` and turned into niri
+//! The `namios:` section of user.nami, parsed into `Settings` and turned into niri
 //! config, dconf keys and helper command lines.
 
 use std::path::PathBuf;
@@ -1007,7 +1007,7 @@ fn from_file(top: &Value) -> Settings {
             clock: word(&bar["clock"]).unwrap_or_else(|| "auto".into()),
             seconds: bar["seconds"].as_bool().unwrap_or(false),
             date: shown("date"),
-            // Off by default; namios-look's first-login.sh keeps them for users who had them on.
+            // Off by default; namios-shell's first-login.sh keeps them for users who had them on.
             processor: bar["processor"].as_bool().unwrap_or(false),
             memory: bar["memory"].as_bool().unwrap_or(false),
             clipboard: shown("clipboard"),

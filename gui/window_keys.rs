@@ -389,11 +389,11 @@ pub fn pressed(taught: &[Taught], key: &str, held: crate::namios::try_keys::Mods
         .map(|t| t.lesson)
 }
 
-/// Merged in niri's order: namios-look, the layout's namios-windows file, keys-mac.kdl in Mac
+/// Merged in niri's order: namios-shell, the layout's namios-windows file, keys-mac.kdl in Mac
 /// mode. A later bind of a key replaces the earlier and moves to the end; `unbind` removes it.
 fn shipped_binds(mac: bool, layout: Layout) -> Vec<Bound> {
-    const LOOK: &str = include_str!("../packages/namios-look/package.nami.yaml");
-    const WINDOWS: &str = include_str!("../packages/namios-windows/package.nami.yaml");
+    const LOOK: &str = include_str!("../packages/namios-shell/package.nami");
+    const WINDOWS: &str = include_str!("../packages/namios-windows/package.nami");
     let mut files = vec![file_in(LOOK, "/etc/niri/config.kdl")];
     match layout {
         Layout::Tiling => files.push(file_in(WINDOWS, "/etc/namios/windows-tiling.kdl")),
@@ -406,12 +406,10 @@ fn shipped_binds(mac: bool, layout: Layout) -> Vec<Bound> {
     merged(&files)
 }
 
-/// From the `files:` › `/etc/…: |` block in its YAML.
+/// The text its `files` has for `path`.
 fn file_in(package: &str, path: &str) -> String {
-    let head = format!("  {path}: |");
-    let mut lines = package.lines().skip_while(|l| l.trim_end() != head);
-    lines.next();
-    lines.take_while(|l| l.trim().is_empty() || l.starts_with("    ")).map(|l| l.get(4..).unwrap_or("")).collect::<Vec<_>>().join("\n")
+    let v = crate::nami::yaml(package).unwrap_or_default();
+    v["files"][path].as_str().or_else(|| v["files"][path]["content"].as_str()).unwrap_or_default().to_string()
 }
 
 fn merged(files: &[String]) -> Vec<Bound> {

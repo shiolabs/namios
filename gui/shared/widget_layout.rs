@@ -1,4 +1,4 @@
-//! Desktop widget layout (`namios: widgets:` in user.nami.yaml), shared by the desktop and Settings.
+//! Desktop widget layout (`namios: widgets:` in user.nami), shared by the desktop and Settings.
 //! Widgets span 2×2, 4×2 or 4×4 grid cells. Keys: `items` (kind, size, at), `cities`,
 //! `behind-windows: tint|full`.
 // Each binary uses only part of it.

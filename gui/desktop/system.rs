@@ -373,7 +373,7 @@ fn tell_in_use(capture: &Capture) {
     let _ = fs::write(file, lines);
 }
 
-/// From namios-look's screen-sharing service; one address per line.
+/// From namios-screen-sharing's screen-sharing service; one address per line.
 fn viewers() -> Vec<String> {
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return Vec::new() };
     fs::read_to_string(std::path::Path::new(&dir).join("nami-screen-sharing")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.trim_start_matches("::ffff:").to_string()).collect()

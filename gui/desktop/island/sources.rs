@@ -111,7 +111,7 @@ fn after_seed(fresh: bool) {
     use std::process::Command;
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let me = std::env::var("USER").unwrap_or_default();
-    let theirs = std::fs::read_to_string(crate::nami::existing(format!("/etc/nami/{me}/user.nami.yaml").into())).ok();
+    let theirs = std::fs::read_to_string(crate::nami::existing(format!("/etc/nami/{me}/user.nami").into())).ok();
     let file = crate::nami::user_file();
     let mine = std::fs::read_to_string(&file).ok();
     let copy = home.join(".config/nami");

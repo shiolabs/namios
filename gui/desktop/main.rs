@@ -31,6 +31,12 @@ mod motion;
 mod page_times;
 #[path = "../../../nami/src/file_diff.rs"]
 mod file_diff;
+#[path = "../../../nami/src/lang.rs"]
+#[allow(dead_code, unused_imports)]
+mod lang;
+#[path = "../../../nami/src/yaml_text.rs"]
+#[allow(dead_code)]
+mod yaml_text;
 #[path = "../../../nami/gui/src/nami.rs"]
 #[allow(dead_code)]
 mod nami;

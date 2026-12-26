@@ -8,7 +8,7 @@ desktop/niri/*.patch
 
 packages/namios-wallpapers/src/*.jpg
   Photos by NASA, in the public domain; saturn.jpg is NASA/JPL-Caltech/SSI.
-  packages/namios-wallpapers/package.nami.yaml says where each is from.
+  packages/namios-wallpapers/package.nami says where each is from.
   NASA doesn't endorse namiOS.
 
 packages/namios-icons/icons/places/network-server.svg,

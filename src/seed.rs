@@ -1,7 +1,7 @@
 //! A seed: the files for a computer's first start (the `namios` folder, drop_in.rs), from the
 //! boot partition or a USB drive. Taken at start into /var/lib/nami/seed (root only); the login
 //! screen's setup reads /run/nami-seed/setup. After the first person, `nami seed-finish` applies
-//! the seed's system.nami.yaml with their answers once there's a network, reporting progress in
+//! the seed's system.nami with their answers once there's a network, reporting progress in
 //! /run/nami-seed/status. Older Installers' `nami-seed/` is still read; `namios/` wins.
 
 use std::path::{Path, PathBuf};
@@ -18,8 +18,8 @@ const OLD_ON_BOOT: &str = "boot/tray-seed";
 pub const KEPT: &str = "var/lib/nami/seed";
 /// World-readable: `setup` and `status`.
 pub const RUN: &str = "run/nami-seed";
-pub const COMPUTER: &str = "system.nami.yaml";
-pub const USER: &str = "user.nami.yaml";
+pub const COMPUTER: &str = "system.nami";
+pub const USER: &str = "user.nami";
 pub const SOURCE: &str = "source";
 pub const ANSWERS: &str = "answers.json";
 /// `nami first-person` JSON (password hashed) from an ISO install; made at the first start.
@@ -160,7 +160,7 @@ impl Look {
     }
 
     pub fn of_file(text: &str) -> Look {
-        let v: serde_yaml::Value = serde_yaml::from_str(text).unwrap_or(serde_yaml::Value::Null);
+        let v: serde_yaml::Value = crate::lang::read(text).unwrap_or(serde_yaml::Value::Null);
         let at = |path: &[&str]| path.iter().try_fold(&v, |v, k| v.get(*k)).and_then(|v| v.as_str()).map(str::to_string);
         let mut look = Look::default();
         for (key, path, _) in LOOK {
@@ -185,10 +185,11 @@ impl Look {
 }
 
 /// `seed` with the look applied, comments kept; a new file without one.
-pub fn user_file(seed: Option<&str>, look: &Look) -> Result<String> {
+pub fn user_file(login: &str, seed: Option<&str>, look: &Look) -> Result<String> {
     let mut text = match seed {
-        Some(s) if !s.trim().is_empty() => s.to_string(),
-        _ => "# Your apps and settings; `nami apply` makes your profile match.\n".to_string(),
+        // (One in YAML that can't be said in the language stays as it is.)
+        Some(s) if !s.trim().is_empty() => if crate::lang::is(s) { s.to_string() } else { crate::convert::convert_in(s, "user", login, None).unwrap_or_else(|_| s.to_string()) },
+        _ => format!("// Your apps and settings; `nami apply` makes your profile match.\nuser {} {{\n}}\n", crate::lang::name(login)),
     };
     for op in look.ops()? {
         text = crate::config_edit::apply(&text, &op)?;
@@ -212,7 +213,7 @@ pub fn computer_file(seed: &str, p: &super::FirstPerson, theirs_win: bool) -> Re
 
 /// As written; nothing is looked up.
 fn os_of(text: &str) -> super::Os {
-    let v: serde_yaml::Value = serde_yaml::from_str(text).unwrap_or(serde_yaml::Value::Null);
+    let v: serde_yaml::Value = crate::lang::read(text).unwrap_or(serde_yaml::Value::Null);
     let word = |k: &str| v.get(k).and_then(|v| v.as_str()).map(str::to_string);
     let users = v.get("users").and_then(|u| u.as_mapping()).map(|m| m.keys().filter_map(|k| k.as_str()).map(|k| (k.to_string(), super::User::default())).collect()).unwrap_or_default();
     super::Os { hostname: word("hostname"), language: word("language"), keyboard: word("keyboard"), timezone: word("timezone"), users, ..Default::default() }
@@ -235,7 +236,7 @@ impl Seed {
             small.then(|| std::fs::read(&f).ok()).flatten().and_then(|b| String::from_utf8(b).ok()).filter(|t| !t.trim().is_empty())
         };
         let source = one(SOURCE).map(|s| s.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("").to_string()).filter(|s| !s.is_empty());
-        // A single `<login>/user.nami.yaml` is offered to whoever is first (drop_in::user_for).
+        // A single `<login>/user.nami` is offered to whoever is first (drop_in::user_for).
         let user = one(USER).or_else(|| match &super::drop_in::logins(dir)[..] {
             [only] => std::fs::read_to_string(crate::oldnames::find(&dir.join(only).join(USER))).ok().filter(|t| !t.trim().is_empty()),
             _ => None,
@@ -321,7 +322,7 @@ pub fn take(root: &Path) -> Result<()> {
         std::fs::rename(&new, &kept)?;
         keep_private(&kept)?;
         let seed = Seed::read(&kept);
-        let said: Vec<&str> = [("system.nami.yaml", seed.computer.is_some()), ("user.nami.yaml", seed.user.is_some()), ("source", seed.source.is_some())].iter().filter(|(_, on)| *on).map(|(n, _)| *n).collect();
+        let said: Vec<&str> = [("system.nami", seed.computer.is_some()), ("user.nami", seed.user.is_some()), ("source", seed.source.is_some())].iter().filter(|(_, on)| *on).map(|(n, _)| *n).collect();
         println!("took the computer's files from {from}: {}", said.join(", "));
     }
     let seed = Seed::read(&kept);
@@ -381,7 +382,7 @@ pub fn kept(root: &Path) -> PathBuf {
     root.join(KEPT)
 }
 
-/// Writes `computer_dir`/<login>/user.nami.yaml (applied at first login) and, if the seed has
+/// Writes `computer_dir`/<login>/user.nami (applied at first login) and, if the seed has
 /// a system to finish, keeps the answers for it. True when a finish is pending.
 pub fn after_first_person(root: &Path, computer_dir: &Path, p: &super::FirstPerson) -> Result<bool> {
     use std::os::unix::fs::PermissionsExt;
@@ -391,7 +392,7 @@ pub fn after_first_person(root: &Path, computer_dir: &Path, p: &super::FirstPers
     let theirs = super::drop_in::user_for(&kept, &p.login);
     if theirs.is_some() || !p.look.is_empty() {
         let now = std::fs::read_to_string(&mine).ok();
-        let text = user_file(now.as_deref().or(theirs.as_deref()), &p.look)?;
+        let text = user_file(&p.login, now.as_deref().or(theirs.as_deref()), &p.look)?;
         std::fs::create_dir_all(mine.parent().unwrap())?;
         crate::store::write_atomic(&mine, text.as_bytes())?;
         println!("wrote {}", mine.display());
@@ -479,7 +480,7 @@ mod tests {
         let out = computer_file(seed, &p, false).unwrap();
         assert!(out.starts_with("# Ada's computer, from the Installer.\n"), "{out}");
         assert!(out.contains("# The apps.\n") && out.contains("  - docker # for work\n") && out.contains("unfree: true"), "{out}");
-        let v: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let v: serde_yaml::Value = crate::lang::read(&out).unwrap();
         assert_eq!(v["hostname"].as_str(), Some("adas-laptop"));
         assert_eq!(v["keyboard"].as_str(), Some("dk"));
         assert_eq!(v["timezone"].as_str(), Some("Europe/Copenhagen"));
@@ -493,7 +494,7 @@ mod tests {
     fn someone_the_seed_names_already_keeps_what_it_says_and_is_an_admin() {
         let seed = "packages: [namios]\nusers:\n  ada:\n    groups: [docker]\n  bob: {}\n";
         let out = computer_file(seed, &person(r#"{"login":"ada","password":"pw"}"#), false).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let v: serde_yaml::Value = crate::lang::read(&out).unwrap();
         assert_eq!(v["users"]["ada"]["admin"].as_bool(), Some(true));
         assert_eq!(v["users"]["ada"]["groups"][0].as_str(), Some("docker"));
         assert!(v["users"]["bob"].is_mapping());
@@ -503,7 +504,7 @@ mod tests {
     fn a_config_repos_computer_keeps_its_own_name() {
         let seed = "hostname: laptop\npackages: [namios]\n";
         let out = computer_file(seed, &person(r#"{"login":"ada","password":"pw","hostname":"namios","keyboard":"dk"}"#), true).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let v: serde_yaml::Value = crate::lang::read(&out).unwrap();
         assert_eq!(v["hostname"].as_str(), Some("laptop"));
         assert_eq!(v["keyboard"].as_str(), Some("dk"));
         assert_eq!(v["users"]["ada"]["admin"].as_bool(), Some(true));
@@ -532,8 +533,8 @@ mod tests {
     fn a_without_that_is_namis_own_is_no_line() {
         let look = Look { glass: Some("off".into()), lens: Some("off".into()), reduce_motion: Some(false), reduce_transparency: Some(true), ..Default::default() };
         let seed = "namios:\n  appearance:\n    lens: strong\n    reduce-motion: true\n";
-        let out = user_file(Some(seed), &look).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let out = user_file("ada", Some(seed), &look).unwrap();
+        let v: serde_yaml::Value = crate::lang::read(&out).unwrap();
         let a = &v["namios"]["appearance"];
         assert!(a.get("lens").is_none() && a.get("reduce-motion").is_none(), "{out}");
         // Glass off isn't the default (subtle), so it's written.
@@ -545,8 +546,8 @@ mod tests {
     #[test]
     fn the_look_in_a_persons_file_where_settings_keeps_it() {
         let look = Look { appearance: Some("dark".into()), accent: Some("blue".into()), glass: Some("strong".into()), lens: Some("subtle".into()), keys: Some("linux".into()), ..Default::default() };
-        let fresh = user_file(None, &look).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&fresh).unwrap();
+        let fresh = user_file("ada", None, &look).unwrap();
+        let v: serde_yaml::Value = crate::lang::read(&fresh).unwrap();
         assert_eq!(v["namios"]["appearance"]["look"].as_str(), Some("dark"));
         assert_eq!(v["namios"]["appearance"]["accent"].as_str(), Some("blue"));
         assert_eq!(v["namios"]["appearance"]["glass"].as_str(), Some("strong"));
@@ -554,41 +555,41 @@ mod tests {
         assert_eq!(v["namios"]["keyboard"]["keys"].as_str(), Some("linux"));
         assert!(v["namios"]["appearance"].get("text-size").is_none());
         let seed = "# Ada's things.\npackages:\n  - gimp # photos\nnamios:\n  appearance:\n    look: light\n    wallpaper: sand\n";
-        let out = user_file(Some(seed), &look).unwrap();
-        assert!(out.starts_with("# Ada's things.\n") && out.contains("  - gimp # photos\n"), "{out}");
-        let v: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let out = user_file("ada", Some(seed), &look).unwrap();
+        assert!(out.starts_with("// Ada's things.\n") && out.contains("\nuser ada {\n") && out.contains("gimp") && out.contains("// photos\n"), "{out}");
+        let v: serde_yaml::Value = crate::lang::read(&out).unwrap();
         assert_eq!(v["namios"]["appearance"]["look"].as_str(), Some("dark"));
         assert_eq!(v["namios"]["appearance"]["wallpaper"].as_str(), Some("sand"));
         assert_eq!(Look::of_file(&out), look);
-        assert!(user_file(None, &Look { glass: Some("thick".into()), ..Default::default() }).is_err());
-        assert!(user_file(None, &Look { lens: Some("liquid".into()), ..Default::default() }).is_err());
-        assert!(user_file(None, &Look { accent: Some("Blue; rm".into()), ..Default::default() }).is_err());
+        assert!(user_file("ada", None, &Look { glass: Some("thick".into()), ..Default::default() }).is_err());
+        assert!(user_file("ada", None, &Look { lens: Some("liquid".into()), ..Default::default() }).is_err());
+        assert!(user_file("ada", None, &Look { accent: Some("Blue; rm".into()), ..Default::default() }).is_err());
         let access = Look { theme: Some("high-contrast".into()), reduce_motion: Some(true), screen_reader: Some(true), text_size: Some("large".into()), ..Default::default() };
         assert!(!access.is_empty());
-        let out = user_file(None, &access).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let out = user_file("ada", None, &access).unwrap();
+        let v: serde_yaml::Value = crate::lang::read(&out).unwrap();
         assert_eq!(v["namios"]["appearance"]["theme"].as_str(), Some("high-contrast"));
         assert_eq!(v["namios"]["appearance"]["reduce-motion"].as_bool(), Some(true));
         assert_eq!(v["namios"]["accessibility"]["screen-reader"].as_bool(), Some(true));
         assert!(v["namios"]["appearance"].get("reduce-transparency").is_none());
         assert_eq!(Look::of_file(&out), access);
-        assert!(user_file(None, &Look { theme: Some("neon".into()), ..Default::default() }).is_err());
+        assert!(user_file("ada", None, &Look { theme: Some("neon".into()), ..Default::default() }).is_err());
     }
 
     #[test]
     fn what_the_isos_welcome_picked_comes_with_them() {
         let p: FirstPerson = serde_json::from_str(r#"{"login":"ada","password":"pw","look":{"appearance":"light","wallpaper":"/etc/backgrounds/saturn.jpg","dock":true,"windows":"tiling"}}"#).unwrap();
         assert_eq!(p.look.windows(), Some("tiling"));
-        let out = user_file(None, &p.look).unwrap();
-        let v: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        let out = user_file("ada", None, &p.look).unwrap();
+        let v: serde_yaml::Value = crate::lang::read(&out).unwrap();
         assert_eq!(v["namios"]["appearance"]["wallpaper"].as_str(), Some("/etc/backgrounds/saturn.jpg"));
         assert_eq!(v["namios"]["dock"]["on"].as_bool(), Some(true));
         // Windows is applied at first login, not written.
         assert!(!out.contains("tiling"), "{out}");
-        assert!(user_file(None, &Look { wallpaper: Some("/home/ada/me.jpg".into()), ..Default::default() }).is_err());
-        assert!(user_file(None, &Look { wallpaper: Some("/etc/backgrounds/../shadow".into()), ..Default::default() }).is_err());
-        assert!(user_file(None, &Look { windows: Some("sideways".into()), ..Default::default() }).is_err());
-        assert!(!user_file(None, &Look { dock: Some(false), ..Default::default() }).unwrap().contains("dock"));
+        assert!(user_file("ada", None, &Look { wallpaper: Some("/home/ada/me.jpg".into()), ..Default::default() }).is_err());
+        assert!(user_file("ada", None, &Look { wallpaper: Some("/etc/backgrounds/../shadow".into()), ..Default::default() }).is_err());
+        assert!(user_file("ada", None, &Look { windows: Some("sideways".into()), ..Default::default() }).is_err());
+        assert!(!user_file("ada", None, &Look { dock: Some(false), ..Default::default() }).unwrap().contains("dock"));
     }
 
     #[test]
@@ -611,8 +612,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let p = person(r#"{"login":"ada","password":"secret","hostname":"workbench","look":{"appearance":"light","accent":"teal","keys":"linux"}}"#);
         assert!(after_first_person(&root, &dir, &p).unwrap());
-        let mine = std::fs::read_to_string(dir.join("ada/user.nami.yaml")).unwrap();
-        assert!(mine.contains("look: light") && mine.contains("accent: teal"), "{mine}");
+        let mine = std::fs::read_to_string(dir.join("ada/user.nami")).unwrap();
+        assert!(mine.contains("look \"light\"") && mine.contains("accent \"teal\""), "{mine}");
         let answers = std::fs::read_to_string(kept(&root).join(ANSWERS)).unwrap();
         assert!(answers.contains("\"ada\"") && !answers.contains("secret"));
         assert!(std::fs::read_to_string(root.join(RUN).join("status")).unwrap().contains("state=waiting"));
@@ -633,7 +634,7 @@ mod tests {
         take(&root).unwrap();
         let _ = std::fs::remove_dir_all(dir.join("ada"));
         assert!(!after_first_person(&root, &dir, &person(r#"{"login":"ada","password":"pw"}"#)).unwrap());
-        assert!(std::fs::read_to_string(dir.join("ada/user.nami.yaml")).unwrap().contains("gimp"));
+        assert!(std::fs::read_to_string(dir.join("ada/user.nami")).unwrap().contains("gimp"));
         assert!(!kept(&root).exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -646,9 +647,9 @@ mod tests {
         std::fs::write(root.join(ON_BOOT).join(COMPUTER), "hostname: old\n").unwrap();
         std::fs::create_dir_all(root.join("boot/NAMIOS/ada")).unwrap();
         std::fs::create_dir_all(root.join("boot/NAMIOS/bob")).unwrap();
-        std::fs::write(root.join("boot/NAMIOS/system.nami.yaml"), "hostname: workbench\npackages: [namios]\n").unwrap();
-        std::fs::write(root.join("boot/NAMIOS/ada/user.nami.yaml"), "namios:\n  appearance:\n    look: dark\n").unwrap();
-        std::fs::write(root.join("boot/NAMIOS/bob/user.nami.yaml"), "packages: [gimp]\n").unwrap();
+        std::fs::write(root.join("boot/NAMIOS/system.nami"), "hostname: workbench\npackages: [namios]\n").unwrap();
+        std::fs::write(root.join("boot/NAMIOS/ada/user.nami"), "namios:\n  appearance:\n    look: dark\n").unwrap();
+        std::fs::write(root.join("boot/NAMIOS/bob/user.nami"), "packages: [gimp]\n").unwrap();
         take(&root).unwrap();
         assert!(!root.join(ON_BOOT).exists() && !root.join("boot/NAMIOS").exists(), "off the boot partition");
         let seed = Seed::read(&kept(&root));
@@ -657,7 +658,7 @@ mod tests {
         let dir = root.join("etc/nami");
         std::fs::create_dir_all(&dir).unwrap();
         assert!(after_first_person(&root, &dir, &person(r#"{"login":"bob","password":"pw"}"#)).unwrap());
-        assert!(std::fs::read_to_string(dir.join("bob/user.nami.yaml")).unwrap().contains("gimp"));
+        assert!(std::fs::read_to_string(dir.join("bob/user.nami")).unwrap().contains("gimp"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -686,7 +687,7 @@ mod tests {
     #[test]
     fn how_far_an_apply_is() {
         let mut p = Progress::default();
-        p.hear("updated /etc/nami/system.nami.yaml");
+        p.hear("updated /etc/nami/system.nami");
         p.hear("fetching 2 paths");
         assert_eq!(p.detail, "download");
         p.hear("  0123456789abcdefghijklmnopqrstuv-docker-28");

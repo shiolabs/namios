@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 /// Left by the initrd: the ISO, its root, the overlay, and the source device.
 pub const DIR: &str = "nami/live";
 pub const RUN: &str = "run/nami-live";
-/// `system.nami.yaml`, `<login>/user.nami.yaml`, and where they were found.
+/// `system.nami`, `<login>/user.nami`, and where they were found.
 pub const DROP_IN: &str = "run/nami-live/drop-in";
 pub const LOGIN: &str = "namios";
 const UID: u32 = 60100;
@@ -59,7 +59,7 @@ pub fn start(root: &Path) -> Result<()> {
     match super::drop_in::from_usb_drives(&run.join("look"), &root.join(DROP_IN)) {
         Ok(Some(from)) => println!("a computer to install, from {from}"),
         Ok(None) => {}
-        Err(e) => eprintln!("looking for a system.nami.yaml on the USB drives: {e:#}"),
+        Err(e) => eprintln!("looking for a system.nami on the USB drives: {e:#}"),
     }
     Ok(())
 }
@@ -105,7 +105,7 @@ fn person(root: &Path) -> Result<()> {
 
     let h = root.join(home.trim_start_matches('/'));
     let files: [(&str, String); 5] = [
-        ("user.nami.yaml", "# namiOS from its ISO: nothing here stays.\nnamios:\n  dock:\n    pinned: [namios-install, nami-gui, nami-apps, firefox, org.gnome.Nautilus, com.mitchellh.ghostty]\n  power:\n    lock-with-screen: false\n    lock-on-sleep: false\n".to_string()),
+        ("user.nami", "# namiOS from its ISO: nothing here stays.\nnamios:\n  dock:\n    pinned: [namios-install, nami-gui, nami-apps, firefox, org.gnome.Nautilus, com.mitchellh.ghostty]\n  power:\n    lock-with-screen: false\n    lock-on-sleep: false\n".to_string()),
         (".local/share/applications/namios-install.desktop", DESKTOP_FILE.to_string()),
         // The welcome's tour, ending in Try or Install; windows floating, as for new people.
         (".config/systemd/user/namios-install.service", "[Unit]\nDescription=Welcome to namiOS: try it or install it\nAfter=graphical-session.target\nPartOf=graphical-session.target\n[Service]\nExecStartPre=-/etc/namios/windows floating\nExecStart=/run/current-system/sw/bin/nami-gui --welcome\nKillMode=process\n[Install]\nWantedBy=graphical-session.target\n".to_string()),

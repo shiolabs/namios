@@ -1,5 +1,5 @@
 //! The welcome tour (`nami-gui --welcome`): one topic per page, each with a small animation.
-//! Choices are written to user.nami.yaml as Settings writes them, so the desktop updates live.
+//! Choices are written to user.nami as Settings writes them, so the desktop updates live.
 //! Pages chosen at first-start setup (login/setup.rs) are skipped. On Try the Keys and Window Keys
 //! the welcome holds niri's shortcuts; Try the Keys is shown once (~/.local/state/nami/keys-tried).
 //! `--how` shows only the How namiOS Works pages.
@@ -1015,7 +1015,7 @@ impl Welcome {
             Page::Files => {
                 let look = if self.look == "auto" { "auto" } else if self.look == "light" { "light" } else { "dark" };
                 let file = file_card(
-                    "user.nami.yaml",
+                    "user.nami",
                     vec![file_line(0, "packages", "", false), file_line(1, "- firefox", "", true), file_line(0, "namios", "", false), file_line(1, "appearance", "", false), file_line(2, "look", look, true)],
                 );
                 let added = div().px(px(8.)).h(px(22.)).flex().items_center().gap(px(4.)).rounded_full().bg(rgb(color::soft())).text_size(px(text::CAPTION)).text_color(rgb(color::muted())).child(crate::icons::glyph("check", 11., color::muted())).child("Added");
@@ -1205,7 +1205,7 @@ impl Welcome {
             Page::Files => col
                 .child(title("Your Setup Is a File"))
                 .child(line("Your apps and settings are written in a plain text file, and the computer's in another. When you add an app or change a setting, namiOS writes it there for you."))
-                .child(aside("Yours is ~/.config/nami/user.nami.yaml. The computer's is /etc/nami/system.nami.yaml.")),
+                .child(aside("Yours is ~/.config/nami/user.nami. The computer's is /etc/nami/system.nami.")),
             Page::Undo => col
                 .child(title("Nothing Breaks for Good"))
                 .child(line("Every change is kept in History, so you can go back. Updates arrive as a whole new version next to the one you have. If it doesn't start, the one before starts instead."))

@@ -1,6 +1,6 @@
 //! Privacy & Security: firewall, app permissions, screen lock, updates, disk encryption and
 //! Secure Boot. Status is read off the UI thread (`read`). System settings go to
-//! system.nami.yaml, the user's to user.nami.yaml, app permissions to the portal's store.
+//! system.nami, the user's to user.nami, app permissions to the portal's store.
 
 use std::path::Path;
 use std::time::Duration;
@@ -71,7 +71,7 @@ pub struct Firewall {
     pub running: bool,
     /// Rules added by packages (allow.d).
     pub from_apps: Vec<(String, Vec<String>)>,
-    /// As applied, for users who can't read system.nami.yaml.
+    /// As applied, for users who can't read system.nami.
     pub allowed: Vec<(String, Vec<String>)>,
 }
 
@@ -540,7 +540,7 @@ fn note(text: &str) -> Div {
 fn firewall_cards(g: &mut Shell, cx: &mut Context<Shell>) -> Vec<Div> {
     let admin = g.may_change();
     let status = g.os.settings.live.privacy.firewall.clone();
-    // system.nami.yaml is the target; the applied state may lag briefly.
+    // system.nami is the target; the applied state may lag briefly.
     let on = status.installed && if admin { in_file(g)["on"].as_bool().unwrap_or(true) } else { status.running };
     let yours: Vec<(String, Vec<String>)> = if admin {
         in_file(g)["allow"].as_object().into_iter().flatten().map(|(name, v)| {

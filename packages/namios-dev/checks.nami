@@ -1,0 +1,20 @@
+// Run by tests/vm-quick.sh.
+test "the shell: zsh with starship, zoxide, its plugins and nami's project hook" {
+	command "zsh -ic 'whence -w z _nami_hook _zsh_autosuggest_start _zsh_highlight prompt_starship_precmd' 2>&1 | grep -c 'function$' | sed 's/^/N=/'"
+	expect "N=5"
+}
+
+test "bash gets the same (/etc/bashrc.d)" {
+	command "bash -ic 'type z >/dev/null && echo ZOXIDE' 2>&1"
+	expect "ZOXIDE"
+}
+
+test "git's diffs through delta" {
+	command "git config --system core.pager"
+	expect "^delta"
+}
+
+test "the tools" {
+	command "command -v rg fd bat eza lazygit jq | wc -l | sed 's/^/N=/'"
+	expect "N=6"
+}

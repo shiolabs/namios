@@ -1,5 +1,0 @@
-# namiOS, barebones: the system and desktop with Ghostty, Files and Firefox.
-packages:
-  - namios-base
-  - namios-desktop
-  - firefox

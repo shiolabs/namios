@@ -11,7 +11,7 @@ use gpui::App;
 pub static WALL_DRAWN: AtomicBool = AtomicBool::new(false);
 pub static DOCK_DRAWN: AtomicBool = AtomicBool::new(false);
 
-/// From namios-look and live.rs.
+/// From namios-shell and live.rs.
 const WINDOWS: &[&str] = &["nami-welcome.service", "nami-whats-new.service", "namios-install.service"];
 
 /// niri's own limit is 15 seconds.

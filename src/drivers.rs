@@ -1,5 +1,5 @@
 //! Drivers Linux doesn't have, for this computer's hardware (`hardware::AUTOMATIC`: NVIDIA's
-//! and Broadcom's Wi-Fi). install-to writes each into the new computer's system.nami.yaml
+//! and Broadcom's Wi-Fi). install-to writes each into the new computer's system.nami
 //! (`- nvidia`, so the file says it); its first start applies them, or, if it can't then
 //! (offline), takes them out again and offers them. On a computer installed before, an update
 //! offers one its file doesn't list, once (Settings › Updates and a notification, as namiOS's new
@@ -28,7 +28,7 @@ pub fn available(found: Vec<Driver>, index: &crate::index::Index) -> Vec<Driver>
         .into_iter()
         .filter(|d| {
             let Some(text) = crate::new::package_text(&d.package) else { return false };
-            let v: Value = serde_yaml::from_str(text).unwrap_or(Value::Null);
+            let v: Value = crate::lang::read(text).unwrap_or(Value::Null);
             v["drivers"]["kernel-modules"].as_sequence().into_iter().flatten().filter_map(Value::as_str).all(|m| index.get(m).is_ok())
         })
         .collect()
@@ -55,39 +55,23 @@ pub fn said(d: &Driver) -> String {
     format!("{what}, for this computer's {}", d.device)
 }
 
-/// `text` with a line for each driver it doesn't list, after namiOS's parts (comments lined up
-/// with theirs); at the end of `packages:` in a file without them.
+/// `text` with each driver it doesn't list, and what it's for at the end of its line.
 pub fn written(text: &str, drivers: &[Driver]) -> String {
     let (listed, without) = crate::namios::default_apps::listed(text);
-    let new: Vec<&Driver> = drivers.iter().filter(|d| !listed.contains(&d.package) && !without.contains(&d.package)).collect();
-    if new.is_empty() {
-        return text.to_string();
-    }
-    let lines: Vec<&str> = text.lines().collect();
-    let item = |l: &str| l.trim_start().strip_prefix("- ").map(|r| r.split(" #").next().unwrap_or(r).trim().to_string());
-    let start = lines.iter().position(|l| l.trim_end() == "packages:");
-    let end = start.map(|s| s + 1 + lines[s + 1..].iter().take_while(|l| l.starts_with([' ', '-', '#']) || l.trim().is_empty()).count());
-    let anchor = start.zip(end).and_then(|(s, e)| (s + 1..e).filter(|&i| item(lines[i]).is_some_and(|n| ["namios", "namios-base", "namios-desktop", "namios-bare"].contains(&n.as_str()))).last().or_else(|| (s + 1..e).filter(|&i| item(lines[i]).is_some()).last()));
-    let Some(at) = anchor else {
-        let mut out = text.to_string();
-        for d in new {
-            out = crate::config_edit::apply(&out, &crate::config_edit::Op::Add { path: vec!["packages".into()], value: d.package.clone().into() }).unwrap_or(out);
+    let mut out = text.to_string();
+    for d in drivers.iter().filter(|d| !listed.contains(&d.package) && !without.contains(&d.package)) {
+        let add = crate::config_edit::Op::Add { path: vec!["packages".into()], value: d.package.clone().into() };
+        let Ok(new) = crate::config_edit::apply(&out, &add) else { continue };
+        out = new;
+        let item = format!("- {}", d.package);
+        let at = crate::lang::places(&out).unwrap_or_default().into_iter().find(|(p, _, _)| matches!(p.as_slice(), [list, name] if list == "packages" && *name == item));
+        if let Some((_, line, _)) = at {
+            let mut lines: Vec<String> = out.lines().map(String::from).collect();
+            lines[line - 1] += &format!("  // {}", said(d));
+            out = lines.join("\n") + "\n";
         }
-        return out;
-    };
-    let indent = &lines[at][..lines[at].len() - lines[at].trim_start().len()];
-    let column = lines[at].find(" #").map(|c| c.saturating_sub(indent.len() + 3)).unwrap_or(0);
-    let mut out: Vec<String> = lines[..=at].iter().map(|l| l.to_string()).collect();
-    for d in new {
-        let width = column.max(d.package.len());
-        out.push(format!("{indent}- {:width$}  # {}", d.package, said(d)));
     }
-    out.extend(lines[at + 1..].iter().map(|l| l.to_string()));
-    let mut joined = out.join("\n");
-    if text.ends_with('\n') {
-        joined.push('\n');
-    }
-    joined
+    out
 }
 
 fn read_list(path: &Path) -> Vec<String> {
@@ -196,20 +180,16 @@ mod tests {
     fn written_under_namios_parts_with_what_its_for() {
         let fresh = crate::namios::default_apps::fresh_file(&[crate::namios::default_apps::App { name: "firefox".into(), said: None }]);
         let out = written(&fresh, &[nvidia(true)]);
-        assert!(out.contains("  - namios-desktop  # the desktop and its look\n  - nvidia          # NVIDIA's graphics driver, for this computer's NVIDIA GeForce RTX 3060\n  # The apps"), "{out}");
-        let v: Value = serde_yaml::from_str(&out).unwrap();
-        assert!(v["packages"].as_sequence().unwrap().iter().any(|p| p.as_str() == Some("nvidia")));
+        assert!(out.contains("\t\tnvidia  // NVIDIA's graphics driver, for this computer's NVIDIA GeForce RTX 3060\n\t}\n}\n"), "{out}");
+        assert_eq!(out.replace("\t\tnvidia  // NVIDIA's graphics driver, for this computer's NVIDIA GeForce RTX 3060\n", "").replace("\tnvidia\n", ""), fresh, "nothing else changed");
+        let packages = |t: &str| crate::lang::read::<Value>(t).unwrap()["packages"].as_sequence().unwrap().clone();
+        assert!(packages(&out).iter().any(|p| p.as_str() == Some("nvidia")));
         // Listed already, or left out on purpose: as it was.
         assert_eq!(written(&out, &[nvidia(true)]), out);
-        let without = "packages:\n  - namios\nwithout:\n  - nvidia\n";
+        let without = "from nami import namios\nfrom nixpkgs import nvidia\nsystem x {\n\tpackages {\n\t\tnamios\n\t}\n\texclude {\n\t\tnvidia\n\t}\n}\n";
         assert_eq!(written(without, &[nvidia(false)]), without);
-        // A file of someone's own, without namiOS's parts: at the end of its list.
-        let own = "hostname: x\npackages:\n  - firefox\n  - git  # mine\nusers:\n  ada: {}\n";
-        let out = written(own, &[nvidia(false)]);
-        assert!(out.contains("  - git  # mine\n  - nvidia  # NVIDIA's graphics driver"), "{out}");
-        assert!(out.ends_with("users:\n  ada: {}\n"), "{out}");
-        let flow = "packages: [namios]\n";
-        assert!(serde_yaml::from_str::<Value>(&written(flow, &[nvidia(false)])).unwrap()["packages"].as_sequence().unwrap().iter().any(|p| p.as_str() == Some("nvidia")));
+        // Someone's own, still in YAML: listed all the same.
+        assert!(packages(&written("packages: [namios]\n", &[nvidia(false)])).iter().any(|p| p.as_str() == Some("nvidia")));
     }
 
     #[test]

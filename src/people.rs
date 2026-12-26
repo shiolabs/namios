@@ -93,7 +93,7 @@ pub fn merge(spec: &Files, etc: &Files, locked: &[String], given: &[String]) -> 
                 f[EXPIRE] = EXPIRED.to_string();
             }
             locked.push(who.clone());
-            said.push(format!("{who} is locked out (not in system.nami.yaml; their files stay)"));
+            said.push(format!("{who} is locked out (not in system.nami; their files stay)"));
         }
         *line = f.join(":");
     }

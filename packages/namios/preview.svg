@@ -9,7 +9,7 @@
   <g font-family="Geist Mono, monospace" font-size="6.2">
     <text x="16" y="36" fill="#ececef" font-weight="700">~/code/app</text><text x="56" y="36" fill="#a1a1aa">main</text>
     <text x="16" y="45" fill="#ececef">› ll</text>
-    <text x="16" y="54" fill="#a9bad6">src</text><text x="16" y="62" fill="#a9bad6">tests</text><text x="16" y="70" fill="#ececef">project.nami.yaml</text><text x="16" y="78" fill="#ececef">README.md</text>
+    <text x="16" y="54" fill="#a9bad6">src</text><text x="16" y="62" fill="#a9bad6">tests</text><text x="16" y="70" fill="#ececef">project.nami</text><text x="16" y="78" fill="#ececef">README.md</text>
     <text x="16" y="90" fill="#ececef">› nami run test</text>
     <text x="16" y="99" fill="#9cc4a4">✓ 42 passed</text>
     <text x="16" y="111" fill="#ececef">› git diff</text>

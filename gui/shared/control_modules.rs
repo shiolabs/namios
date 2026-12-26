@@ -1,5 +1,5 @@
 //! Optional Control Center modules: which are on and their order.
-//! Stored in user.nami.yaml as `namios: { controls: { order: [...], off: [...] } }`.
+//! Stored in user.nami as `namios: { controls: { order: [...], off: [...] } }`.
 //! AirPods has a fixed slot under the sound module, so it's always first and can't move.
 // nami-gui and nami-desktop each use only part of this module.
 #![allow(dead_code)]

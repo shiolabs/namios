@@ -1,4 +1,4 @@
-//! Date & Time. The zone is system.nami.yaml's `timezone:`, set with an admin's password;
+//! Date & Time. The zone is system.nami's `timezone:`, set with an admin's password;
 //! `timezone: auto` lets namios-timezone.service detect it.
 
 use gpui::prelude::*;

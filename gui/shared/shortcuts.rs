@@ -4,7 +4,7 @@ pub struct Shortcut {
     pub key: &'static str,
     pub label: &'static str,
     pub default: &'static str,
-    /// From namios-look's /etc/namios/keys-mac.kdl.
+    /// From namios-shell's /etc/namios/keys-mac.kdl.
     pub mac: &'static str,
     pub action: &'static str,
 }
@@ -101,7 +101,7 @@ pub const IN_APPS: &[(&str, &str)] = &[
     ("Super+,", "App Settings"),
 ];
 
-/// From namios-look's `mac-keys`.
+/// From namios-shell's `mac-keys`.
 pub const IN_FILES: &[(&str, &str)] = &[
     ("Super+BackSpace", "Move to Trash"),
     ("Super+Shift+G", "Go to Folder"),

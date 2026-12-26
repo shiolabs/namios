@@ -1,0 +1,298 @@
+// Laptop sleep: with the lid closed only the lid, power button and keyboard wake it, and on
+// battery it wakes now and then to shut down before the battery runs out.
+//
+// Each wake logs duration, hardware-sleep time, battery and wake source (dev/sleep-check reads it).
+// Not done on purpose: sleep kernel options (harmful or already applied per model by the kernel);
+// suspend-then-hibernate (needs swap the size of RAM and an encrypted disk); unloading Wi-Fi
+// drivers around sleep (reloading is unstable).
+from nixpkgs import python3
+
+package namios-sleep {
+	// How long it slept (its two clocks).
+	packages {
+		python3
+	}
+	services {
+		namios-sleep.service
+	}
+	files {
+		/etc/systemd/system/namios-sleep.service `
+			[Unit]
+			Description=Getting ready to sleep, and waking up
+			Before=sleep.target
+			StopWhenUnneeded=yes
+			[Service]
+			Type=oneshot
+			RemainAfterExit=yes
+			ExecStart=/etc/namios/sleep pre
+			ExecStop=/etc/namios/sleep post
+			SyslogIdentifier=namios-sleep
+			[Install]
+			WantedBy=sleep.target
+			`
+		/etc/systemd/system/namios-sleep-again.service `
+			[Unit]
+			Description=Back to sleep after looking at the battery, or shutting down before it runs out
+			[Service]
+			Type=oneshot
+			ExecStart=/etc/namios/sleep again
+			# With the lid open it waits a minute for someone to use it first.
+			TimeoutStartSec=150
+			SyslogIdentifier=namios-sleep
+			`
+		/etc/namios/sleep {
+			mode "0755"
+			content `
+				#!/bin/sh
+				# namios-sleep pre|post|again. pre: note battery and counters, disable bag-prone wake sources
+				# with the lid closed, arm an RTC alarm on battery. post: log the sleep, restore wake sources.
+				# again (after our own alarm): hibernate or power off at the floor, else suspend again.
+				set -u
+				PATH=/run/current-system/sw/bin:$PATH
+				# NAMI_SLEEP_*: overrides for tests.
+				sys=${NAMI_SLEEP_SYS:-/sys}
+				proc=${NAMI_SLEEP_PROC:-/proc}
+				run=${NAMI_SLEEP_RUN:-/run/namios/sleep}
+				dry=${NAMI_SLEEP_DRY:-}
+				dev=${NAMI_SLEEP_DEV:-/dev}
+				udev=${NAMI_SLEEP_UDEV:-/run/udev/data}
+				now=${NAMI_SLEEP_NOW:-$(date +%s)}
+				# Percent kept for a clean shutdown.
+				floor=2
+
+				act() { if [ -n "$dry" ]; then echo "would: $*"; else "$@"; fi; }
+				put() { printf '%s\n' "$1" 2>/dev/null > "$2"; }
+				said() { echo "$*"; }
+
+				# "percent watt-hours plugged-in" over all batteries.
+				power() {
+				  ac=0 all=
+				  for s in "$sys"/class/power_supply/*; do
+				    t=$(cat "$s/type" 2>/dev/null) || continue
+				    case $t in
+				      Mains|USB) [ "$(cat "$s/online" 2>/dev/null)" = 1 ] && ac=1 ;;
+				      Battery)
+				        [ "$(cat "$s/scope" 2>/dev/null)" = Device ] && continue
+				        case $(cat "$s/status" 2>/dev/null) in Charging|Full|"Not charging") ac=1 ;; esac
+				        if [ -r "$s/energy_now" ]; then
+				          all="$all $(cat "$s/energy_now") $(cat "$s/energy_full" 2>/dev/null || echo 0) 1 $(cat "$s/capacity" 2>/dev/null || echo -)"
+				        else
+				          v=$(cat "$s/voltage_min_design" 2>/dev/null || cat "$s/voltage_now" 2>/dev/null || echo 0)
+				          all="$all $(cat "$s/charge_now" 2>/dev/null || echo 0) $(cat "$s/charge_full" 2>/dev/null || echo 0) $v $(cat "$s/capacity" 2>/dev/null || echo -)"
+				        fi ;;
+				    esac
+				  done
+				  # µWh, or µAh times µV; else percent only. No battery counts as plugged in.
+				  echo "$all" | awk -v ac="$ac" '{
+				    for (i = 1; i + 3 <= NF; i += 4) { k = $(i + 2) == 1 ? 1 : $(i + 2) / 1e6; n += $i * k; f += $(i + 1) * k; if (c == "") c = $(i + 3) }
+				    if (NF == 0) print "- - 1"
+				    else if (f > 0) printf "%d %.3f %s\n", n * 100 / f + 0.5, n / 1e6, ac
+				    else print c, "-", ac }'
+				}
+
+				lid() {
+				  for l in "$proc"/acpi/button/lid/*/state; do
+				    [ -e "$l" ] || { echo none; return; }
+				    grep -qs closed "$l" && { echo closed; return; }
+				  done
+				  echo open
+				}
+
+				# An external screen is connected.
+				others() {
+				  for c in "$sys"/class/drm/card*-*; do
+				    [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+				    case ${c##*/} in *-eDP-*|*-LVDS-*|*-DSI-*) ;; *) return 0 ;; esac
+				  done
+				  return 1
+				}
+
+				kind() {
+				  if [ -n "${NAMI_SLEEP_KIND:-}" ]; then echo "$NAMI_SLEEP_KIND"; return; fi
+				  case $(systemctl list-jobs --no-legend 2>/dev/null) in
+				    *suspend-then-hibernate.target*) echo suspend-then-hibernate ;;
+				    *hybrid-sleep.target*) echo hybrid-sleep ;;
+				    *hibernate.target*) echo hibernate ;;
+				    *) echo suspend ;;
+				  esac
+				}
+
+				mode() { sed -n 's/.*\[\(.*\)\].*/\1/p' "$sys/power/mem_sleep" 2>/dev/null | grep . || echo -; }
+
+				# Hardware sleep in µs (Linux 6.4+); lpi is Intel's older counter.
+				hw() { cat "$sys/power/suspend_stats/total_hw_sleep" 2>/dev/null || echo -; }
+				lpi() { cat "$sys/devices/system/cpu/cpuidle/low_power_idle_system_residency_us" 2>/dev/null || echo -; }
+				# Seconds suspended since boot: BOOTTIME minus MONOTONIC.
+				away() {
+				  if [ -n "${NAMI_SLEEP_AWAY:-}" ]; then echo "$NAMI_SLEEP_AWAY"; return; fi
+				  python3 -c 'import time; print("%.3f" % (time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)))' 2>/dev/null || echo -
+				}
+
+				counts() {
+				  for w in "$sys"/class/wakeup/wakeup*; do
+				    [ -e "$w/wakeup_count" ] && echo "${w##*/} $(cat "$w/wakeup_count")"
+				  done
+				}
+
+				# Disables wakeup on USB devices (not hubs), I2C, PS/2 touchpads and NICs; recorded for unquiet.
+				quiet() {
+				  : > "$run/quieted"
+				  for d in "$sys"/bus/usb/devices/* "$sys"/bus/i2c/devices/* "$sys"/bus/serio/devices/* "$sys"/bus/pci/devices/*; do
+				    [ "$(cat "$d/power/wakeup" 2>/dev/null)" = enabled ] || continue
+				    case $d in
+				      */usb/devices/*) case ${d##*/} in *:*) continue ;; esac
+				        [ "$(cat "$d/bDeviceClass" 2>/dev/null)" = 09 ] && continue ;;
+				      */serio/devices/*) [ "$(basename "$(readlink "$d/driver" 2>/dev/null)")" = psmouse ] || continue ;;
+				      */pci/devices/*) case $(cat "$d/class" 2>/dev/null) in 0x02*) ;; *) continue ;; esac ;;
+				    esac
+				    put disabled "$d/power/wakeup" && echo "$d" >> "$run/quieted"
+				  done
+				}
+
+				unquiet() {
+				  [ -f "$run/quieted" ] || return 0
+				  while read -r d; do put enabled "$d/power/wakeup"; done < "$run/quieted"
+				  rm -f "$run/quieted"
+				}
+
+				rtc() { for r in "$sys"/class/rtc/rtc*; do [ -e "$r/wakealarm" ] && { echo "$r"; return; }; done; }
+
+				# Alarm when the floor would be near at 1.5x the last drain rate (default 4%/h, min 2%/h),
+				# clamped to 15 min..6 h.
+				arm() {
+				  r=$(rtc); [ -n "$r" ] || return 0
+				  rate=$(cat "$run/rate" 2>/dev/null)
+				  secs=$(awk -v p="$1" -v f="$floor" -v r="${rate:-}" 'BEGIN {
+				    a = r == "" ? 4 : r * 1.5; if (a < 2) a = 2
+				    s = (p - f - 1) * 3600 / a; if (s < 900) s = 900; if (s > 21600) s = 21600; printf "%d", s }')
+				  put 0 "$r/wakealarm"
+				  put "+$secs" "$r/wakealarm" && echo $((now + secs)) > "$run/alarm"
+				}
+
+				disarm() {
+				  r=$(rtc)
+				  [ -z "$r" ] || [ ! -f "$run/alarm" ] || put 0 "$r/wakealarm"
+				  rm -f "$run/alarm"
+				}
+
+				pre() {
+				  mkdir -p "$run" && chmod 755 "$run"
+				  # Leftovers from a sleep that never woke cleanly.
+				  unquiet
+				  rm -f "$run/then"
+				  k=$(kind)
+				  set -- $(power)
+				  pct=$1 wh=$2 ac=$3
+				  l=$(lid)
+				  echo "$now $pct $wh $ac $(hw) $(lpi) $(away) $(mode) $k $l" > "$run/before"
+				  counts > "$run/counts"
+				  if [ "$l" = closed ] && ! others; then quiet; fi
+				  disarm
+				  if [ "$k" = suspend ] && [ "$ac" = 0 ] && [ "$pct" != - ]; then arm "$pct"; fi
+				}
+
+				woken_by() {
+				  counts | awk 'NR == FNR { was[$1] = $2; next } $2 > was[$1] + 0 { print $1 }' "$run/counts" - | while read -r w; do
+				    cat "$sys/class/wakeup/$w/name" 2>/dev/null
+				  done | tr ' \n' '_,' | sed 's/,$//'
+				}
+
+				irq() {
+				  i=$(cat "$sys/power/pm_wakeup_irq" 2>/dev/null) || return 0
+				  n=$(awk -v i="$i:" '$1 == i { for (f = 2; f <= NF && $f ~ /^[0-9]+$/; f++); s = ""; for (g = f + 2; g <= NF; g++) s = s (s == "" ? "" : "_") $g; print s }' "$proc/interrupts" 2>/dev/null)
+				  echo "$i${n:+:$n}"
+				}
+
+				post() {
+				  mkdir -p "$run"
+				  unquiet
+				  [ -f "$run/before" ] || { disarm; return 0; }
+				  read -r t0 pct0 wh0 ac0 hw0 lpi0 away0 m k l0 < "$run/before"
+				  set -- $(power)
+				  pct1=$1 wh1=$2 ac1=$3
+				  alarm=0
+				  if [ -f "$run/alarm" ] && [ "$now" -ge $(($(cat "$run/alarm") - 60)) ]; then alarm=1; fi
+				  disarm
+				  l1=$(lid)
+				  by=$(woken_by)
+				  line=$(awk -v t0="$t0" -v t1="$now" -v a0="$away0" -v a1="$(away)" -v h0="$hw0" -v h1="$(hw)" -v i0="$lpi0" -v i1="$(lpi)" \
+				    -v p0="$pct0" -v p1="$pct1" -v w0="$wh0" -v w1="$wh1" -v c0="$ac0" -v c1="$ac1" 'BEGIN {
+				    wall = t1 - t0; s = (a0 != "-" && a1 != "-") ? a1 - a0 : wall
+				    h = (h0 != "-" && h1 != "-") ? (h1 - h0) / 1e6 : ((i0 != "-" && i1 != "-") ? (i1 - i0) / 1e6 : -1)
+				    printf "slept=%d asleep=%.0f", wall, s
+				    if (h >= 0) printf " hw=%.0f", h
+				    printf " battery=%s-%s wh=%s-%s power=%s-%s", p0, p1, w0, w1, c0 ? "ac" : "battery", c1 ? "ac" : "battery"
+				  }')
+				  echo "woke $line mode=$m kind=$k lid=$l0-$l1 by=${by:--} irq=$(irq | grep . || echo -) alarm=$alarm"
+				  # Drain rate for the next alarm, from sleeps of 10 minutes or more.
+				  awk -v t0="$t0" -v t1="$now" -v p0="$pct0" -v p1="$pct1" -v c0="$ac0" -v c1="$ac1" 'BEGIN {
+				    if (c0 == 0 && c1 == 0 && p0 != "-" && p1 != "-" && t1 - t0 >= 600) { r = (p0 - p1) * 3600 / (t1 - t0); printf "%.2f\n", r < 0 ? 0 : r } }' > "$run/rate.new"
+				  if [ -s "$run/rate.new" ]; then mv "$run/rate.new" "$run/rate"; else rm -f "$run/rate.new"; fi
+				  rm -f "$run/before" "$run/counts"
+				  # The desktop keeps the screen off after an alarm wake.
+				  echo "$alarm $now" > "$run/woke" && chmod 644 "$run/woke"
+				  then=
+				  if [ "$alarm" = 1 ] && [ "$ac1" = 0 ] && [ "$pct1" != - ] && [ "$pct1" -le "$floor" ]; then
+				    then="low $pct1"
+				  elif [ "$alarm" = 1 ]; then
+				    then=sleep
+				  fi
+				  if [ -n "$then" ]; then
+				    echo "$then" > "$run/then"
+				    act systemctl --no-block start namios-sleep-again.service
+				  fi
+				}
+
+				# A key, the touchpad or a mouse used within $1 seconds (udev's keyboards and pointers only:
+				# never the lid switch or a sensor).
+				used_within() {
+				  rm -f "$run/used"
+				  for e in "$sys"/class/input/event*; do
+				    [ -e "$e" ] || continue
+				    n=${e##*/event}
+				    grep -qsE '^E:ID_INPUT_(KEYBOARD|MOUSE|TOUCHPAD|TOUCHSCREEN)=1' "$udev/c13:$((64 + n))" || continue
+				    # (evdev reads whole events: 24 bytes.)
+				    ( [ -n "$(timeout "$1" dd if="$dev/input/event$n" bs=24 count=1 2>/dev/null | od -An -tx1)" ] && : > "$run/used" ) &
+				  done
+				  wait
+				  [ -e "$run/used" ] && rm -f "$run/used"
+				}
+
+				again() {
+				  then=$(cat "$run/then" 2>/dev/null) || exit 0
+				  rm -f "$run/then"
+				  case $then in
+				    low*)
+				      if [ "$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>/dev/null)" = 's "yes"' ]; then
+				        said "the battery is at ${then#low }% while asleep: hibernating, before it runs out"
+				        act systemctl hibernate
+				      else
+				        said "the battery is at ${then#low }% while asleep: shutting down cleanly, before it runs out"
+				        act systemctl poweroff
+				      fi ;;
+				    sleep)
+				      # Give logind a moment to finish resuming.
+				      [ -n "$dry" ] || sleep 2
+				      # Lid open (asleep on a desk, or in a bag that way): awake only if someone uses it.
+				      if [ "$(lid)" = open ] && used_within 60; then
+				        said "woken to look at the battery, and someone's using it: staying awake"
+				        exit 0
+				      fi
+				      for _ in 1 2 3; do
+				        said "woken to look at the battery ($(power | cut -d' ' -f1)%): back to sleep"
+				        act systemctl suspend && exit 0
+				        sleep 3
+				      done ;;
+				  esac
+				}
+
+				case ${1:-} in
+				  pre) pre ;;
+				  post) post ;;
+				  again) again ;;
+				  *) echo "usage: namios-sleep pre|post|again" >&2; exit 2 ;;
+				esac
+				`
+		}
+	}
+}

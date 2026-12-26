@@ -76,7 +76,7 @@ pub fn rows(binds: Option<&[Bound]>, mac: bool, floating: bool) -> Vec<Row> {
     if found.is_empty() { usual(mac, floating) } else { found }
 }
 
-/// As namios-look, namios-windows and keys-mac.kdl bind them.
+/// As namios-shell, namios-windows and keys-mac.kdl bind them.
 fn usual(mac: bool, floating: bool) -> Vec<Row> {
     let row = |what, key: &str| Row { what, key: key.to_string() };
     let mut rows = vec![row(What::Search, "Super+Space"), row(What::Switch, "Super+Tab")];

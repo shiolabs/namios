@@ -61,7 +61,7 @@ pub struct Form {
     pub port_udp: bool,
     pub removing: Option<String>,
     pub name: Entity<TextInput>,
-    /// By key in system.nami.yaml.
+    /// By key in system.nami.
     pub pickers: Vec<(&'static str, Entity<Picker>)>,
     pub another_layout: Entity<Picker>,
     known_name: String,
@@ -139,7 +139,7 @@ fn value(system: &Value, key: &str) -> String {
     system.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// Value in effect when system.nami.yaml doesn't set `key`, read from /etc.
+/// Value in effect when system.nami doesn't set `key`, read from /etc.
 fn in_effect(key: &str) -> String {
     if key == "timezone" {
         let link = std::fs::read_link("/etc/localtime").unwrap_or_default();

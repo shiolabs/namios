@@ -1,6 +1,6 @@
 //! The ISO (`nami iso`), a hybrid: an ISO 9660 file system (xz squashfs root plus the boot
 //! files, for Ventoy), a FAT boot partition (El Torito and GPT; shim, systemd-boot, kernel),
-//! and a small FAT drive NAMIOS where a dropped `namios/system.nami.yaml` is installed
+//! and a small FAT drive NAMIOS where a dropped `namios/system.nami` is installed
 //! (drop_in.rs). Boots with memory over the squashfs (`tray.live=`); no disk is touched
 //! until install.rs. UEFI only.
 
@@ -206,7 +206,7 @@ fn laptop_entry(base: &str, model: &str, rel: &str) -> String {
     let mut out: String = base
         .lines()
         .map(|l| match l {
-            l if l.starts_with("title ") => format!("title namiOS for {model}\n"),
+            l if l.starts_with("title ") => format!("title {} for {model}\n", l["title ".len()..].split(" (version").next().unwrap_or_default()),
             l if l.starts_with("sort-key ") => "sort-key tray-laptop\n".to_string(),
             l => format!("{l}\n"),
         })

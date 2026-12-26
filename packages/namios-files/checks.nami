@@ -1,0 +1,41 @@
+// Run by tests/vm-quick.sh; tests/lib/namios-files-check.sh covers what needs Files open.
+// Which app opens which file type is checked in namios-apps.
+test "in the desktop: a .nami file is a nami file, text, as a .nami file is" {
+	command `for e in nami.yaml nami; do printf 'packages:\n' > /tmp/check-$$.$e; gio info -a standard::content-type /tmp/check-$$.$e | sed -n 's/.*content-type:[[:space:]]//p'; rm -f /tmp/check-$$.$e; done | tr '\n' ' '`
+	expect "^text/x-nami text/x-nami $"
+}
+
+test "Quick Look (sushi), and thumbnails for videos, fonts and AppImages (PDFs': namios-apps' Document Viewer)" {
+	command `( s=/run/current-system/sw/share; ls $s/dbus-1/services/org.gnome.NautilusPreviewer.service >/dev/null && echo -n 'sushi '; for t in ffmpegthumbnailer gnome-font-viewer appimage; do ls $s/thumbnailers/$t.thumbnailer >/dev/null 2>&1 && echo -n "$t "; done; echo )`
+	expect "^sushi ffmpegthumbnailer gnome-font-viewer appimage $"
+}
+
+test "an AppImage's picture is only ever its own: a .DirIcon linking out of it, or to a path of the computer's, makes no thumbnail" {
+	command `( t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; thumb=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' /run/current-system/sw/share/thumbnailers/appimage.thumbnailer); PATH=$(sed -n 's/^PATH=//p' "$thumb"):$PATH; for to in ../../../../etc/passwd /etc/passwd pic.png; do rm -rf "$t/d" "$t/a" "$t/o"; mkdir "$t/d"; printf '\211PNG\r\n' > "$t/d/pic.png"; ln -s "$to" "$t/d/.DirIcon"; { printf '\177ELF'; head -c 36 /dev/zero; printf '\100\0\0\0\0\0\0\0'; head -c 16 /dev/zero; } > "$t/a"; mksquashfs "$t/d" "$t/s" -quiet -noappend >/dev/null 2>&1 && cat "$t/s" >> "$t/a"; rm -f "$t/s"; "$thumb" "$t/a" "$t/o" 64 && echo -n "made " || echo -n "none "; done; echo )`
+	expect "^none none made $"
+}
+
+test "Quick Look's Markdown loads nothing from the network (its page's Content-Security-Policy)" {
+	command `grep -c "default-src 'none'; img-src file[:] data[:];" /run/current-system/sw/share/nami-sushi/plugins-1/nami-markdown.js | sed 's/^/N=/'`
+	expect "^N=1$"
+}
+
+test "in the desktop: Documents, Downloads, Pictures, Music and Videos in Files' sidebar" {
+	command `sed 's|file://'"$HOME"'/||' ~/.config/gtk-3.0/bookmarks | tr '\n' ' '`
+	expect "^Documents Downloads Pictures Music Videos $"
+}
+
+test "in the desktop: Files' Open in Terminal (Python extensions, nami's in place of Ghostty's own)" {
+	command `ls /run/current-system/sw/lib/nautilus/extensions-4/libnautilus-python.so >/dev/null && grep -c 'label="Open in Terminal"' /etc/nami-os/share/nautilus-python/extensions/ghostty.py | sed 's/^/N=/'`
+	expect "^N=1$"
+}
+
+test "in the desktop: a nami bundle is told by what's in it, without its executable bit or a name that says so" {
+	command `f=/tmp/check-bundle-$$; printf '\177ELF\002\001\001\000\000TRAYBUN\003\000' > $f; head -c 4000 /dev/zero >> $f; gio info -a standard::content-type $f | sed -n 's/.*content-type:[[:space:]]//p'; rm -f $f`
+	expect "^application/x-tray-bundle$"
+}
+
+test "in the desktop: Files' Send to Phone (shown while a paired phone's connected)" {
+	command `grep -c 'label="Send to Phone"' /etc/nami-os/share/nautilus-python/extensions/namios-phone.py | sed 's/^/N=/'`
+	expect "^N=1$"
+}

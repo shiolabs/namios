@@ -1,7 +1,0 @@
-# Run by tests/usb.sh.
-"time machine: restic, and the hourly timer":
-  run: restic version | cut -d' ' -f1-2 | tr '\n' ' '; systemctl is-enabled namios-backups.timer
-  expect: "^restic [0-9.]+ enabled"
-"time machine: back up, change, delete, and bring both back":
-  run: 't=$(mktemp -d); export HOME=$t/home NAMI_BACKUPS_DIR=$t/b NAMI_BACKUPS_FLOOR_GB=0; nami=/nix/var/nami/bin/nami; mkdir -p $HOME/Docs $HOME/.cache/x $HOME/proj/node_modules $NAMI_BACKUPS_DIR/$(id -un); echo one > $HOME/Docs/a.txt; echo keep > $HOME/Docs/b.txt; echo c > $HOME/.cache/x/c; echo n > $HOME/proj/node_modules/n; echo m > $HOME/proj/main.rs; $nami backup now >/dev/null && first=$($nami backup list --json | jq -r ''.[0].id'') && sleep 1 && echo two > $HOME/Docs/a.txt && rm $HOME/Docs/b.txt && $nami backup now >/dev/null && $nami backup restore $HOME/Docs/b.txt >/dev/null && $nami backup restore $HOME/Docs/a.txt --from $first >/dev/null; echo "back: $(cat $HOME/Docs/b.txt) $(cat $HOME/Docs/a.txt) $(cat $HOME/Docs/a\ \(*\).txt), $($nami backup list --json | jq length) backups, $($nami backup versions $HOME/Docs/a.txt --json | jq length) versions, cache $($nami backup ls $HOME --from latest | jq -r ''map(.name) | index(".cache")''), proj $($nami backup ls $HOME/proj --from latest | jq -r ''map(.name) | join(",")'')"; rm -rf $t'
-  expect: "back: keep two one, 2 backups, 2 versions, cache null, proj main.rs"

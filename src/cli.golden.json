@@ -63,7 +63,7 @@
       "Arg { id: \"json\", help: Some(StyledStr(\"Progress as JSON lines (for nami-gui)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"json\"), disp_ord: Some(6), val_names: [\"JSON\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
       "Arg { id: \"password_stdin\", help: Some(StyledStr(\"Encrypt it, with the password on stdin (for nami-gui)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), conflicts: [\"person_stdin\"], settings: ArgFlags(0), long: Some(\"password-stdin\"), disp_ord: Some(7), val_names: [\"PASSWORD_STDIN\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: [\"person_stdin\"]",
       "Arg { id: \"person_stdin\", help: Some(StyledStr(\"From namiOS's ISO: who's first on the installed computer, as JSON on stdin (login, name, password, language, keyboard, timezone); its first start makes them (for nami-gui's Install namiOS)\")), action: Some(SetTrue), value_parser: Some(ValueParser::bool), settings: ArgFlags(0), long: Some(\"person-stdin\"), disp_ord: Some(8), val_names: [\"PERSON_STDIN\"], num_vals: Some(0), default_vals: [\"false\"], help_heading: Some(None), default_missing_vals: [\"true\"] } conflicts: []",
-      "Arg { id: \"seed\", help: Some(StyledStr(\"From namiOS's ISO: install the computer in this folder (its system.nami.yaml, and <login>/user.nami.yaml): the installed computer becomes it, with its apps from the network once it has one\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"seed\"), disp_ord: Some(9), val_names: [\"SEED\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"seed\", help: Some(StyledStr(\"From namiOS's ISO: install the computer in this folder (its system.nami, and <login>/user.nami): the installed computer becomes it, with its apps from the network once it has one\")), action: Some(Set), value_parser: Some(ValueParser::path_buf), settings: ArgFlags(0), long: Some(\"seed\"), disp_ord: Some(9), val_names: [\"SEED\"], num_vals: Some(1), help_heading: Some(None) } conflicts: []",
       "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
       "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
     ],
@@ -97,7 +97,7 @@
       "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
     ],
     "hidden": true,
-    "long_about": "Set up namiOS's session from its ISO\n\nnamiOS started from its ISO: its session's person, logged in at once, and a system.nami.yaml on a USB drive to install (root, as it starts: namios-live.service)",
+    "long_about": "Set up namiOS's session from its ISO\n\nnamiOS started from its ISO: its session's person, logged in at once, and a system.nami on a USB drive to install (root, as it starts: namios-live.service)",
     "subcommands": {}
   },
   "login-check": {
@@ -185,7 +185,7 @@
       "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
     ],
     "hidden": true,
-    "long_about": "Apply the seed after the first start\n\nAfter the first start: the seed's system.nami.yaml (or config repo) with the first person's answers on it, applied once there's a network; then the seed goes (root; nami-seed.service)",
+    "long_about": "Apply the seed after the first start\n\nAfter the first start: the seed's system.nami (or config repo) with the first person's answers on it, applied once there's a network; then the seed goes (root; nami-seed.service)",
     "subcommands": {}
   },
   "seed-take": {
@@ -197,7 +197,7 @@
       "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
     ],
     "hidden": true,
-    "long_about": "Take the namiOS Installer's seed\n\nA seed the namiOS Installer left on the boot partition (nami-seed/: system.nami.yaml, user.nami.yaml or a config repo's address): taken into /var/lib/nami/seed for the first start (root, as the computer starts)",
+    "long_about": "Take the namiOS Installer's seed\n\nA seed the namiOS Installer left on the boot partition (nami-seed/: system.nami, user.nami or a config repo's address): taken into /var/lib/nami/seed for the first start (root, as the computer starts)",
     "subcommands": {}
   },
   "start-once": {

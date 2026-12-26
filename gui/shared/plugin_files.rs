@@ -1,4 +1,4 @@
-//! Plugins: folders with a plugin.nami.yaml in /etc/namios/plugins or ~/.local/share/nami/plugins.
+//! Plugins: folders with a plugin.nami in /etc/namios/plugins or ~/.local/share/nami/plugins.
 //! Each runs a command for a bar item and/or desktop widget every `every` seconds (default 60).
 
 use std::path::PathBuf;
@@ -33,7 +33,7 @@ fn job(v: &serde_yaml::Value) -> Option<Job> {
 
 /// `None` if it has no valid `bar` or `widget`.
 pub fn read(dir: PathBuf, own: bool) -> Option<Plugin> {
-    let top: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(crate::nami::existing(dir.join("plugin.nami.yaml"))).ok()?).ok()?;
+    let top: serde_yaml::Value = crate::nami::yaml(&std::fs::read_to_string(crate::nami::existing(dir.join("plugin.nami"))).ok()?).ok()?;
     let id = dir.file_name()?.to_str()?.to_string();
     let (bar, widget) = (job(&top["bar"]), job(&top["widget"]));
     if bar.is_none() && widget.is_none() {

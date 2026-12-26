@@ -1878,7 +1878,7 @@ impl Launcher {
             div().flex().child(div().w(px(70.)).flex_none().text_color(rgb(quiet)).child(label)).child(div().flex_1().min_w_0().line_clamp(2).child(value))
         }));
         let written = chosen.attr.clone();
-        let line = if chosen.aur() { format!("Built on this computer. Adds {written} to your user.nami.yaml. You can undo it in History.") } else { format!("Adds {written} to your user.nami.yaml. You can undo it in History.") };
+        let line = if chosen.aur() { format!("Built on this computer. Adds {written} to your user.nami. You can undo it in History.") } else { format!("Adds {written} to your user.nami. You can undo it in History.") };
         div()
             .id("install-pane")
             .w(px(Self::pane_width()))

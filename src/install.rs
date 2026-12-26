@@ -213,7 +213,7 @@ pub fn install(disk: Option<&Path>, yes: bool, encrypt: bool, choice: Choice, si
         (None, None)
     };
     if let Some(s) = &first.seed {
-        ensure!(super::seed::Seed::read(s).has_system() || !super::drop_in::logins(s).is_empty(), "--seed {}: no system.nami.yaml, source or user.nami.yaml in it", s.display());
+        ensure!(super::seed::Seed::read(s).has_system() || !super::drop_in::logins(s).is_empty(), "--seed {}: no system.nami, source or user.nami in it", s.display());
     }
     let disks = candidates()?;
     let used = used_bytes()?;
@@ -350,7 +350,7 @@ pub fn install(disk: Option<&Path>, yes: bool, encrypt: bool, choice: Choice, si
                 Ok(found) => {
                     for d in found {
                         super::report("driver", None, &d.package);
-                        eprintln!("{}", crate::style::err().line(&format!("✓ {} · in its system.nami.yaml", super::drivers::said(&d))));
+                        eprintln!("{}", crate::style::err().line(&format!("✓ {} · in its system.nami", super::drivers::said(&d))));
                     }
                 }
                 Err(e) => eprintln!("{}", crate::style::err().line(&format!("note: this computer's drivers weren't added ({e:#}): an update offers them"))),

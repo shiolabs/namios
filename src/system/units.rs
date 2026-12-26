@@ -74,7 +74,7 @@ impl Writer<'_> {
         self.put(&format!("{s}/nscd.service"), 0o444, format!("[Unit]\nDescription=Name Service Cache Daemon (nsncd)\nBefore=nss-lookup.target nss-user-lookup.target\nWants=nss-lookup.target nss-user-lookup.target\n[Service]\nType=notify\nExecStart={}/bin/nsncd\nEnvironment=LD_LIBRARY_PATH={}\nRuntimeDirectory=nscd\nRuntimeDirectoryPreserve=yes\nRestart=always\n[Install]\nWantedBy=multi-user.target\n", self.pkg("nsncd")?, self.nss_path()?))?;
         let nami = "/nami/bin/nami";
         self.put(&format!("{s}/nami-daemon.service"), 0o444, daemon_unit(nami))?;
-        self.put(&format!("{u}/nami-first-login.service"), 0o444, format!("[Unit]\nDescription=your nami setup: your user.nami.yaml in the folder the computer was made from\nConditionUser=!@system\nConditionPathExists=!%h/user.nami.yaml\nConditionPathExists=!%h/.config/nami/user.nami.yaml\n[Service]\nType=oneshot\nTimeoutStartSec=2h\nExecStart={}/first-login\n[Install]\nWantedBy=default.target\n", self.sys))?;
+        self.put(&format!("{u}/nami-first-login.service"), 0o444, format!("[Unit]\nDescription=your nami setup: your user.nami in the folder the computer was made from\nConditionUser=!@system\nConditionPathExists=!%h/user.nami\nConditionPathExists=!%h/.config/nami/user.nami\n[Service]\nType=oneshot\nTimeoutStartSec=2h\nExecStart={}/first-login\n[Install]\nWantedBy=default.target\n", self.sys))?;
         let wants: Vec<(&str, Vec<&str>)> = vec![
             ("units/system/multi-user.target.wants", vec!["nscd.service", "dbus-broker.service", "nami-daemon.service", "systemd-resolved.service", "systemd-timesyncd.service"]),
             ("units/system/getty.target.wants", vec!["getty@tty1.service", if crate::cross::arm() { "serial-getty@ttyAMA0.service" } else { "serial-getty@ttyS0.service" }]),
@@ -237,10 +237,13 @@ impl Writer<'_> {
                 if !wants_ok {
                     continue;
                 }
-                let mut inner: Vec<String> = std::fs::read_dir(e.path())?.flatten().map(|i| i.file_name().to_string_lossy().into_owned()).collect();
-                inner.sort();
+                let mut inner: Vec<_> = std::fs::read_dir(e.path())?.flatten().collect();
+                inner.sort_by_key(|i| i.file_name());
                 for i in inner {
-                    self.link(&format!("{dest}/{name}/{i}"), &format!("../{i}"))?;
+                    let n = i.file_name().to_string_lossy().into_owned();
+                    // In a .wants, links to units beside it; in a .d, the settings themselves.
+                    let to = if i.file_type()?.is_symlink() { format!("../{n}") } else { format!("{src}/{name}/{n}") };
+                    self.link(&format!("{dest}/{name}/{n}"), &to)?;
                 }
             } else if ty.is_symlink() {
                 let t = std::fs::read_link(e.path())?;
@@ -263,14 +266,14 @@ impl Writer<'_> {
     fn parental(&self, spec: &Spec) -> Result<bool> {
         let has = self.pkgs.iter().any(|(a, _)| a == "malcontent" || a.starts_with("malcontent."));
         if let Some(c) = spec.people.iter().find(|p| p.child).filter(|_| !has) {
-            bail!("os.users.{}: a child's limits need malcontent: list the parental-controls package (desktop lists it)", c.login);
+            bail!("os.users.{}: a child's limits need malcontent: list the parental-controls package (graphical-base lists it)", c.login);
         }
         if !has {
             return Ok(false);
         }
         let bash = self.pkg("bash")?;
         let busctl = format!("{}/bin/busctl", self.pkg("systemd")?);
-        let mut script = format!("#!{bash}/bin/bash\n# Each person's parental controls, from system.nami.yaml, given to\n# AccountsService (malcontent's settings are kept there).\nb={busctl}\nfail=0\n");
+        let mut script = format!("#!{bash}/bin/bash\n# Each person's parental controls, from system.nami, given to\n# AccountsService (malcontent's settings are kept there).\nb={busctl}\nfail=0\n");
         script += "limits() {\n  local p\n  p=$($b call org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts FindUserByName s \"$1\" | cut -d'\"' -f2) || { fail=1; return; }\n  shift\n  $b set-property org.freedesktop.Accounts \"$p\" com.endlessm.ParentalControls.SessionLimits DailySchedule '(uu)' \"$1\" \"$2\" &&\n  $b set-property org.freedesktop.Accounts \"$p\" com.endlessm.ParentalControls.SessionLimits LimitType u \"$3\" &&\n  $b set-property org.freedesktop.Accounts \"$p\" com.endlessm.ParentalControls.AppFilter AppFilter '(bas)' false \"$4\" \"${@:5}\" || fail=1\n}\n";
         for p in &spec.people {
             let paths = if p.child { self.app_paths(&p.login, &p.without, &spec.packages)? } else { Vec::new() };
@@ -283,7 +286,7 @@ impl Writer<'_> {
         }
         script += "exit $fail\n";
         self.put("parental-controls", 0o555, script)?;
-        self.put(&format!("units/system/{PARENTAL_UNIT}"), 0o444, format!("[Unit]\nDescription=Parental controls: the children's limits, from system.nami.yaml\nWants=accounts-daemon.service\nAfter=accounts-daemon.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={}/parental-controls\n[Install]\nWantedBy=multi-user.target\n", self.sys))?;
+        self.put(&format!("units/system/{PARENTAL_UNIT}"), 0o444, format!("[Unit]\nDescription=Parental controls: the children's limits, from system.nami\nWants=accounts-daemon.service\nAfter=accounts-daemon.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={}/parental-controls\n[Install]\nWantedBy=multi-user.target\n", self.sys))?;
         Ok(true)
     }
 
@@ -323,6 +326,27 @@ impl Writer<'_> {
 
 #[cfg(test)]
 mod daemon_tests {
+    /// systemd's own settings for each person's processes (at most a third of the computer's)
+    /// are files in a `.d`, where a `.wants` has links.
+    #[test]
+    fn systemds_own_settings_are_there() {
+        let tmp = std::env::temp_dir().join(format!("nami-unit-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let systemd = "/nix/store/00000000000000000000000000000000-systemd-1/example/systemd/system";
+        let at = tmp.join(systemd.trim_start_matches('/'));
+        std::fs::create_dir_all(at.join("user-.slice.d")).unwrap();
+        std::fs::create_dir_all(at.join("sysinit.target.wants")).unwrap();
+        std::fs::write(at.join("user-.slice.d/10-defaults.conf"), "[Slice]\nTasksMax=33%\n").unwrap();
+        std::os::unix::fs::symlink("../x.service", at.join("sysinit.target.wants/x.service")).unwrap();
+        let store = crate::store::Store::open_direct_readonly(&tmp).unwrap();
+        let w = super::super::Writer { store: &store, dir: tmp.join("sys"), sys: "/nami/os/system-1".into(), pkgs: Vec::new(), tools: Vec::new(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), modules: Vec::new(), libraries: Vec::new(), restart_on: Default::default() };
+        w.link_units(systemd, "units/system", true).unwrap();
+        let to = |p: &str| std::fs::read_link(tmp.join("sys/units/system").join(p)).unwrap().display().to_string();
+        assert_eq!(to("user-.slice.d/10-defaults.conf"), format!("{systemd}/user-.slice.d/10-defaults.conf"));
+        assert_eq!(to("sysinit.target.wants/x.service"), "../x.service");
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
     #[test]
     fn the_daemon_has_its_own_tmp_and_a_memory_limit() {
         let unit = super::daemon_unit("/nami/bin/nami");

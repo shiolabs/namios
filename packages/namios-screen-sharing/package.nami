@@ -1,0 +1,153 @@
+// Screen Sharing: this screen from another computer over VNC, and other computers' from here.
+// It shares what a wlroots-style compositor shows (wayvnc), as niri is.
+from nixpkgs import {
+	wayvnc
+	gnome-connections
+}
+
+package namios-screen-sharing {
+	packages {
+		// Screen Sharing over VNC (Settings > General > Sharing).
+		wayvnc
+		gnome-connections
+	}
+	authentication {
+		// No nullok: an account without a password is never let in from the network. wayvnc runs
+		// as the person, so pam_unix can check only their own password (unix_chkpwd). Each wrong
+		// password waits 4 seconds: guessing from the network is slow. (No faillock: as the person
+		// it can't keep its count.)
+		wayvnc `
+			auth optional /run/current-system/sw/lib/security/pam_faildelay.so delay=4000000
+			auth required /run/current-system/sw/lib/security/pam_unix.so
+			account required /run/current-system/sw/lib/security/pam_unix.so
+			`
+	}
+	files {
+		/etc/nami-os/share/applications/org.gnome.Connections.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Connections
+			Exec=gnome-connections %U
+			Terminal=false
+			Categories=GNOME;GTK;Utility;RemoteAccess;Network;
+			Keywords=vnc;rdp;remote;desktop;windows;support;access;view
+			StartupNotify=true
+			Icon=org.gnome.Connections
+			DBusActivatable=true
+			MimeType=application/x-vnc;
+			NoDisplay=true
+			`
+		// Screen Sharing over VNC, per person: Settings enables the unit while the switch is on.
+		// Nothing listens otherwise; the firewall opens the port only while it runs (below). One per
+		// person (@login), so one person stopping never closes another's.
+		/etc/systemd/system/nami-screen-sharing-port@.service `
+			[Unit]
+			Description=Screen Sharing: its port let through the firewall, for %i
+			After=firewall.service
+			[Service]
+			Type=oneshot
+			RemainAfterExit=yes
+			ExecStart=/run/current-system/sw/bin/sh -c 'mkdir -p /run/firewall/allow.d && printf "[allow]\nScreen Sharing = tcp 5900\n" > /run/firewall/allow.d/screen-sharing-%i.conf && systemctl try-reload-or-restart firewall.service'
+			ExecStop=/run/current-system/sw/bin/sh -c 'rm -f /run/firewall/allow.d/screen-sharing-%i.conf; systemctl try-reload-or-restart firewall.service'
+			`
+		// Allowed for the person at the computer, their own only.
+		/etc/polkit-1/rules.d/20-namios-screen-sharing.rules `
+			polkit.addRule(function(action, subject) {
+			  if (action.id == "org.freedesktop.systemd1.manage-units" && action.lookup("unit") == "nami-screen-sharing-port@" + subject.user + ".service") {
+			    var verb = action.lookup("verb");
+			    if ((verb == "start" || verb == "stop") && subject.local && subject.active) {
+			      return polkit.Result.YES;
+			    }
+			  }
+			});
+			`
+		/etc/namios/screen-sharing {
+			mode "0755"
+			content `
+				#!/bin/sh
+				# wayvnc on port 5900: the person's own password (PAM wayvnc), encrypted where the client
+				# supports it (Apple auth, RSA-AES).
+				#   screen-sharing             share until stopped
+				#   screen-sharing disconnect  drop all clients
+				# Connected addresses, one per line, in $XDG_RUNTIME_DIR/nami-screen-sharing (none: no file).
+				set -u
+				PATH=/run/current-system/sw/bin
+				dir=${XDG_STATE_HOME:-$HOME/.local/state}/nami/screen-sharing
+				sock=$XDG_RUNTIME_DIR/nami-screen-sharing.sock
+				who=$XDG_RUNTIME_DIR/nami-screen-sharing
+				if [ "${1:-}" = disconnect ]; then
+				  wayvncctl -S "$sock" -j client-list | jq -r '.[].id' | while read -r id; do
+				    wayvncctl -S "$sock" client-disconnect "$id" >/dev/null
+				  done
+				  exit 0
+				fi
+				# Never without a password: anyone on the network could sign in.
+				if printf '' | /run/wrappers/bin/unix_chkpwd "$(id -un)" nullok 2>/dev/null; then
+				  echo "Screen Sharing needs a password for $(id -un): give your account one first." >&2
+				  exit 3
+				fi
+				# One person shares at a time: 5900 taken is said, not tried again (exit 3: no restart).
+				if ss -Hltn 'sport = :5900' 2>/dev/null | grep -q .; then
+				  echo "Screen Sharing is on for someone else on this computer." >&2
+				  exit 3
+				fi
+				umask 077
+				mkdir -p "$dir"
+				if [ ! -s "$dir/key.pem" ]; then
+				  rm -f "$dir/key.pem"
+				  ssh-keygen -q -m pem -t rsa -b 3072 -N "" -C "" -f "$dir/key.pem" || exit 1
+				  rm -f "$dir/key.pem.pub"
+				fi
+				cat > "$dir/config" <<EOF
+				address=::
+				port=5900
+				enable_auth=true
+				enable_pam=true
+				relax_encryption=true
+				rsa_private_key_file=$dir/key.pem
+				EOF
+				layout=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/nami/desktop.kdl" "$HOME/.config/niri/config.kdl" /etc/niri/config.kdl 2>/dev/null | sed -n 's/^ *layout *"\([^",]*\).*/\1/p' | head -1)
+				# Advertised on the network (mDNS).
+				avahi-publish -s "$(hostname)" _rfb._tcp 5900 >/dev/null 2>&1 &
+				wayvncctl -S "$sock" -w -r -j event-receive 2>/dev/null | while read -r line; do
+				  case $line in *client-*) ;; *) continue ;; esac
+				  wayvncctl -S "$sock" -j client-list 2>/dev/null | jq -r '.[] | .address // "Unknown"' > "$who.new"
+				  if [ -s "$who.new" ]; then mv "$who.new" "$who"; else rm -f "$who.new" "$who"; fi
+				done &
+				exec wayvnc -C "$dir/config" -S "$sock" -r -n "$(hostname)" ${layout:+-k "$layout"}
+				`
+		}
+		/etc/nami-os/share/applications/nami-connect.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Connect to Screen
+			Comment=See and control another computer's screen
+			Icon=org.gnome.Connections
+			Exec=nami-desktop connect
+			Terminal=false
+			Categories=GTK;Network;RemoteAccess;
+			Keywords=vnc;remote;desktop;screen sharing;mac;control;viewer;
+			`
+		/etc/systemd/user/nami-screen-sharing.service `
+			[Unit]
+			Description=Screen Sharing: this screen from another computer, a phone or a tablet
+			PartOf=graphical-session.target
+			After=graphical-session.target
+			ConditionUser=!@system
+			# A few tries, then it stays stopped: never a loop of starts.
+			StartLimitIntervalSec=120
+			StartLimitBurst=5
+			[Service]
+			ExecStartPre=-/run/current-system/sw/bin/systemctl start --no-ask-password nami-screen-sharing-port@%u.service
+			ExecStart=/etc/namios/screen-sharing
+			ExecStopPost=/run/current-system/sw/bin/rm -f %t/nami-screen-sharing
+			ExecStopPost=-/run/current-system/sw/bin/systemctl stop --no-ask-password nami-screen-sharing-port@%u.service
+			# wayvnc exits cleanly when its screen goes away; 3: no password, or someone else shares.
+			Restart=always
+			RestartPreventExitStatus=3
+			RestartSec=5
+			[Install]
+			WantedBy=graphical-session.target
+			`
+	}
+}

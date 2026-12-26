@@ -32,6 +32,7 @@ mod etc;
 mod firmware;
 mod sw;
 mod switch;
+mod missing;
 mod units;
 
 pub use etc::write_secrets;
@@ -138,6 +139,8 @@ pub struct Person {
     /// Groups of their own (os.users.<them>.groups: `docker`), next to
     /// os.groups' (everyone's, admins').
     pub groups: Vec<String>,
+    /// The keys they log in with over SSH (os.users.<them>.ssh-key).
+    pub ssh_keys: Vec<String>,
     /// A child (parental controls): in the children group.
     pub child: bool,
     /// A child's hours, as seconds after midnight (from, to).
@@ -156,6 +159,8 @@ pub struct Spec<'a> {
     pub desktops: Vec<String>,
     /// The login screen's service (`greetd`: greetd.service is display-manager.service).
     pub login_screen: Option<String>,
+    /// What the system calls itself (None: nami, with nobody's name on it).
+    pub distribution: Option<crate::config::computer::Distribution>,
     pub people: Vec<Person>,
     /// The packages, as catalog names (see [`package_names`]).
     pub packages: Vec<String>,
@@ -253,6 +258,8 @@ pub struct Built {
     pub left_out: Vec<String>,
     /// Of those, the ones left out because a binary cache couldn't be asked (the network).
     pub missed: Vec<String>,
+    /// What it names and doesn't have (missing.rs), a line each.
+    pub missing: Vec<String>,
     /// More of the kernel's command line, for its boot entries.
     pub kernel_options: Vec<String>,
 }
@@ -389,7 +396,8 @@ pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Bu
         }
     }
     std::fs::write(dir.join("packages"), roots.join("\n") + "\n")?;
-    Ok(Built { path, roots, kernel: format!("{kernel_out}/{}", crate::cross::kernel_file()), left_out, missed, kernel_options: spec.kernel_options.clone() })
+    let missing = missing::System { dir, path: &path, phys: &|p| store.phys(p) }.missing();
+    Ok(Built { path, roots, missing, kernel: format!("{kernel_out}/{}", crate::cross::kernel_file()), left_out, missed, kernel_options: spec.kernel_options.clone() })
 }
 
 /// A binary cache couldn't be asked about a package (no network, a server down).
@@ -409,7 +417,7 @@ pub fn unreachable(e: &anyhow::Error) -> bool {
 
 /// A package the computer can't do without couldn't be had: the build stops.
 fn needed(name: &str, e: anyhow::Error) -> anyhow::Error {
-    e.context(format!("{name} is needed to start this computer and couldn't be had; nothing was changed (to go on without it, add it to without: in the system file)"))
+    e.context(format!("{name} is needed to start this computer and couldn't be had; nothing was changed (to go on without it, add it to `exclude` in the system file)"))
 }
 
 /// Package `name`'s store paths. Software that isn't free isn't in the
@@ -838,11 +846,11 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let store = Store::open_direct_readonly(&tmp).unwrap();
         let w = Writer { store: &store, dir: tmp.join("sys"), sys: "/nami/os/system-1".into(), pkgs: Vec::new(), tools: Vec::new(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), modules: Vec::new(), libraries: Vec::new(), restart_on: Default::default() };
-        let person = |login: &str, uid, admin| Person { login: login.into(), name: login.to_uppercase(), uid, admin, password: format!("$6$x${login}"), groups: if login == "bob" { vec!["docker".into()] } else { Vec::new() }, child: login == "bob", hours: None, without: Vec::new() };
+        let person = |login: &str, uid, admin| Person { login: login.into(), name: login.to_uppercase(), uid, admin, password: format!("$6$x${login}"), groups: if login == "bob" { vec!["docker".into()] } else { Vec::new() }, ssh_keys: if login == "ann" { vec!["ssh-ed25519 AAAA one".into(), "ssh-ed25519 AAAA two".into()] } else { Vec::new() }, child: login == "bob", hours: None, without: Vec::new() };
         let files = serde_yaml::Mapping::new();
         let spec = Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
-            desktops: vec!["niri".into()], login_screen: None, people: vec![person("ann", 1000, true), person("bob", 1001, false)], packages: Vec::new(),
+            desktops: vec!["niri".into()], login_screen: None, distribution: None, people: vec![person("ann", 1000, true), person("bob", 1001, false)], packages: Vec::new(),
             settings: None, files, base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: vec![("audio".into(), "everyone".into()), ("lpadmin".into(), "admins".into())], name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
         };
         w.users(&spec).unwrap();
@@ -854,6 +862,9 @@ mod tests {
         assert!(group.contains("children:x:500:bob\n"), "{group}");
         // Groups are joined through sysusers: admins' only by admins, a
         // person's own (os.users.bob.groups) by them. Each made first, before anyone's in it.
+        // Their keys from another computer, one to a line; nobody else has a file.
+        assert_eq!(std::fs::read_to_string(tmp.join("sys/etc/ssh/authorized_keys.d/ann")).unwrap(), "ssh-ed25519 AAAA one\nssh-ed25519 AAAA two\n");
+        assert!(!tmp.join("sys/etc/ssh/authorized_keys.d/bob").exists());
         let joins = std::fs::read_to_string(tmp.join("sys/etc/sysusers.d/zz-nami-people.conf")).unwrap();
         assert_eq!(joins, "g audio -\ng lpadmin -\nm ann wheel\nm ann audio\nm ann lpadmin\nm bob audio\nm bob docker\n");
         // Subordinate IDs for containers: 65536 each, from 100000.
@@ -905,8 +916,8 @@ mod tests {
         let w = Writer { store: &store, dir: tmp.join("sys"), sys: "/nami/os/system-1".into(), pkgs: Vec::new(), tools: Vec::new(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), modules: Vec::new(), libraries: Vec::new(), restart_on: Default::default() };
         let spec = |files: &str| Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
-            desktops: Vec::new(), login_screen: None, packages: Vec::new(),
-            people: vec![Person { login: "ada".into(), name: "Ada".into(), uid: 1000, admin: true, password: "$6$x$y".into(), groups: Vec::new(), child: false, hours: None, without: Vec::new() }],
+            desktops: Vec::new(), login_screen: None, distribution: None, packages: Vec::new(),
+            people: vec![Person { login: "ada".into(), name: "Ada".into(), uid: 1000, admin: true, password: "$6$x$y".into(), groups: Vec::new(), ssh_keys: Vec::new(), child: false, hours: None, without: Vec::new() }],
             settings: None, files: serde_yaml::from_str(files).unwrap(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
         };
         let e = w.own_files(&spec("/run/x.conf: { content: 'a', owner: grace }\n")).unwrap_err().to_string();
@@ -934,7 +945,7 @@ mod tests {
         let mut spec_files = files.clone();
         let spec = |files: serde_yaml::Mapping, key: PathBuf| Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
-            desktops: Vec::new(), login_screen: None, people: Vec::new(), packages: Vec::new(),
+            desktops: Vec::new(), login_screen: None, distribution: None, people: Vec::new(), packages: Vec::new(),
             settings: None, files, base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: key,
         };
         w.own_files(&spec(files, key.clone())).unwrap();
@@ -1007,7 +1018,7 @@ mod tests {
         let index = Index::from_json(&store, catalog.to_string().as_bytes()).unwrap();
         let spec = |firmware: Vec<String>, graphics: Vec<String>| Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
-            desktops: Vec::new(), login_screen: None, people: Vec::new(), packages: Vec::new(),
+            desktops: Vec::new(), login_screen: None, distribution: None, people: Vec::new(), packages: Vec::new(),
             settings: None, files: serde_yaml::Mapping::new(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware, graphics, graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: false, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
         };
         let dir = tmp.join("os/system-1");

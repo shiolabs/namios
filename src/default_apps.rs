@@ -1,6 +1,6 @@
 //! namiOS's default apps: namios-apps' list is the one source.
 //!
-//! namios/system.nami.yaml (the fresh install's file) is generated from it (`fresh_file`;
+//! namios/system.nami (the fresh install's file) is generated from it (`fresh_file`;
 //! `NAMI_UPDATE_GOLDEN=1` rewrites it). An app new to the list is offered, never installed,
 //! to a computer whose file lists its apps itself; `- namios`/`- namios-apps` get it anyway.
 
@@ -40,42 +40,45 @@ impl App {
     }
 }
 
-/// Each `- name` under `packages:` with its line-end comment; comments on their own line are skipped.
+/// Each name in a file's `packages`, with the comment at the end of its line; comments on their
+/// own line are skipped.
 pub fn of(text: &str) -> Vec<App> {
-    let mut out = Vec::new();
-    let mut inside = false;
-    for line in text.lines() {
-        if !line.starts_with([' ', '-', '#']) && !line.trim().is_empty() {
-            inside = line.trim_end() == "packages:";
-            continue;
-        }
-        let Some(item) = line.trim_start().strip_prefix("- ").filter(|_| inside) else { continue };
-        let (name, said) = match item.split_once(" #") {
-            Some((n, c)) => (n.trim(), Some(c.trim().to_string()).filter(|c| !c.is_empty())),
-            None => (item.trim(), None),
-        };
-        if !name.is_empty() && !name.contains(':') {
-            out.push(App { name: name.to_string(), said });
-        }
-    }
-    out
+    let lines: Vec<&str> = text.lines().collect();
+    crate::lang::places(text)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(path, line, _)| match path.as_slice() {
+            [list, item] if list == "packages" => {
+                let name = item.strip_prefix("- ").filter(|n| !n.contains(':'))?.to_string();
+                let said = lines[line - 1].split_once(" //").map(|(_, c)| c.trim().to_string()).filter(|c| !c.is_empty());
+                Some(App { name, said })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 pub fn ours() -> Vec<App> {
     crate::new::package_text("namios-apps").map(of).unwrap_or_default()
 }
 
-/// Parts and apps a line each, comments aligned.
+/// The fresh install's file, as namios/system.nami has it: its parts and apps, a line each.
+#[cfg(test)]
 pub fn fresh_file(apps: &[App]) -> String {
-    let lines: Vec<(&str, Option<&str>)> = BEFORE.iter().map(|(n, s)| (*n, Some(*s))).chain(apps.iter().map(|a| (a.name.as_str(), a.said.as_deref()))).chain(AFTER.iter().map(|(n, s)| (*n, Some(*s)))).collect();
-    let width = lines.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
-    let mut out = String::from(HEADER);
-    for (i, (name, said)) in lines.iter().enumerate() {
+    let yaml = format!("{HEADER}{}", fresh_lines(apps));
+    crate::convert::convert_in(&yaml, "system", "namios", None).expect("the fresh file converts")
+}
+
+/// Its `packages:`, as YAML to convert.
+pub fn fresh_lines(apps: &[App]) -> String {
+    let lines = BEFORE.iter().map(|(n, s)| (*n, Some(*s))).chain(apps.iter().map(|a| (a.name.as_str(), a.said.as_deref()))).chain(AFTER.iter().map(|(n, s)| (*n, Some(*s))));
+    let mut out = String::new();
+    for (i, (name, said)) in lines.enumerate() {
         if i == BEFORE.len() {
             out.push_str("  # The apps, for everyone on this computer.\n");
         }
         match said {
-            Some(s) => out.push_str(&format!("  - {name:width$}  # {s}\n")),
+            Some(s) => out.push_str(&format!("  - {name}  # {s}\n")),
             None => out.push_str(&format!("  - {name}\n")),
         }
     }
@@ -84,7 +87,7 @@ pub fn fresh_file(apps: &[App]) -> String {
 
 /// Top-level names in `packages:` (`./packages/x` as `x`, versions stripped), and `without:`.
 pub(crate) fn listed(system: &str) -> (Vec<String>, Vec<String>) {
-    let v: Value = serde_yaml::from_str(system).unwrap_or(Value::Null);
+    let v: Value = crate::lang::read(system).unwrap_or(Value::Null);
     fn names(list: Option<&Value>, out: &mut Vec<String>) {
         for item in list.and_then(Value::as_sequence).into_iter().flatten() {
             match item {
@@ -92,7 +95,7 @@ pub(crate) fn listed(system: &str) -> (Vec<String>, Vec<String>) {
                     let s = s.trim_end_matches('/');
                     let s = s.rsplit('/').next().unwrap_or(s);
                     let s = s.split('@').next().unwrap_or(s);
-                    let s = s.strip_prefix("nixpkgs:").unwrap_or(s);
+                    let s = s.strip_prefix("nixpkgs:").or(s.strip_prefix(crate::config::OWN_PREFIX)).unwrap_or(s);
                     out.push(crate::oldnames::package(s).unwrap_or(s).to_string());
                 }
                 Value::Mapping(m) => {
@@ -229,7 +232,7 @@ mod tests {
 
     #[test]
     fn the_apps_and_their_names_from_the_package() {
-        let text = "# The apps.\npackages:\n  - firefox\n  # A note of the file's.\n  - folio               # Folio: notes\n  - loupe  # Image Viewer\nfiles:\n  /etc/x: |\n    - not-an-app\n";
+        let text = "// The apps.\nfrom nixpkgs import {\n\tfirefox\n\tfolio\n\tloupe\n}\n\npackage namios-apps {\n\tpackages {\n\t\tfirefox\n\t\t// A note of the file's.\n\t\tfolio               // Folio: notes\n\t\tloupe  // Image Viewer\n\t}\n\tfiles {\n\t\t/etc/x \"not-an-app\"\n\t}\n}\n";
         let apps = of(text);
         assert_eq!(apps, [app("firefox", None), app("folio", Some("Folio: notes")), app("loupe", Some("Image Viewer"))]);
         assert_eq!(apps.iter().map(App::shown).collect::<Vec<_>>(), ["Firefox", "Folio", "Image Viewer"]);
@@ -242,26 +245,26 @@ mod tests {
         }
     }
 
-    /// NAMI_UPDATE_GOLDEN=1 rewrites namios/system.nami.yaml.
+    /// NAMI_UPDATE_GOLDEN=1 rewrites namios/system.nami.
     #[test]
     fn fresh_file_is_made_from_namios_apps() {
         let made = fresh_file(&[app("firefox", None), app("gnome-text-editor", Some("Text Editor"))]);
-        assert!(made.starts_with("# This computer, written down."), "{made}");
-        assert!(made.contains("hostname: namios\npackages:\n  - namios-base        # the system: start, login, firewall, backups\n  - namios-desktop     # the desktop and its look\n  # The apps, for everyone on this computer.\n  - firefox\n  - gnome-text-editor  # Text Editor\n  - namios-dev         # developer tools\n"), "{made}");
-        let v: Value = serde_yaml::from_str(&made).unwrap();
+        assert!(made.starts_with("// This computer, written down."), "{made}");
+        assert!(made.contains("system namios {\n\tpackages {\n\t\tnamios-base  // the system: start, login, firewall, backups\n\t\tnamios-desktop  // the desktop and its look\n\t\t// The apps, for everyone on this computer.\n\t\tfirefox\n\t\tgnome-text-editor  // Text Editor\n\t\tnamios-dev  // developer tools\n\t}\n}\n"), "{made}");
+        let v: Value = crate::lang::read(&made).unwrap();
         assert_eq!(v["packages"].as_sequence().unwrap().len(), 5);
         if !crate::new::is_package("namios-apps") {
             return;
         }
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../namios/system.nami.yaml");
+        let file = crate::oldnames::find(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../namios/system.nami"));
         let made = fresh_file(&ours());
         if std::env::var_os("NAMI_UPDATE_GOLDEN").is_some() {
             std::fs::write(&file, &made).unwrap();
         }
         let kept = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(kept, made, "namios/system.nami.yaml isn't namios-apps' list: NAMI_UPDATE_GOLDEN=1 cargo test --bin nami fresh_file writes it again");
+        assert_eq!(kept, made, "namios/system.nami isn't namios-apps' list: NAMI_UPDATE_GOLDEN=1 cargo test --bin nami fresh_file writes it again");
         // Nothing else may bring a listed app, or taking its line out wouldn't remove it.
-        // Firefox is the exception: nami's desktop package has it; `without:` removes it.
+        // Firefox is the exception: namios-desktop has it; `without:` removes it.
         let (listed, _) = listed(&kept);
         for a in ours() {
             assert!(listed.contains(&a.name), "{}", a.name);
@@ -273,24 +276,25 @@ mod tests {
                 continue;
             }
             let Some(text) = crate::new::package_text(&p) else { continue };
-            let v: Value = serde_yaml::from_str(text).unwrap();
+            let v: Value = crate::lang::read(text).unwrap();
             for item in v["packages"].as_sequence().into_iter().flatten().filter_map(Value::as_str) {
                 assert!(item == "firefox" || !ours().iter().any(|a| a.name == item), "{p} brings {item} too: its line in the file wouldn't take it out");
-                parts.push(item.trim_start_matches("../").to_string());
+                parts.push(item.trim_start_matches("../").trim_start_matches(crate::config::OWN_PREFIX).to_string());
             }
         }
+        assert!(seen.contains("base") && seen.contains("namios-shell"), "each part's own parts are followed: {seen:?}");
         let d = std::env::temp_dir().join(format!("nami-new-namios-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         crate::new::new(&d.join("laptop"), "namios", false).unwrap();
-        let written = std::fs::read_to_string(d.join("laptop/system.nami.yaml")).unwrap();
+        let written = std::fs::read_to_string(d.join("laptop/system.nami")).unwrap();
         // The public nami's `nami new --from namios` writes `- namios` (its parts listing is private).
-        let parts = written.contains(kept.split_once("packages:\n").unwrap().1);
-        assert!((parts || written.contains("\n  - namios\n")) && written.contains("hostname: laptop\n") && written.contains("\nusers:\n"), "{written}");
-        assert!(crate::config::load(&d.join("laptop/system.nami.yaml")).is_ok());
+        let parts = written.contains(kept.split_once("\tpackages {\n").unwrap().1.trim_end_matches("}\n"));
+        assert!((parts || written.contains("\tpackages {\n\t\tnamios\n\t}\n")) && written.contains("\nsystem laptop {\n") && written.contains("\n\tusers {\n"), "{written}");
+        assert!(crate::config::load(&d.join("laptop/system.nami")).is_ok());
         std::fs::remove_dir_all(&d).unwrap();
-        let namios: Value = serde_yaml::from_str(crate::new::package_text("namios").unwrap()).unwrap();
+        let namios: Value = crate::lang::read(crate::new::package_text("namios").unwrap()).unwrap();
         let namios: Vec<&str> = namios["packages"].as_sequence().unwrap().iter().filter_map(Value::as_str).collect();
-        assert_eq!(namios, ["namios-base", "namios-desktop", "namios-apps", "namios-dev"]);
+        assert_eq!(namios, ["nami:namios-base", "nami:namios-desktop", "nami:namios-apps", "nami:namios-dev"]);
     }
 
     #[test]
@@ -300,12 +304,12 @@ mod tests {
         }
         use crate::config::tests::ex;
         let text = format!("hostname: x\npackages:\n  - {}\n  - {}\n  - gnome-text-editor\n", ex("namios-base"), ex("namios-desktop"));
-        let flat = crate::config::flat_text(&text, "system.nami.yaml", Path::new(".")).unwrap();
+        let flat = crate::config::flat_text(&text, "system.nami", Path::new(".")).unwrap();
         let line = |pkg: &str| flat.lines().find(|l| l.trim_start().starts_with(&format!("- {pkg}  #"))).unwrap_or_else(|| panic!("no {pkg} in:\n{flat}")).to_string();
-        assert!(line("restic").contains("namios-backups/package.nami.yaml, from namios-base"), "{}", line("restic"));
-        assert!(line("evolution-data-server").contains("namios-desktop/package.nami.yaml") && !line("evolution-data-server").contains(", from"), "{}", line("evolution-data-server"));
+        assert!(line("restic").contains("namios-backups/package.nami, from namios-base"), "{}", line("restic"));
+        assert!(line("evolution-data-server").contains("namios-desktop/package.nami") && !line("evolution-data-server").contains(", from"), "{}", line("evolution-data-server"));
         assert!(line("wlsunset").contains(", from namios-desktop"), "{}", line("wlsunset"));
-        assert!(line("gnome-text-editor").ends_with("# system.nami.yaml"), "{}", line("gnome-text-editor"));
+        assert!(line("gnome-text-editor").ends_with("# system.nami"), "{}", line("gnome-text-editor"));
     }
 
     #[test]

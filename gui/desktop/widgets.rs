@@ -1,5 +1,5 @@
 //! Desktop widgets on the wallpaper layer, snapped to a grid; Edit Widgets raises them
-//! above windows with a gallery. Placement lives in user.nami.yaml (`namios: widgets: items:`).
+//! above windows with a gallery. Placement lives in user.nami (`namios: widgets: items:`).
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};

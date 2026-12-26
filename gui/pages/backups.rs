@@ -1,4 +1,4 @@
-//! Backups: the user's own (`nami backup`, `namios: backups:` in user.nami.yaml), then for
+//! Backups: the user's own (`nami backup`, `namios: backups:` in user.nami), then for
 //! admins the whole computer's (the backup package's nami-backup).
 
 use crate::look::Type as _;
@@ -365,7 +365,7 @@ fn about_left_out(item: &str) -> &'static str {
     match item {
         "~/.cache" | "~/.var/app/*/cache" => "app caches",
         "~/.local/share/Trash" => "the Trash",
-        "~/.local/state/nami" | "~/.local/state/nix" | "~/.nix-profile" | "~/.nix-defexpr" => "files rebuilt from your user.nami.yaml",
+        "~/.local/state/nami" | "~/.local/state/nix" | "~/.nix-profile" | "~/.nix-defexpr" => "files rebuilt from your user.nami",
         "~/.local/share/containers" => "Podman images",
         "node_modules" | "~/.cargo/registry" | "~/.cargo/git" | "~/.rustup/toolchains" | "~/.npm" => "downloaded packages",
         "~/.local/share/Steam/steamapps" => "Steam games",
@@ -502,12 +502,12 @@ fn set_up(g: &mut Shell, page: Div, cx: &mut Context<Shell>) -> Div {
         .child(section("Frequency"))
         .child(often)
         .child(section("Backup Password"))
-        .child(muted("Backups can't be read without this password, not even by you. It's stored encrypted in system.nami.yaml, so a rebuilt computer can restore them."))
+        .child(muted("Backups can't be read without this password, not even by you. It's stored encrypted in system.nami, so a rebuilt computer can restore them."))
         .child(div().flex().flex_wrap().gap(px(8.)).child(div().w(px(220.)).child(g.os.backup_pw.clone())).child(div().w(px(220.)).child(g.os.backup_pw2.clone())))
         .child(div().flex().mt(px(4.)).child(button("bk-setup", "Set Up Backups", true, true).stop(cx).on_click(cx.listener(|g, _, _, cx| set_up_now(g, cx)))))
 }
 
-/// Writes everything to system.nami.yaml; applying starts the backups.
+/// Writes everything to system.nami; applying starts the backups.
 fn set_up_now(g: &mut Shell, cx: &mut Context<Shell>) {
     let pw = g.os.backup_pw.read(cx).content.clone();
     let field = |pick: fn(&Fields) -> &Entity<TextInput>, cx: &Context<Shell>| g.os.backups.fields.as_ref().map(|f| pick(f).read(cx).content.trim().to_string()).unwrap_or_default();
@@ -577,7 +577,7 @@ fn a_usb_disk_is_written_with_its_uuid() {
     assert_eq!(backup_conf("/srv/backups", "hourly", Some("1c0e-7a52")), serde_json::json!({ "to": "/srv/backups", "when": "hourly" }));
 }
 
-/// Set up in system.nami.yaml but not applied yet.
+/// Set up in system.nami but not applied yet.
 fn waiting(g: &Shell) -> bool {
     g.system.get("files").and_then(|f| f.get("/etc/nami-backup.conf")).is_some()
 }

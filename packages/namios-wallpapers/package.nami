@@ -1,0 +1,21 @@
+// More wallpapers for Settings › Appearance: NASA photos, public domain, cropped to screen shape.
+// Sources: blue-marble AS17-148-22727; city-lights ISS040-E-089021; clouds ISS036-E-035663;
+// earthrise AS08-14-2383; earthset art002e009288; endeavour ISS022-E-062672 (mirrored);
+// greenland NASA Earth Observatory (EO-1, 2016-06-15); saturn PIA17172 (NASA/JPL-Caltech/SSI);
+// sea-ice ISS030-E-162344; sunrise ISS061-E-123823.
+package namios-wallpapers {
+	version 2
+	source ./src
+	install `
+		install -Dm644 blue-marble.jpg $out/etc/backgrounds/blue-marble.jpg
+		install -Dm644 city-lights.jpg $out/etc/backgrounds/city-lights.jpg
+		install -Dm644 clouds.jpg $out/etc/backgrounds/clouds.jpg
+		install -Dm644 earthrise.jpg $out/etc/backgrounds/earthrise.jpg
+		install -Dm644 earthset.jpg $out/etc/backgrounds/earthset.jpg
+		install -Dm644 endeavour.jpg $out/etc/backgrounds/endeavour.jpg
+		install -Dm644 greenland.jpg $out/etc/backgrounds/greenland.jpg
+		install -Dm644 saturn.jpg $out/etc/backgrounds/saturn.jpg
+		install -Dm644 sea-ice.jpg $out/etc/backgrounds/sea-ice.jpg
+		install -Dm644 sunrise.jpg $out/etc/backgrounds/sunrise.jpg
+		`
+}

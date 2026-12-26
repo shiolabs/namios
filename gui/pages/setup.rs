@@ -1,4 +1,4 @@
-//! Settings pages backed by user.nami.yaml: desktop settings and Terminal.
+//! Settings pages backed by user.nami: desktop settings and Terminal.
 //! `set_now` is the instant-write path for desktop settings.
 
 use gpui::prelude::*;

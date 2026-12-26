@@ -1,0 +1,187 @@
+// Run by tests/usb.sh and tests/vm-quick.sh tests/namios.
+test "niri's config from namios-shell is valid" {
+	command "niri validate -c /etc/niri/config.kdl 2>&1"
+	expect "valid"
+}
+
+// In the newest system: what starts next, even before the restart after an update.
+test "the lock screen and what it needs are there (nami-desktop's own: no Quickshell)" {
+	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); for p in nami-desktop swayidle wlsunset cliphist; do [ -e "$n/sw/bin/$p" ] || exit 1; done; [ -e "$n/etc/pam.d/namios-lock" ] && [ ! -e "$n/sw/bin/quickshell" ] && [ ! -e "$n/etc/namios/lock" ] && [ ! -e "$n/copy/namios/lock" ] && echo there )`
+	expect "^there"
+}
+
+test "nami's fonts: Geist and Geist Mono" {
+	command "fc-list : family | grep -cE '^Geist( Mono)?(,|$)' | sed 's/^/N=/'"
+	expect "N=[1-9]"
+}
+
+test "the dark theme to start with, the icons and the cursor" {
+	command "dconf read /org/gnome/desktop/interface/gtk-theme; dconf read /org/gnome/desktop/interface/icon-theme; ls -d /run/current-system/sw/share/icons/WhiteSur-cursors/cursors/wait /run/current-system/sw/share/themes/adw-gtk3 2>&1"
+	expect "^'adw-gtk3-dark'"
+}
+
+test "in the desktop: the pointer is WhiteSur's in GTK, niri and what niri starts (X11's and Qt's apps read that), its busy ones too, drawn at every size Settings has (24, 32, 48, 64) and twice those" {
+	command `t=/run/current-system/sw/share/icons/WhiteSur-cursors/cursors; n=$(od -An -tu4 -j12 -N4 $t/left_ptr); echo "gtk=$(gsettings get org.gnome.desktop.interface cursor-theme) niri=$(tr '\0' '\n' < /proc/$(pgrep -u "$USER" -xo niri)/environ | sed -n 's/^XCURSOR_THEME=//p')/$(tr '\0' '\n' < /proc/$(pgrep -u "$USER" -xo niri)/environ | sed -n 's/^XCURSOR_SIZE=//p') busy=$(ls $t/watch $t/progress $t/left_ptr 2>/dev/null | wc -l) sizes=$(od -An -tu4 -j16 -N$((n * 12)) $t/left_ptr | tr -s ' ' '\n' | sed '/^$/d' | awk 'NR % 3 == 2' | sort -nu | tr '\n' ' ')"`
+	expect "^gtk='WhiteSur-cursors' niri=WhiteSur-cursors/24 busy=3 sizes=24 30 32 36 48 64 72 96 128 $"
+}
+
+test "the icons: nami's own for its apps, folders and files (in slate), GNOME's for the rest" {
+	command `i=/run/current-system/sw/share/icons/nami/scalable; echo "$(dconf read /org/gnome/desktop/interface/icon-theme) $(grep -c 45577a $i/places/folder.svg) $(ls $i/apps/org.gnome.Nautilus.svg $i/apps/nami-go-back.svg $i/mimetypes/text-x-generic.svg $i/mimetypes/text-x-python.svg | wc -l)"`
+	expect "^'nami' [1-9] 4$"
+}
+
+// A missing icon is drawn as the name's first letter.
+test "namiOS's own apps in the launcher each have an icon that's there" {
+	command `m=; for f in /etc/nami-os/share/applications/*.desktop; do grep -q '^NoDisplay=true' "$f" && continue; i=$(sed -n 's/^Icon=//p' "$f" | head -1); [ -n "$i" ] || continue; case $i in /*) [ -s "$i" ] && continue ;; *) for d in /etc/nami-os/share /run/current-system/sw/share; do ls $d/icons/*/*/*/"$i".* $d/pixmaps/"$i".* 2>/dev/null; done | grep -q . && continue ;; esac; m="$m $i"; done; echo "missing=$m"`
+	expect "^missing=$"
+}
+
+test "in the desktop: niri started, with its config" {
+	command `pgrep -u "$USER" -x niri >/dev/null && NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1) niri msg outputs`
+	expect "Output"
+}
+
+test "Ghostty is the terminal ($TERMINAL, xdg-terminal-exec's list)" {
+	command `echo "TERMINAL=$TERMINAL"; cat /etc/xdg/xdg-terminals.list; command -v ghostty xdg-terminal-exec`
+	expect "TERMINAL=ghostty"
+}
+
+// The first login may have been an earlier one, like right after setup.
+test "in the desktop: the welcome opened once, at the first login" {
+	command "for i in $(seq 30); do [ -e ~/.local/state/nami/welcomed ] && break; sleep 2; done; ls ~/.local/state/nami/welcomed"
+	expect "/welcomed$"
+}
+
+// In the newest system: what starts next, even before the restart after an update.
+test "namiOS's own niri runs, not the catalog's" {
+	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); readlink -f "$n/sw/bin/niri" | grep -q "niri-26.04-nami" && echo there )`
+	expect "^there"
+}
+
+test "in the desktop: libadwaita's apps have nami's colours" {
+	command "grep -c namios/gtk-colors.css ~/.config/gtk-4.0/gtk.css"
+	expect "^1$"
+}
+
+test "in the desktop: GTK3's apps have the theme's colours, in light's theme and dark's, for open apps to change cleanly" {
+	command `( t=~/.local/share/themes; l=$(sed -n 's/^@define-color window_bg_color \(.*\);/\1/p' $t/adw-gtk3/gtk-3.0/gtk.css); d=$(sed -n 's/^@define-color window_bg_color \(.*\);/\1/p' $t/adw-gtk3-dark/gtk-3.0/gtk.css); grep -q '@import url("file:///.*/themes/adw-gtk3-dark/gtk-3.0/gtk.css")' $t/adw-gtk3-dark/gtk-3.0/gtk.css && i=imports; [ -n "$l" ] && [ -n "$d" ] && [ "$l" != "$d" ] && c=two; echo "$(grep -c nami-theme.css ~/.config/gtk-3.0/gtk.css) $i $c" )`
+	expect "^1 imports two$"
+}
+
+test "Geist is the font when none is named" {
+	command `echo "$(fc-match -f '%{family}' sans-serif) / $(fc-match -f '%{family}' monospace)"`
+	expect "^Geist.* / Geist Mono"
+}
+
+test "in the desktop: the portal answers light or dark, with no GNOME Shell" {
+	command "busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme"
+	expect "^v u [01]"
+}
+
+test "in the desktop: namiOS's own bar is on each screen, and takes the room at the top" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); bars=$(niri msg layers | grep -c '"nami-desktop:bar"'); screens=$(niri msg -j outputs | jq 'length'); [ "$bars" = "$screens" ] && a=each; pgrep -u "$(id -u)" -x nami-desktop >/dev/null && b=running; echo "$a $b" )`
+	expect "^each running$"
+}
+
+test "in the desktop: namiOS's own desktop is the notification service" {
+	command "gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.GetServerInformation"
+	expect "nami-desktop"
+}
+
+test "in the desktop: namiOS's own desktop opens its launcher, control center and power menu, and closes them" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); out=""; for w in launcher:launcher controls:controls power:power notifications:notification-list; do c=${w%%:*}; l=${w##*:}; nami-desktop "$c"; for i in 1 2 3 4 5 6 7 8; do sleep 1; a=$(niri msg layers | grep -c "nami-desktop:$l\""); [ "$a" = 0 ] || break; done; nami-desktop "$c"; for i in 1 2 3 4 5 6 7 8; do sleep 1; b=$(niri msg layers | grep -c "nami-desktop:$l\""); [ "$b" != 0 ] || break; done; out="$out $c=$a$b"; done; echo "$out" )`
+	expect "launcher=10 controls=10 power=10 notifications=10"
+}
+
+test "in the desktop: the sound keys change the sound a sixteenth, and show its level (in the island, the speakers by their name)" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); r=/run/user/$(id -u); w=$(wpctl get-volume @DEFAULT_AUDIO_SINK@); v=$(echo "$w" | awk '{print $2}'); m=0; case $w in *MUTED*) m=1 ;; esac; wpctl set-mute @DEFAULT_AUDIO_SINK@ 0; wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.5; rm -f $r/nami-desktop-level; nami-desktop sound down; sleep 1; b=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print $2}'); s=$(cat $r/nami-desktop-level 2>/dev/null); nami-desktop sound up; sleep 3; a=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print $2}'); g=$(niri msg layers | grep -c '"nami-desktop:level"'); wpctl set-volume @DEFAULT_AUDIO_SINK@ "$v"; wpctl set-mute @DEFAULT_AUDIO_SINK@ $m; echo "down=$b up=$a $s gone=$g" )`
+	expect "^down=0.44 up=0.50 icon=volume-2 percent=44 muted=no in=island name=Speakers gone=0$"
+}
+
+test "in the desktop: what's picked in Settings reaches niri, and niri accepts it" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); u=~/.config/nami/user.nami; [ -e $u ] || u=~/.config/nami/user.nami.yaml; cp $u /tmp/s.$$; t=$(grep -cx '        tap' ~/.local/state/nami/desktop.kdl); printf '{"set":{"path":["namios","mouse","speed"],"value":"fast"}}' | nami config json - --file $u >/dev/null 2>&1; printf '{"set":{"path":["namios","trackpad","tap"],"value":false}}' | nami config json - --file $u >/dev/null 2>&1; printf '{"set":{"path":["namios","keyboard","rate"],"value":"fast"}}' | nami config json - --file $u >/dev/null 2>&1; sleep 3; a=$(grep -c 'accel-speed 0.4' ~/.local/state/nami/desktop.kdl); b=$(grep -cx '        tap' ~/.local/state/nami/desktop.kdl); c=$(grep -c '^        pointer-curve 20.0 ' ~/.local/state/nami/desktop.kdl); niri validate -c /etc/niri/config.kdl >/dev/null 2>&1 && v=valid; cat /tmp/s.$$ > $u; rm -f /tmp/s.$$; sleep 3; echo "speed=$a tap-default=$t tap-off=$b curve=$c $v" )`
+	expect "^speed=1 tap-default=1 tap-off=0 curve=1 valid$"
+}
+
+test "in the desktop: the wallpaper is namiOS's own, on each screen" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); [ "$(niri msg layers | grep -c '"nami-desktop:wallpaper"')" = "$(niri msg -j outputs | jq 'length')" ] && echo each )`
+	expect "^each$"
+}
+
+test "in the desktop: it watches for being away, and keeps what's copied" {
+	command `a=-; c=-; pgrep -u "$USER" -x swayidle >/dev/null && a=away; pgrep -u "$USER" -f '^wl-paste --watch cliphist' >/dev/null && c=copied; echo "$a $c"`
+	expect "^away copied$"
+}
+
+test "in the desktop: what's copied can be got back" {
+	command `export WAYLAND_DISPLAY=$(basename "$(ls /run/user/$(id -u)/wayland-* | grep -v lock | head -1)"); printf 'nami-check-%s' "$$" | wl-copy; sleep 2; cliphist list | head -1`
+	expect "nami-check-"
+}
+
+test "in the desktop: polkit asks here" {
+	command "journalctl --user -b --no-pager 2>/dev/null | grep -c 'no polkit' | sed 's/^/refused=/'"
+	expect "^refused=0$"
+}
+
+test "joining a Wi-Fi network takes no admin's password" {
+	command `grep -c 'isInGroup("networkmanager") && action.id == "org.freedesktop.NetworkManager.settings.modify.system"' /etc/static/polkit-1/rules.d/20-desktop.rules | sed 's/^/rule=/'`
+	expect "^rule=1$"
+}
+
+test "the shell before nami-desktop is gone" {
+	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); [ -e "$n/sw/bin/dms" ] || echo there )`
+	expect "^there"
+}
+
+test "in the desktop: nothing it started is left unfinished" {
+	command `ps -o stat= --ppid "$(pgrep -xo nami-desktop)" | grep -c '^Z' | sed 's/^/zombies=/'`
+	expect "^zombies=0$"
+}
+
+test "in the desktop: it doesn't ask lsblk and wpctl every moment" {
+	command `( p=$(pgrep -xo nami-desktop); a=$(awk '{print $16+$17}' /proc/$p/stat); sleep 20; b=$(awk '{print $16+$17}' /proc/$p/stat); [ $((b-a)) -lt 30 ] && echo calm || echo "busy=$((b-a))" )`
+	expect "^calm$"
+}
+
+test "in the desktop: a screenshot is saved in Pictures/Screenshots, copied, and shown in the corner for a moment" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1) WAYLAND_DISPLAY=$(basename "$(ls /run/user/$(id -u)/wayland-* | grep -v lock | head -1)"); d=~/Pictures/Screenshots; a=$(ls "$d" 2>/dev/null | wc -l); niri msg action screenshot-screen; sleep 3; b=$(ls "$d" 2>/dev/null | wc -l); wl-paste -l | grep -qx image/png && c=copied; s=$(niri msg layers | grep -c '"nami-desktop:shot"'); sleep 9; g=$(niri msg layers | grep -c '"nami-desktop:shot"'); echo "saved=$((b-a)) $c shown=$s gone=$g" )`
+	expect "^saved=1 copied shown=1 gone=0$"
+}
+
+test "in the desktop: one a script takes somewhere else isn't shown" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); niri msg action screenshot-screen --path /tmp/nami-check-shot.png; sleep 3; s=$(niri msg layers | grep -c '"nami-desktop:shot"'); rm -f /tmp/nami-check-shot.png; echo "shown=$s" )`
+	expect "^shown=0$"
+}
+
+test "in the desktop: Super+Shift+5's tools open, and close" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); nami-desktop capture; sleep 2; a=$(niri msg layers | grep -c '"nami-desktop:capture"'); nami-desktop capture; sleep 2; b=$(niri msg layers | grep -c '"nami-desktop:capture"'); echo "open=$a closed=$b" )`
+	expect "^open=1 closed=0$"
+}
+
+// Shown for a few seconds as recording stops, so checked then.
+test "in the desktop: recording the screen, and stopping it: a video, shown in the corner" {
+	command `( export NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1); nami-desktop record; sleep 5; r=$(pgrep -u "$(id -u)" -xc wf-recorder); nami-desktop record; l=0; for i in $(seq 50); do niri msg layers | grep -q '"nami-desktop:shot"' && { l=1; break; }; sleep 0.2; done; nami-desktop shot dismiss; sleep 1; s=$(pgrep -u "$(id -u)" -xc wf-recorder); f=$(ls -t ~/Videos/"Screen Recordings"/*.mp4 2>/dev/null | head -1); [ -s "$f" ] && ffmpeg -v error -i "$f" -f null - >/dev/null 2>&1 && v=video; echo "recording=$r stopped=$s $v shown=$l" )`
+	expect "^recording=1 stopped=0 video shown=1$"
+}
+
+test "in the desktop: where screenshots go, from Settings, reaches niri" {
+	command `( u=~/.config/nami/user.nami; [ -e $u ] || u=~/.config/nami/user.nami.yaml; cp $u /tmp/s.$$; printf '{"set":{"path":["namios","screenshots","folder"],"value":"Desktop"}}' | nami config json - --file $u >/dev/null 2>&1; sleep 3; a=$(grep -c 'screenshot-path "~/Desktop/' ~/.local/state/nami/desktop.kdl); niri validate -c /etc/niri/config.kdl >/dev/null 2>&1 && v=valid; cat /tmp/s.$$ > $u; rm -f /tmp/s.$$; sleep 3; echo "folder=$a $v" )`
+	expect "^folder=1 valid$"
+}
+
+test "the lock screen: the password, which opens the keyring too; the finger beside it in its own (fprintd's, once one's enrolled)" {
+	command `echo "$(grep -c pam_fprintd /etc/pam.d/namios-lock) $(grep -c '^auth optional .*pam_gnome_keyring' /etc/pam.d/namios-lock) $(grep -c '^auth requisite .*pam_unix' /etc/pam.d/namios-lock) $(grep -c pam_fprintd /etc/pam.d/namios-lock-finger)"`
+	expect "^0 1 1 1$"
+}
+
+test "in the desktop: the login screen's copy of the wallpaper, in your own state folder" {
+	command `f=~/.local/state/nami/login-wallpaper.png; [ "$(head -c 8 "$f" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ] && p=png; echo "$p $(sed -n 1p ~/.local/state/nami/login-look)"`
+	expect "^png (light|dark)$"
+}
+
+// Overrides with NoDisplay: the launcher takes an id's first entry in XDG_DATA_DIRS. File
+// Roller has TryExec, so it's in Open With only where installed ("-" in namios-bare).
+test "not in the launcher: Settings as on another distribution, HP's tools, File Roller, Connections; and File Roller and Connections still in Open With for what they open" {
+	command `s=; for id in nami-gui-other-linux hplip hp-uiscan org.gnome.FileRoller org.gnome.Connections; do grep -qx 'NoDisplay=true' /etc/nami-os/share/applications/$id.desktop 2>/dev/null || s="$s $id"; done; m() { XDG_DATA_DIRS=/etc/nami-os/share:/run/current-system/sw/share gio mime "$1" | sed -n '/^Registered/,/^Recommended/p' | grep -c "$2"; }; fr() { if command -v file-roller >/dev/null; then m "$@"; else echo -; fi; }; echo "shown=$s archive=$(fr application/x-7z-compressed org.gnome.FileRoller.desktop) zip=$(fr application/zip org.gnome.FileRoller.desktop) vnc=$(m application/x-vnc org.gnome.Connections.desktop)"`
+	expect "^shown= archive=(1|-) zip=(1|-) vnc=1$"
+}

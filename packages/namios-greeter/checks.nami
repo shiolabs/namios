@@ -1,0 +1,30 @@
+// (Once someone has signed in on it, it has closed: greetd runs their desktop.)
+test "namiOS's login screen: greetd runs it, in niri" {
+	command `systemctl show -p Id --value display-manager; in=$(for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do [ "$(loginctl show-session $s -p Class -p Seat --value | sort | tr '\n' ' ')" = "seat0 user " ] && echo "SIGNED IN"; done); if [ -n "$in" ]; then echo "$in greetd=$(systemctl is-active greetd)"; else for i in $(seq 25); do pgrep -u greeter -f 'nami-desktop greeter' >/dev/null && break; sleep 2; done; pgrep -u greeter -a -f 'niri|nami-desktop greeter' | head -3; fi`
+	expect "nami-desktop greeter|^SIGNED IN greetd=active$"
+}
+
+test "namiOS's login screen: it stays up (not started over and over)" {
+	command `for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do [ "$(loginctl show-session $s -p Class -p Seat --value | sort | tr '\n' ' ')" = "seat0 user " ] && echo "SIGNED IN"; done; sleep 3; for p in $(pgrep -u greeter -x nami-greeter); do ps -o etimes= -p $p; done | awk '$1 >= 3 { n++ } END { print "UP=" n+0 }'`
+	expect "^(UP=1|SIGNED IN)$"
+}
+
+test "namiOS's login screen: who it lists, and the desktops" {
+	command `sh /etc/namios/greeter/about.sh | cut -f1 | sort -u | tr '\n' ' '`
+	expect "desktop.*person"
+}
+
+test "namiOS's login screen: the password alone (a finger unlocks the screen, not the first login)" {
+	command `echo "finger=$(grep -c pam_fprintd /etc/pam.d/namios-greeter) service=$(grep -c '"namios-greeter"' /etc/greetd/config.toml)"`
+	expect "^finger=0 service=1$"
+}
+
+test "namiOS's login screen: each person's wallpaper, copied where only it can read it" {
+	command `echo "$(stat -c '%a %U %G' /var/lib/namios-greeter-walls) $(ls /var/lib/namios-greeter-walls >/dev/null 2>&1 || echo private)"`
+	expect "^750 root greeter private$"
+}
+
+test "namiOS's login screen: no Quickshell, no QML" {
+	command `echo "qs=$(command -v quickshell || echo none) qml=$(ls /etc/namios/greeter/*.qml 2>/dev/null | wc -l)"`
+	expect "^qs=none qml=0$"
+}

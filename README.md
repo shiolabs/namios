@@ -14,22 +14,22 @@
 ```hcl
 from nami import namios
 from nixpkgs import {
-    firefox
-    steam
+  firefox
+  steam
 }
 
 system laptop {
-    timezone Europe/Copenhagen
-    packages {
-        namios
-        firefox
-        steam
+  timezone Europe/Copenhagen
+  packages {
+    namios
+    firefox
+    steam
+  }
+  users {
+    ada {
+      admin true
     }
-    users {
-        ada {
-            admin true
-        }
-    }
+  }
 }
 ```
 

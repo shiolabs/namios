@@ -1895,7 +1895,10 @@ impl Live {
             Part::Sound => {
                 let status = run("wpctl", &["status"]);
                 live.outputs = named_outputs(audio_devices(&status, "Sinks:"));
-                live.inputs = audio_devices(&status, "Sources:");
+                live.inputs = crate::sound::inputs();
+                if live.inputs.is_empty() {
+                    live.inputs = audio_devices(&status, "Sources:");
+                }
                 // Exclude Settings' own stream (its level meter).
                 live.streams = streams_in(&status).into_iter().filter(|(_, name)| name != "Settings").filter_map(|(id, name)| {
                     let (level, muted) = level_of(&id)?;

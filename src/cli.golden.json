@@ -112,6 +112,18 @@
     "long_about": "Wait for a new version's login screen\n\nA start the boot menu counts (a new version's first): done once the login screen has drawn, or someone's desktop is up; after 90 seconds without, the version isn't marked good and the computer restarts into the one before (root; nami-login-check.service)",
     "subcommands": {}
   },
+  "new-password": {
+    "about": "Set a new password for an expired one",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"help\", help: Some(StyledStr(\"Print help (see more with '--help')\")), long_help: Some(StyledStr(\"Print help (see a summary with '-h')\")), action: Some(Help), value_parser: Some(ValueParser::string), settings: ArgFlags(0), short: Some('h'), long: Some(\"help\"), val_names: [], num_vals: Some(0), help_heading: None } conflicts: []"
+    ],
+    "hidden": true,
+    "long_about": "Set a new password for an expired one\n\nSomeone's password has expired, and the login screen (greetd can't change one) asked them for a new one: JSON on stdin (login, password, new). passwd checks the one there is",
+    "subcommands": {}
+  },
   "os-checks": {
     "about": "List a computer file's checks, for tests",
     "after_help": null,

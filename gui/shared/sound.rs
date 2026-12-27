@@ -48,6 +48,33 @@ pub fn outputs() -> (std::collections::HashMap<u32, String>, Vec<(String, String
     (names, offers)
 }
 
+/// Runs pw-dump: call off the UI thread. The microphones: (id for `choose`, name, in use). From
+/// the nodes, not `wpctl status`: a Bluetooth headset's is under its "Filters" (WirePlumber's
+/// loopback, which turns the headset's microphone on once an app records).
+pub fn inputs() -> Vec<(String, String, bool)> {
+    inputs_in(&serde_json::from_str(&run("pw-dump", &["--no-colors"])).unwrap_or_default())
+}
+
+pub fn inputs_in(dump: &serde_json::Value) -> Vec<(String, String, bool)> {
+    let objects = dump.as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut nodes: Vec<&serde_json::Value> = objects.iter().filter(|o| matches!(o["info"]["props"]["media.class"].as_str(), Some("Audio/Source" | "Audio/Source/Virtual"))).collect();
+    nodes.sort_by_key(|n| n["id"].as_u64());
+    let said = |key: &str| objects.iter().filter(|o| o["props"]["metadata.name"] == "default").flat_map(|o| o["metadata"].as_array().into_iter().flatten()).find(|m| m["key"] == key).and_then(|m| m["value"]["name"].as_str());
+    let there = |name: &&str| nodes.iter().any(|n| n["info"]["props"]["node.name"] == **name);
+    // The one chosen, which WirePlumber turns to a moment later; else the one in use.
+    let on = said("default.configured.audio.source").filter(there).or_else(|| said("default.audio.source"));
+    let mut taken: Vec<String> = Vec::new();
+    nodes.iter().filter_map(|n| {
+        let props = &n["info"]["props"];
+        let text = |k: &str| props[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let name = text("node.description").or_else(|| text("node.nick")).or_else(|| text("node.name"))?.to_string();
+        let same = taken.iter().filter(|t| **t == name).count();
+        taken.push(name.clone());
+        let shown = if same == 0 { name } else { format!("{name} {}", same + 1) };
+        Some((n["id"].as_u64()?.to_string(), shown, on.is_some() && text("node.name") == on))
+    }).collect()
+}
+
 /// An output that needs its card in another profile: a laptop's headphones where the card
 /// plays either them or the speakers, or a second screen's HDMI.
 #[derive(Clone, Debug, PartialEq)]
@@ -397,6 +424,29 @@ mod tests {
         let left = channels(&stereo, 1., -1.);
         assert_eq!(left, vec![1., 0.]);
         assert_eq!(channels(&["MONO".to_string()], 0.5, 1.), vec![0.125]);
+    }
+
+    #[test]
+    fn a_bluetooth_microphone_is_one_to_choose() {
+        let node = |id: u64, class: &str, name: &str, said: &str| serde_json::json!({ "id": id, "type": "PipeWire:Interface:Node", "info": { "props": { "media.class": class, "node.name": name, "node.description": said } } });
+        let dump = |chosen: Option<&str>, used: &str| {
+            let mut meta = vec![serde_json::json!({ "key": "default.audio.source", "value": { "name": used } })];
+            meta.extend(chosen.map(|c| serde_json::json!({ "key": "default.configured.audio.source", "value": { "name": c } })));
+            serde_json::json!([
+                // As WirePlumber 0.5 has AirPods: a loopback, its inner end no microphone of its own.
+                node(128, "Audio/Source", "bluez_input.AA:BB", "Ada's AirPods Pro"),
+                node(121, "Stream/Input/Audio/Internal", "bluez_capture_internal.AA:BB", "Ada's AirPods Pro"),
+                node(60, "Audio/Source", "alsa_input.mic", "Digital Microphone"),
+                node(61, "Audio/Source", "alsa_input.mic2", "Digital Microphone"),
+                node(70, "Audio/Sink", "bluez_output.AA:BB", "Ada's AirPods Pro"),
+                { "id": 40, "type": "PipeWire:Interface:Metadata", "props": { "metadata.name": "default" }, "metadata": meta },
+            ])
+        };
+        let line = |id: &str, name: &str, on: bool| (id.to_string(), name.to_string(), on);
+        assert_eq!(inputs_in(&dump(None, "alsa_input.mic")), [line("60", "Digital Microphone", true), line("61", "Digital Microphone 2", false), line("128", "Ada's AirPods Pro", false)]);
+        assert_eq!(inputs_in(&dump(Some("bluez_input.AA:BB"), "alsa_input.mic")).iter().filter(|i| i.2).map(|i| i.0.as_str()).collect::<Vec<_>>(), ["128"], "chosen, before WirePlumber turns to it");
+        assert_eq!(inputs_in(&dump(Some("gone"), "alsa_input.mic2")).iter().filter(|i| i.2).map(|i| i.0.as_str()).collect::<Vec<_>>(), ["61"], "the one chosen isn't connected");
+        assert!(inputs_in(&serde_json::Value::Null).is_empty());
     }
 
     #[test]

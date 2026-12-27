@@ -163,6 +163,12 @@ pub(crate) enum OsCommand {
     /// Only while nobody is on it
     #[command(hide = true)]
     FirstPerson,
+    /// Set a new password for an expired one
+    ///
+    /// Someone's password has expired, and the login screen (greetd can't change one) asked them
+    /// for a new one: JSON on stdin (login, password, new). passwd checks the one there is
+    #[command(hide = true)]
+    NewPassword,
     /// Take the namiOS Installer's seed
     ///
     /// A seed the namiOS Installer left on the boot partition (nami-seed/:
@@ -244,15 +250,18 @@ pub const EXAMPLES: &[(&str, &[(&str, &str)])] = &[
 
 /// Run by the login screen through the daemon at the first start.
 pub const FIRST_PERSON: &str = "first-person";
+/// Run by the login screen, for a password that expired.
+pub const NEW_PASSWORD: &str = "new-password";
 
-/// Lets only the login screen (user greeter, not an admin) run `nami first-person` as root.
-/// None: not a namiOS command.
+/// Lets only the login screen (user greeter, not an admin) run `nami first-person` and
+/// `nami new-password` as root. None: neither.
 pub(crate) fn daemon_allows(args: &[String], uid: u32, name: &str) -> Option<Result<()>> {
-    (args.first().map(String::as_str) == Some(FIRST_PERSON)).then(|| {
-        ensure!(uid == 0 || name == "greeter", "only the login screen sets up who's first on the computer");
-        ensure!(args.len() == 1, "nami first-person takes its answers on stdin, nothing else");
+    let what = args.first().map(String::as_str).filter(|a| [FIRST_PERSON, NEW_PASSWORD].contains(a))?;
+    Some((|| {
+        ensure!(uid == 0 || name == "greeter", "only the login screen runs nami {what}");
+        ensure!(args.len() == 1, "nami {what} takes its answers on stdin, nothing else");
         Ok(())
-    })
+    })())
 }
 
 pub(crate) fn run(root: &Path, m: &clap::ArgMatches) -> Result<()> {
@@ -322,17 +331,23 @@ pub(crate) fn run(root: &Path, m: &clap::ArgMatches) -> Result<()> {
         OsCommand::OsChecks { file } => super::print_checks(&file),
         OsCommand::OsPaths { file } => super::cmd::os_paths(root, file),
         OsCommand::FirstPerson => first_person(root),
+        OsCommand::NewPassword if !profile::is_root() => as_root(root),
+        OsCommand::NewPassword => super::people::new_password(root),
     }
 }
 
-/// Not root: forwarded to the daemon with the answers on stdin.
+/// This command through the daemon, with the answers on stdin.
+fn as_root(root: &Path) -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut input = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+    let code = crate::daemon::client::run_with(&store::daemon_socket(root), &args, &std::env::current_dir()?, Some(input))?;
+    std::process::exit(code);
+}
+
 fn first_person(root: &Path) -> Result<()> {
     if !profile::is_root() {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        let mut input = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-        let code = crate::daemon::client::run_with(&store::daemon_socket(root), &args, &std::env::current_dir()?, Some(input))?;
-        std::process::exit(code);
+        return as_root(root);
     }
     let store = Store::open(root)?;
     let profiles = Profiles::for_current_user(&store)?;
@@ -350,9 +365,11 @@ mod tests {
         assert!(daemon_allows(&args(&["first-person"]), 0, "root").unwrap().is_ok());
         let no = daemon_allows(&args(&["first-person"]), 1000, "ada").unwrap().unwrap_err().to_string();
         assert!(no.contains("only the login screen"), "{no}");
+        assert!(daemon_allows(&args(&["new-password"]), 977, "greeter").unwrap().is_ok());
+        assert!(daemon_allows(&args(&["new-password"]), 1000, "ada").unwrap().is_err());
         assert!(daemon_allows(&args(&["first-person", "--json"]), 977, "greeter").unwrap().is_err());
         assert!(daemon_allows(&args(&["install", "firefox"]), 1000, "ada").is_none());
-        assert!(!crate::daemon::ADMIN_COMMANDS.contains(&FIRST_PERSON));
+        assert!(!crate::daemon::ADMIN_COMMANDS.contains(&FIRST_PERSON) && !crate::daemon::ADMIN_COMMANDS.contains(&NEW_PASSWORD));
     }
 
     /// Units, activation, nami-gui and nami call these by name and arguments.

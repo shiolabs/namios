@@ -201,6 +201,56 @@ fn end_sessions(root: &Path, logins: &[String]) {
     }
 }
 
+/// `nami new-password`'s answers.
+#[derive(serde::Deserialize)]
+struct NewPassword {
+    login: String,
+    password: String,
+    new: String,
+}
+
+/// The passwd run as them: PAM checks the password there is, and gives their keyring the new one too.
+pub fn new_password(root: &Path) -> Result<()> {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input)?;
+    let p: NewPassword = serde_json::from_str(&input).map_err(|e| anyhow::anyhow!("nami new-password: JSON on stdin: {e}"))?;
+    let (uid, gid) = person(&std::fs::read_to_string(root.join("etc/passwd"))?, &p.login).with_context(|| format!("no person {:?} on this computer", p.login))?;
+    anyhow::ensure!(![&p.password, &p.new].iter().any(|t| t.is_empty() || t.contains(['\n', '\0'])), "a password has a line of text");
+    let mut child = std::process::Command::new("/run/wrappers/bin/passwd")
+        .env("LC_ALL", "C")
+        .current_dir("/")
+        .uid(uid)
+        .gid(gid)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("running passwd")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = write!(stdin, "{}\n{}\n{}\n", p.password, p.new, p.new);
+    }
+    let out = child.wait_with_output()?;
+    let said = String::from_utf8_lossy(&out.stderr);
+    anyhow::ensure!(out.status.success(), "{}", refusal(&said));
+    println!("changed");
+    Ok(())
+}
+
+/// The uid and gid of someone who logs in (not a service's account, nor root).
+fn person(passwd: &str, login: &str) -> Option<(u32, u32)> {
+    let f: Vec<&str> = passwd.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f[0] == login)?;
+    let uid = f.get(2)?.parse().ok().filter(|u| (1000..60000).contains(u))?;
+    Some((uid, f.get(3)?.parse().ok()?))
+}
+
+/// Why passwd said no: what PAM said of the password, without its questions.
+fn refusal(said: &str) -> String {
+    let lines: Vec<&str> = said.lines().flat_map(|l| l.split(": ")).map(str::trim).filter(|l| l.starts_with("You must") || l.starts_with("Password has been") || l.starts_with("The password") || l.starts_with("Bad")).collect();
+    lines.first().map_or_else(|| "that password can't be used".to_string(), |l| l.trim_end_matches('.').to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +304,15 @@ mod tests {
         let spec = files(&spec.passwd, &spec.group, &spec.shadow.replace("ada:$6$new:", "ada:$6$newer:"));
         let (newer, _, _, _) = merge(&spec, &kept, &[], &given);
         assert!(newer.shadow.contains("ada:$6$newer:"), "{}", newer.shadow);
+    }
+
+    #[test]
+    fn a_new_password_is_a_persons() {
+        let passwd = "root:x:0:0::/root:/bin/sh\ngreeter:x:977:977::/:/bin/sh\nada:x:1000:100:Ada:/home/ada:/bin/bash\n";
+        assert_eq!(person(passwd, "ada"), Some((1000, 100)));
+        assert_eq!((person(passwd, "root"), person(passwd, "greeter"), person(passwd, "ad"), person(passwd, "")), (None, None, None, None));
+        assert_eq!(refusal("Current password: New password: You must choose a longer password.\npasswd: Authentication token manipulation error\n"), "You must choose a longer password");
+        assert_eq!(refusal("Current password: passwd: Authentication failure\n"), "that password can't be used");
     }
 
     #[test]

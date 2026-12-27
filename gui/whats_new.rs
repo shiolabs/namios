@@ -19,6 +19,31 @@ pub fn notes() -> Option<(String, Option<String>)> {
     Some((said.version, said.notes.filter(|n| !n.trim().is_empty())))
 }
 
+/// This version and the notes of each release since `seen`, the newest first.
+fn notes_after(seen: Option<&str>) -> Option<(String, Vec<(String, String)>)> {
+    #[derive(serde::Deserialize)]
+    struct Release {
+        version: String,
+        notes: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Said {
+        version: String,
+        releases: Vec<Release>,
+    }
+    if let Some(seen) = seen
+        && let Ok(said) = crate::nami::json::<Said>(&["self-update", "--notes", "--json", "--since", seen])
+        && !said.releases.is_empty()
+    {
+        return Some((said.version, said.releases.into_iter().map(|r| (r.version, r.notes)).collect()));
+    }
+    notes().map(|(v, n)| (v.clone(), n.map(|n| (v, n)).into_iter().collect()))
+}
+
+fn seen() -> Option<String> {
+    std::fs::read_to_string(seen_file()).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
 fn state_dir() -> std::path::PathBuf {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".local/state")).join("nami")
@@ -66,7 +91,7 @@ pub fn command(args: &[String]) -> bool {
     // Notes for nami alone (no namiOS part) aren't shown here.
     let notes = notes.filter(|n| !sections(n).is_empty());
     let read = |p: std::path::PathBuf| std::fs::read_to_string(p).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    let seen = read(seen_file());
+    let seen = seen();
     let started = read("/run/nami-update/started".into());
     let welcomed = state_dir().join("welcomed").exists();
     match due_of(&version, notes.is_some(), seen.as_deref(), welcomed, started.as_deref()) {
@@ -129,7 +154,8 @@ pub fn sections(notes: &str) -> Vec<Section> {
 
 pub struct WhatsNew {
     version: String,
-    sections: Vec<Section>,
+    /// Each release's, the newest first: several when some were skipped.
+    releases: Vec<(String, Vec<Section>)>,
     /// The notes come from `nami self-update --notes`, read off the UI thread.
     loading: bool,
     /// The window's title has the version.
@@ -140,20 +166,20 @@ pub struct WhatsNew {
 impl WhatsNew {
     pub fn new(cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
-            let (version, notes) = cx.background_executor().spawn(async { notes().unwrap_or_default() }).await;
+            let (version, notes) = cx.background_executor().spawn(async { notes_after(seen().as_deref()).unwrap_or_default() }).await;
             // Mark seen up front, so it isn't shown again however it's closed.
             if !version.is_empty() {
                 remember(&version);
             }
             let _ = this.update(cx, |w, cx| {
-                w.sections = sections(notes.as_deref().unwrap_or(""));
+                w.releases = notes.into_iter().map(|(v, n)| (v, sections(&n))).filter(|(_, s)| !s.is_empty()).collect();
                 w.version = version;
                 w.loading = false;
                 cx.notify();
             });
         })
         .detach();
-        WhatsNew { version: String::new(), sections: Vec::new(), loading: true, titled: false, focus: cx.focus_handle() }
+        WhatsNew { version: String::new(), releases: Vec::new(), loading: true, titled: false, focus: cx.focus_handle() }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,22 +214,29 @@ impl Render for WhatsNew {
         let mut body = div().flex().flex_col().gap(px(20.)).px(px(36.)).pb(px(24.));
         if self.loading {
             body = body.child(crate::motion::looking("whats-new-looking", "Loading…"));
-        } else if self.sections.is_empty() {
+        } else if self.releases.is_empty() {
             body = body.child(div().text_size(px(text::BODY)).text_color(rgb(color::muted())).child("This version came without release notes."));
         }
-        for (i, s) in self.sections.iter().enumerate() {
-            let mut part = div().flex().flex_col().gap(px(7.));
-            match &s.heading {
-                Some(h) => part = part.child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child(h.clone())),
-                None if i == 0 => {
-                    body = body.child(div().text_size(px(text::BODY + 1.)).line_height(px(23.)).text_color(rgb(color::muted())).children(s.lines.iter().map(|l| match l {
-                        Line::Said(t) | Line::Point(t) => div().child(t.clone()),
-                    })));
-                    continue;
-                }
-                None => {}
+        for (at, (version, sections)) in self.releases.iter().enumerate() {
+            // One release: the window's title has its version.
+            if self.releases.len() > 1 {
+                let top = if at == 0 { div() } else { div().pt(px(20.)).border_t_1().border_color(rgb(color::line())) };
+                body = body.child(top.text_size(px(text::HEADLINE)).font_weight(FontWeight::BOLD).child(format!("namiOS {version}")));
             }
-            body = body.child(part.children(s.lines.iter().map(line)));
+            for (i, s) in sections.iter().enumerate() {
+                let mut part = div().flex().flex_col().gap(px(7.));
+                match &s.heading {
+                    Some(h) => part = part.child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child(h.clone())),
+                    None if i == 0 => {
+                        body = body.child(div().text_size(px(text::BODY + 1.)).line_height(px(23.)).text_color(rgb(color::muted())).children(s.lines.iter().map(|l| match l {
+                            Line::Said(t) | Line::Point(t) => div().child(t.clone()),
+                        })));
+                        continue;
+                    }
+                    None => {}
+                }
+                body = body.child(part.children(s.lines.iter().map(line)));
+            }
         }
         let go_on = button("whats-new-continue", "Continue", true, true).stop(cx).on_click(cx.listener(|_, _, window, _| window.remove_window()));
         div()

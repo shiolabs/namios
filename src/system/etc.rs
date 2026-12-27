@@ -212,7 +212,7 @@ impl Writer<'_> {
         // Older config repos' packages still read tray-os/.
         self.put("etc/tray-os/environment", 0o444, env_file)?;
         let mut profile: String = env.iter().map(|(k, v)| format!("export {k}=\"{v}\"\n")).collect();
-        profile += "export PATH=\"/run/wrappers/bin:$HOME/.local/state/nami/profile/bin:/nami/profiles/default/bin:/nami/bin:/run/current-system/sw/bin:/run/current-system/sw/sbin\"\n";
+        profile += "export PATH=\"/run/wrappers/bin:$HOME/.local/state/nami/profile/bin:/nami/profiles/default/bin:/nami/bin:/run/current-system/sw/bin:/run/current-system/sw/sbin:$HOME/.local/bin\"\n";
         profile += "export XDG_DATA_DIRS=\"$HOME/.local/state/nami/profile/share:/nami/profiles/default/share:$XDG_DATA_DIRS\"\n";
         profile += "if [ -r \"$HOME/.config/nami/env.sh\" ]; then . \"$HOME/.config/nami/env.sh\"; fi\n";
         profile += "for f in /etc/profile.d/*.sh; do [ -r \"$f\" ] && . \"$f\"; done; unset f\n";

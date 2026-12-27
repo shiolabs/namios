@@ -121,6 +121,27 @@ pub fn run() {
     });
 }
 
+/// A password that expired, and the new one once it's been typed.
+struct Renewal {
+    login: String,
+    old: String,
+    new: Option<String>,
+}
+
+/// `nami new-password`, as root through nami's daemon. Err: why not, in words.
+fn renew(login: &str, old: &str, new: &str) -> Result<(), String> {
+    let said = serde_json::json!({ "login": login, "password": old, "new": new });
+    let out = crate::bounded::told(std::process::Command::new("/nami/bin/nami").arg("new-password"), &format!("{said}\n"), Duration::from_secs(60)).ok_or("Couldn't change the password. Try again.")?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let no = String::from_utf8_lossy(&out.stderr);
+    eprintln!("nami-greeter: the password wasn't changed: {}", no.trim());
+    // ("error: You must choose a longer password": PAM's own words.)
+    let why = no.lines().find_map(|l| l.split_once("You must ").map(|(_, rest)| format!("You must {}.", rest.trim().trim_end_matches('.'))));
+    Err(why.unwrap_or_else(|| "That password can't be used. Choose another.".into()))
+}
+
 pub struct Greeter {
     pub about: Option<About>,
     /// None shows the user list.
@@ -132,6 +153,8 @@ pub struct Greeter {
     failed: Option<Option<String>>,
     tries: u32,
     shook: Option<Instant>,
+    /// The password expired: the field asks for a new one, twice.
+    renewal: Option<Renewal>,
     pub status: Status,
     copied: HashMap<String, Copied>,
     pub password: Entity<TextInput>,
@@ -144,6 +167,8 @@ pub struct Greeter {
     /// Fades back to the boot screen the session starts from (niri's hold-at-start).
     leaving: Option<Instant>,
 }
+
+const EXPIRED: &str = "Your password has expired. Choose a new one.";
 
 const LEAVING: Duration = Duration::from_millis(250);
 
@@ -161,7 +186,7 @@ impl Greeter {
             cx.notify();
         })
         .detach();
-        Greeter { about: None, person: None, at: 0, session: 0, busy: false, failed: None, tries: 0, shook: None, status: Status::default(), copied: HashMap::new(), password, list: cx.focus_handle(), setup: None, name: None, changed: Instant::now(), known_at: None, leaving: None }
+        Greeter { about: None, person: None, at: 0, session: 0, busy: false, failed: None, tries: 0, shook: None, renewal: None, status: Status::default(), copied: HashMap::new(), password, list: cx.focus_handle(), setup: None, name: None, changed: Instant::now(), known_at: None, leaving: None }
     }
 
     /// `about` is None when about.sh didn't finish successfully.
@@ -243,6 +268,7 @@ impl Greeter {
         self.person = Some(person);
         self.at = person;
         self.failed = None;
+        self.renewal = None;
         self.tries = 0;
         self.pick_session(person);
         self.password.update(cx, |i, cx| i.set(cx, ""));
@@ -257,6 +283,7 @@ impl Greeter {
         }
         self.person = None;
         self.failed = None;
+        self.renewal = None;
         self.password.update(cx, |i, cx| i.set(cx, ""));
         window.focus(&self.list, cx);
         self.changed = Instant::now();
@@ -279,13 +306,66 @@ impl Greeter {
             return;
         }
         let desktop = self.about.as_ref().and_then(|a| a.desktops.get(self.session).cloned());
+        if self.renewal.is_some() {
+            return self.new_password(typed, desktop, cx);
+        }
         self.log_in_as(login, typed, desktop, cx);
+    }
+
+    /// The new password, then the same again; then it's theirs, and they're logged in with it.
+    fn new_password(&mut self, typed: String, desktop: Option<super::Desktop>, cx: &mut Context<Self>) {
+        let Some(r) = self.renewal.as_mut() else { return };
+        self.password.update(cx, |i, cx| i.set(cx, ""));
+        self.failed = None;
+        let no = match r.new.take() {
+            None if typed == r.old => Some("That's the password that expired. Choose another."),
+            None => {
+                r.new = Some(typed);
+                return cx.notify();
+            }
+            Some(new) if new != typed => Some("The passwords don't match. Choose the new one again."),
+            Some(_) => None,
+        };
+        if let Some(why) = no {
+            self.failed = Some(Some(why.into()));
+            return cx.notify();
+        }
+        self.busy = true;
+        cx.notify();
+        let (login, old) = (r.login.clone(), r.old.clone());
+        cx.spawn(async move |this, cx| {
+            let (who, new) = (login.clone(), typed.clone());
+            let went = crate::bounded::apart(move || renew(&who, &old, &new)).await.unwrap_or_else(|| Err("Couldn't change the password. Try again.".into()));
+            let _ = this.update(cx, |g, cx| match went {
+                Ok(()) => {
+                    g.renewal = None;
+                    g.log_in_as(login, typed, desktop, cx);
+                }
+                Err(why) => {
+                    g.busy = false;
+                    g.failed = Some(Some(why));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What the password field asks for.
+    fn asks_for(&self) -> &'static str {
+        match (&self.renewal, self.busy) {
+            (_, true) => "Logging in…",
+            (None, _) => "Password",
+            (Some(Renewal { new: None, .. }), _) => "New password",
+            (Some(_), _) => "New password again",
+        }
     }
 
     pub fn log_in_as(&mut self, login: String, password: String, desktop: Option<super::Desktop>, cx: &mut Context<Self>) {
         self.busy = true;
         self.failed = None;
         cx.notify();
+        let typed = (login.clone(), password.clone());
         cx.spawn(async move |this, cx| {
             let went = crate::bounded::apart(move || {
                 let mut greetd = Greetd::connect()?;
@@ -310,11 +390,17 @@ impl Greeter {
                     })
                     .detach();
                 }
+                Err(Refused::Expired) => {
+                    g.busy = false;
+                    g.renewal = Some(Renewal { login: typed.0, old: typed.1, new: None });
+                    g.password.update(cx, |i, cx| i.set(cx, ""));
+                    cx.notify();
+                }
                 Err(why) => {
                     g.busy = false;
                     g.tries += 1;
                     g.failed = Some(match why {
-                        Refused::Wrong => None,
+                        Refused::Wrong | Refused::Expired => None,
                         Refused::Broken(why) => {
                             eprintln!("nami-greeter: couldn't log in: {why}");
                             Some("Couldn't log in. Try again, or restart the computer.".into())
@@ -358,6 +444,12 @@ impl Greeter {
             ("right" | "down", None) if self.list.is_focused(window) => self.at = (self.at + 1).min(n.saturating_sub(1)),
             ("enter", None) if self.list.is_focused(window) => self.pick(self.at, window, cx),
             ("enter", Some(_)) if self.password.focus_handle(cx).is_focused(window) => self.log_in(cx),
+            // Back to the password there is; the one after goes to the list.
+            ("escape", Some(_)) if self.renewal.is_some() && !self.busy => {
+                self.renewal = None;
+                self.failed = None;
+                self.password.update(cx, |i, cx| i.set(cx, ""));
+            }
             ("escape", Some(_)) => self.unpick(window, cx),
             _ => return,
         }
@@ -386,7 +478,7 @@ impl Greeter {
             Some(Some(_)) => "broken",
         };
         let revealed = self.password.read(cx).revealed();
-        format!("face={face}\nperson={who}\nat={at}\nsession={session}\nbusy={}\nfailed={failed}\ntries={}\nrevealed={revealed}\n", self.busy, self.tries)
+        format!("face={face}\nperson={who}\nat={at}\nsession={session}\nbusy={}\nfailed={failed}\ntries={}\nrevealed={revealed}\nasks={}\n", self.busy, self.tries, self.asks_for())
     }
 }
 
@@ -534,12 +626,13 @@ impl Screen {
                 (Some(Some(why)), _) => why.clone(),
                 (Some(None), _) => "Incorrect name or password. Try again.".into(),
                 (None, true) => "Caps Lock is on.".into(),
+                (None, false) if g.renewal.is_some() => EXPIRED.into(),
                 (None, false) => String::new(),
             };
             let to_password = g.password.focus_handle(cx);
             let named = face::password_pill(&name, name.focus_handle(cx).contains_focused(window, cx), false, g.busy, "Name", "Next", None, tone, move |window, cx| window.focus(&to_password, cx), cx);
             let me = self.greeter.clone();
-            let pill = face::password_pill(&g.password, password.contains_focused(window, cx), caps, g.busy, if g.busy { "Logging in…" } else { "Password" }, "Log In", shake, tone, move |_, cx| me.update(cx, |g, cx| g.log_in(cx)), cx);
+            let pill = face::password_pill(&g.password, password.contains_focused(window, cx), caps, g.busy, g.asks_for(), "Log In", shake, tone, move |_, cx| me.update(cx, |g, cx| g.log_in(cx)), cx);
             return place(div(), 0.16).w_full().child(named).child(div().h(px(10.))).child(pill).child(div().h(px(12.))).child(face::under(&said, g.failed.is_some(), None, tone));
         }
         let Some(who) = g.who().cloned() else {
@@ -588,11 +681,12 @@ impl Screen {
             (Some(None), true) => "Incorrect password. Caps Lock is on.".into(),
             (Some(None), false) => "Incorrect password. Try again.".into(),
             (None, true) => "Caps Lock is on.".into(),
+            (None, false) if g.renewal.is_some() => EXPIRED.into(),
             (None, false) => String::new(),
         };
         let hint = (g.tries >= 3 && !who.hint.is_empty()).then_some(who.hint.as_str());
         let me = self.greeter.clone();
-        let pill = face::password_pill(&g.password, focused, caps, g.busy, if g.busy { "Logging in…" } else { "Password" }, "Log In", shake, tone, move |_, cx| me.update(cx, |g, cx| g.log_in(cx)), cx);
+        let pill = face::password_pill(&g.password, focused, caps, g.busy, g.asks_for(), "Log In", shake, tone, move |_, cx| me.update(cx, |g, cx| g.log_in(cx)), cx);
         let desktops = g.about.as_ref().map(|a| a.desktops.clone()).unwrap_or_default();
         let session = g.session;
         let several = g.people().len() > 1;

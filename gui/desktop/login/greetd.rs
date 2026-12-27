@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 #[derive(Debug, PartialEq)]
 pub enum Refused {
     Wrong,
+    /// The right password, which has expired: greetd can't change it.
+    Expired,
     Broken(String),
 }
 
@@ -66,7 +68,7 @@ impl<S: Read + Write> Greetd<S> {
                     let wrong = said["error_type"] == "auth_error";
                     let why = said["description"].as_str().unwrap_or("greetd couldn't log them in").to_string();
                     let _ = self.ask(json!({ "type": "cancel_session" }));
-                    return Err(if wrong { Refused::Wrong } else { Refused::Broken(why) });
+                    return Err(if why.contains("NEW_AUTHTOK_REQD") { Refused::Expired } else if wrong { Refused::Wrong } else { Refused::Broken(why) });
                 }
             }
         }
@@ -150,6 +152,24 @@ mod tests {
         drop(g);
         let heard = heard.join().unwrap();
         assert_eq!(heard[2], json!({ "type": "cancel_session" }));
+    }
+
+    #[test]
+    fn an_expired_one_is_told_apart() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let greetd = std::thread::spawn(move || {
+            let mut s = theirs;
+            for answer in [json!({ "type": "error", "error_type": "auth_error", "description": "pam_acct_mgmt: NEW_AUTHTOK_REQD" }), json!({ "type": "success" })] {
+                let mut length = [0u8; 4];
+                s.read_exact(&mut length).unwrap();
+                s.read_exact(&mut vec![0u8; u32::from_ne_bytes(length) as usize]).unwrap();
+                let body = answer.to_string().into_bytes();
+                s.write_all(&(body.len() as u32).to_ne_bytes()).unwrap();
+                s.write_all(&body).unwrap();
+            }
+        });
+        assert_eq!(Greetd::over(ours).log_in("ada", "old"), Err(Refused::Expired));
+        greetd.join().unwrap();
     }
 
     #[test]

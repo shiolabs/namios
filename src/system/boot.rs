@@ -245,9 +245,23 @@ if [ -z "$live" ] && dev=$(findfs "${{luks:-$want}}" 2>/dev/null); then
     esac
   done
 fi
+# Lines of someone's own (another disk) stay: all but those for /, /boot and /efi. (crypttab is
+# theirs whole.)
+own=
+[ -n "$live" ] || own=$(sed -E -e '/^# nami(OS from its ISO| writes the lines for)/d' -e '\#^[[:space:]]*[^\#[:space:]][^[:space:]]*[[:space:]]+/(boot|efi)?/?[[:space:]]#d' /etc/fstab 2>/dev/null)
+# (A version from before this writes its own three alone, whenever it's started: without our line at
+# the top it's from one of those, and what it dropped comes back.)
+kept=/var/lib/nami/fstab
+if [ -z "$live" ]; then
+  if [ -s $kept ] && ! grep -q '^# nami writes the lines for' /etc/fstab 2>/dev/null; then
+    if [ -n "$own" ]; then own+=$'\n'$(grep -vxF -- "$own" $kept); else own=$(cat $kept); fi
+  fi
+  if [ -n "$own" ]; then printf '%s\n' "$own" > $kept; else rm -f $kept; fi
+fi
 if [ -n "$live" ]; then
   echo '# namiOS from its ISO: everything is in memory'
 else
+  echo '# nami writes the lines for /, /boot and /efi. Others are yours, and stay.'
   printf '%s / ext4 rw,noatime,x-systemd.growfs 0 1\n' "$want"
   if [ -n "$xbootldr" ] && [ -n "$esp" ]; then
     mkdir -p /efi
@@ -255,6 +269,7 @@ else
   else
     printf '%s /boot vfat umask=0077,nofail 0 2\n' "${{esp:-LABEL=ESP}}"
   fi
+  [ -z "$own" ] || printf '%s\n' "$own"
 fi > /etc/fstab.nami-new && mv -f /etc/fstab.nami-new /etc/fstab
 # The time zone, once (Settings changes it after). `auto`: found by itself, from where it is
 # (namios-timezone.service), UTC until then.

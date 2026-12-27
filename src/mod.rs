@@ -591,6 +591,11 @@ pub(crate) fn interpreter(path: &Path) -> Result<Option<String>> {
 
 pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
     let file = locate(root, arg)?;
+    // (Its file's `on` blocks are for the computer made.)
+    if let Some(arch) = flags.arch.as_deref() {
+        let processor = if crate::cross::system_of(arch)?.starts_with("aarch64") { "arm" } else { "x86" };
+        crate::lang::Facts { processor, ..crate::lang::Facts::here() }.everywhere();
+    }
     let mut config = crate::config::load(&file)?;
     let mut os = os_of(&file, &config)?;
     // `tools`: this computer's catalog, for what runs here (the image's tools); `index`: the

@@ -1,5 +1,9 @@
 <p align="center">
-  <a href="https://namios.dev/namios"><img src="docs/readme/hero.png" width="100%" alt="namiOS, alpha: immutable, declarative, agent-first Linux. A Linux distribution with an integrated desktop, built on nami."></a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/readme/logo-light.png">
+    <img src="docs/readme/logo-any.png" width="72" height="72" alt="namiOS">
+  </picture>
 </p>
 
 <p align="center">

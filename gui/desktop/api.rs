@@ -165,7 +165,7 @@ fn status(reply: UnixStream, cx: &mut App) {
 }
 
 fn volume(asked: &Value, reply: UnixStream, cx: &mut App) {
-    let percent = asked["percent"].as_u64().map(|p| p.min(100) as u32);
+    let percent = asked["percent"].as_u64().map(|p| p.min(u64::from(crate::sound::most())) as u32);
     let muted = match &asked["muted"] {
         Value::Bool(b) => Some(*b),
         Value::String(t) if t == "toggle" => Some(!controls::sound_level().muted),

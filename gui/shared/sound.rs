@@ -6,6 +6,40 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 static BALANCE: AtomicU32 = AtomicU32::new(0);
+/// The highest output volume, in percent.
+static MOST: AtomicU32 = AtomicU32::new(FULL);
+
+pub const FULL: u32 = 100;
+/// With `namios.sound.over-amplification`.
+pub const AMPLIFIED: u32 = 150;
+
+pub fn amplify(on: bool) {
+    MOST.store(if on { AMPLIFIED } else { FULL }, Ordering::Relaxed);
+}
+
+pub fn most() -> u32 {
+    MOST.load(Ordering::Relaxed)
+}
+
+/// Where `percent` is on a slider that ends at `most`: 0 to 100.
+pub fn along(percent: u32, most: u32) -> f32 {
+    percent.min(most) as f32 * 100. / most.max(1) as f32
+}
+
+/// The level at a place on that slider. Near 100% it is 100%, as that has to be easy to hit.
+pub fn percent_along(along: f32, most: u32) -> u32 {
+    let percent = (along.clamp(0., 100.) * most as f32 / 100.).round() as u32;
+    if most > FULL && percent.abs_diff(FULL) <= 2 { FULL } else { percent }
+}
+
+/// Blocking. Once over-amplification is off, nothing in the desktop could set a level above 100% again.
+pub fn back_to_full() {
+    let level = run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]).split_whitespace().nth(1).and_then(|v| v.parse::<f32>().ok());
+    if level.is_some_and(|l| l > 1.) {
+        run("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", "1.0"]);
+        keep();
+    }
+}
 
 pub const ALERTS: &[(&str, &str)] = &[("message", "Message"), ("bell", "Bell"), ("complete", "Done"), ("dialog-information", "Soft"), ("message-new-instant", "Chime"), ("dialog-warning", "Knock")];
 
@@ -414,6 +448,13 @@ pub fn loudness(peak: u16) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slider_to_150() {
+        assert_eq!((along(75, AMPLIFIED), along(150, AMPLIFIED), along(180, AMPLIFIED), along(40, FULL)), (50., 100., 100., 40.));
+        assert_eq!((percent_along(50., AMPLIFIED), percent_along(100., AMPLIFIED), percent_along(67., AMPLIFIED), percent_along(66., AMPLIFIED)), (75, 150, 100, 100));
+        assert_eq!((percent_along(98., FULL), percent_along(120., FULL), percent_along(-3., FULL)), (98, 100, 0));
+    }
 
     #[test]
     fn balance_quietens_the_other_side() {

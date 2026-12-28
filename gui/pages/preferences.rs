@@ -1429,10 +1429,15 @@ fn show_level(g: &mut Shell, target: &str, change: impl FnOnce(&mut u32, &mut bo
     }
 }
 
+/// Only the output goes above 100%, not apps or the microphone.
+fn most_of(target: &str) -> u32 {
+    if target == OUTPUT { crate::sound::most() } else { 100 }
+}
+
 fn nudge(g: &mut Shell, target: &str, by: i32, cx: &mut Context<Shell>) {
     let mut now = 0;
     show_level(g, target, |p, m| {
-        *p = (*p as i32 + by).clamp(0, 100) as u32;
+        *p = (*p as i32 + by).clamp(0, most_of(target) as i32) as u32;
         *m = false;
         now = *p;
     });
@@ -1441,7 +1446,7 @@ fn nudge(g: &mut Shell, target: &str, by: i32, cx: &mut Context<Shell>) {
 }
 
 fn slide_to(g: &mut Shell, target: &str, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Shell>) {
-    let percent = crate::ui::percent_in(bounds, x);
+    let percent = crate::sound::percent_along(crate::ui::percent_in(bounds, x) as f32, most_of(target));
     show_level(g, target, |p, m| (*p, *m) = (percent, false));
     set_level(target, percent);
     cx.notify();
@@ -1450,11 +1455,13 @@ fn slide_to(g: &mut Shell, target: &str, bounds: Bounds<Pixels>, x: Pixels, cx: 
 /// The glyph toggles mute; the track sets the level.
 fn level_control(target: &str, icon: (&'static str, &'static str), percent: u32, muted: bool, cx: &mut Context<Shell>) -> AnyElement {
     use crate::ui::{GLYPH_ROOM, TRACK};
-    let shown = if muted { 0 } else { percent.min(100) };
+    let most = most_of(target);
+    let shown = if muted { 0. } else { crate::sound::along(percent, most) };
+    let mark = (most > 100).then(|| crate::ui::knob_at(100. * 100. / most as f32)).filter(|m| (m - crate::ui::knob_at(shown)).abs() > TRACK / 2. + 2.);
     let shell = cx.entity();
     let (hooked, mute) = (target.to_string(), target.to_string());
     let (left, right) = (target.to_string(), target.to_string());
-    let bar = crate::ui::level(ElementId::Name(format!("level-{target}").into()), shown as f32)
+    let bar = crate::ui::level(ElementId::Name(format!("level-{target}").into()), shown)
         .stop(cx)
         .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
             let by = match e.keystroke.key.as_str() {
@@ -1465,6 +1472,7 @@ fn level_control(target: &str, icon: (&'static str, &'static str), percent: u32,
             nudge(this, if by < 0 { &left } else { &right }, by, cx);
             cx.stop_propagation();
         }))
+        .children(mark.map(crate::ui::level_mark))
         .child(canvas(|_, _, _| {}, move |bounds, _, window, _| {
             let (shell_down, target_down) = (shell.clone(), hooked.clone());
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
@@ -2480,6 +2488,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
         }
         Part::Sound => {
             crate::sound::want(super::sound::balance(g));
+            crate::sound::amplify(g.user["namios"]["sound"]["over-amplification"].as_bool().unwrap_or(false));
             let balance = super::sound::balance_control(g, cx);
             let meter = super::sound::level_meter(g);
             let mut extra = vec![(OUTPUT, row("Balance", "", balance, false)), (INPUT, row("Input level", "The microphone's current level.", meter, false))];

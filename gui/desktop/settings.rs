@@ -35,6 +35,8 @@ pub struct Bar {
     pub battery_percent: bool,
     /// Forced solid under Reduce transparency or high contrast.
     pub clear: bool,
+    /// Clear next to a window too.
+    pub always_clear: bool,
     pub live: Live,
 }
 
@@ -111,6 +113,8 @@ pub struct Settings {
     pub startup: Vec<String>,
     pub play_effects: bool,
     pub volume_feedback: bool,
+    /// The output volume goes to 150%.
+    pub over_amplification: bool,
     pub sound_effects: bool,
     pub alert: PathBuf,
     /// -1 full left, 1 full right.
@@ -847,6 +851,12 @@ mod tests {
         assert!(!clear("namios: { bar: { style: solid } }"));
         assert!(!clear("namios: { appearance: { reduce-transparency: true } }"));
         assert!(!clear("namios: { appearance: { theme: high-contrast }, bar: { style: clear } }"));
+        let always = |yaml: &str| of_text(yaml).map(|n| (n.bar.clear, n.bar.always_clear)).unwrap();
+        assert_eq!(always("namios: { bar: { style: always-clear } }"), (true, true));
+        assert_eq!(always("namios: { bar: { style: clear } }"), (true, false));
+        assert_eq!(always("namios: { appearance: { reduce-transparency: true }, bar: { style: always-clear } }"), (false, false));
+        assert_eq!(always("namios: { appearance: { theme: high-contrast }, bar: { style: always-clear } }"), (false, false));
+        assert!(!kdl("bar: { style: always-clear }").contains("nami-desktop:bar$"));
         assert!(kdl("bar: { style: solid }").contains("nami-desktop:bar$"));
         assert!(!kdl("bar: { style: clear }").contains("nami-desktop:bar$"));
     }
@@ -1016,6 +1026,7 @@ fn from_file(top: &Value) -> Settings {
             clipboard: shown("clipboard"),
             battery_percent: shown("battery-percent"),
             clear: bar_clear(nami),
+            always_clear: bar_clear(nami) && bar["style"].as_str() == Some("always-clear"),
             live: {
                 let live = &bar["live"];
                 let shown = |key: &str| live[key].as_bool().unwrap_or(true);
@@ -1071,6 +1082,7 @@ fn from_file(top: &Value) -> Settings {
         startup: nami["startup"].as_sequence().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect(),
         play_effects: nami["sound"]["play-effects"].as_bool().unwrap_or(true),
         volume_feedback: nami["sound"]["volume-feedback"].as_bool().unwrap_or(true),
+        over_amplification: nami["sound"]["over-amplification"].as_bool().unwrap_or(false),
         sound_effects: nami["sound"]["effects"].as_bool().unwrap_or(false),
         alert: crate::sound::alert_sound(nami["sound"]["alert"].as_str()),
         balance: nami["sound"]["balance"].as_f64().map_or(0., |b| b.clamp(-1., 1.) as f32),

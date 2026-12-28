@@ -853,6 +853,13 @@ fn apply(settings_now: &Entity<settings::Settings>, now: settings::Settings, fir
     running::follow(&now);
     // Kept applied as the volume changes later.
     sound::want(now.balance);
+    sound::amplify(now.over_amplification);
+    if !first && had.over_amplification && !now.over_amplification {
+        std::thread::spawn(|| {
+            sound::back_to_full();
+            system::sound_changed();
+        });
+    }
     if (first && now.balance != 0.) || had.balance != now.balance {
         let balance = now.balance;
         std::thread::spawn(move || sound::apply(balance));

@@ -174,11 +174,12 @@ pub fn address_said(bytes: [u8; 6]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
 }
 
-/// Capped at 100%.
+/// Capped at 100%, or 150% with over-amplification.
 pub fn change_sound(by: i32) {
     let step = format!("{}%{}", by.abs(), if by > 0 { "+" } else { "-" });
+    let most = format!("{:.1}", crate::sound::most() as f32 / 100.);
     std::thread::spawn(move || {
-        bounded::output(std::process::Command::new("wpctl").args(["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", &step]), std::time::Duration::from_secs(2));
+        bounded::output(std::process::Command::new("wpctl").args(["set-volume", "-l", &most, "@DEFAULT_AUDIO_SINK@", &step]), std::time::Duration::from_secs(2));
         crate::sound::keep();
         sound_changed();
     });

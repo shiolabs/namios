@@ -1,6 +1,7 @@
 //! The top bar on each screen: nami mark, workspaces, frontmost app, clock, meters and status items.
 //! Clear style: each part and item picks light or dark text from the wallpaper under it, with
-//! the least shade that reaches WCAG contrast; it fades to solid while a window touches the bar.
+//! the least shade that reaches WCAG contrast; it fades to solid while a window touches the bar,
+//! unless it's always clear.
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::prelude::*;
@@ -447,7 +448,7 @@ impl Render for Bar {
         if !self.output.is_empty() {
             crate::screen::note(&self.output, self.screen);
         }
-        let up = !self.output.is_empty() && self.state.read(cx).up_to_bar(&self.output, (f64::from(self.screen.0), f64::from(self.screen.1)));
+        let up = !shown.always_clear && !self.output.is_empty() && self.state.read(cx).up_to_bar(&self.output, (f64::from(self.screen.0), f64::from(self.screen.1)));
         let words = [true, false].map(|dark| {
             let _as_if = crate::look::color::as_if_dark(dark);
             luminance(color::text())

@@ -183,7 +183,7 @@ fn picture(art: Art, value: &str, w: f32, h: f32) -> Div {
             screen(ink, w, h).child(corner(window(ink, g, g, half, h - 2. * g), true)).child(corner(window(ink, 2. * g + half, g, half, h - 2. * g), false))
         }
         Art::Bar => {
-            let clear = value == "clear";
+            let clear = value != "solid";
             let wall = div().relative().w(px(w)).h(px(h)).rounded(px(crate::look::shape::ROW)).overflow_hidden().bg(gpui::linear_gradient(180., gpui::linear_color_stop(rgb(0x7d93b8), 0.), gpui::linear_color_stop(rgb(0x2a3650), 1.)));
             let (words, ground) = if clear { (0xffffff, None) } else { (color::text(), Some(color::panel())) };
             let item = |x: f32, w: f32| at(x, 4., w, 3.).rounded(px(1.5)).bg(rgb(words));
@@ -194,7 +194,8 @@ fn picture(art: Art, value: &str, w: f32, h: f32) -> Div {
                 .child(item(w - 26., 4.))
                 .child(item(w - 19., 4.))
                 .child(item(w - 12., 7.))
-                .child(window(ink, 14., 20., 50., 40.))
+                // Always clear: with a window right under it.
+                .child(if value == "always-clear" { window(ink, 4., 13., w - 8., h - 17.) } else { window(ink, 14., 20., 50., 40.) })
         }
     }
 }

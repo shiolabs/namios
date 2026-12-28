@@ -184,7 +184,7 @@ pub fn centre(face: &Face) -> Option<AnyElement> {
             Face::Level(l) => row
                 .child(icon(l.icon))
                 .child(div().max_w(px(180.)).truncate().child(l.name.clone()))
-                .child(div().ml(px(3.)).w(px(112.)).flex().child(crate::osd::track("island-level", l.percent.min(100) as f32 / 100., l.muted, l.kind == crate::osd::Kind::Sound, 4., 1.))),
+                .child(div().ml(px(3.)).w(px(112.)).flex().child(crate::osd::track("island-level", l.along(), l.muted, l.kind, crate::osd::On::Bar, 4., 1.))),
             Face::Note { app, summary, picture: p } => row
                 .child(match p {
                     Some(p) => picture(p, 18.),

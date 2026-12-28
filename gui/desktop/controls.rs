@@ -1109,6 +1109,11 @@ impl Slider {
         }
     }
 
+    /// What its end stands for, in percent.
+    fn most(self) -> u32 {
+        if self == Slider::Sound { crate::sound::most() } else { 100 }
+    }
+
     /// 1% for backlights (0 can turn the screen black); 0 for monitors.
     fn floor(self, now: &Now) -> u32 {
         match self {
@@ -1345,15 +1350,20 @@ impl Controls {
         }
     }
 
+    /// Its level as a place on the slider, 0 to 100.
+    fn along(&self, slider: Slider) -> f32 {
+        crate::sound::along(self.level(slider), slider.most())
+    }
+
     fn drawn_at(&self, slider: Slider) -> f32 {
-        self.shown.iter().find(|s| s.0 == slider).map_or(self.level(slider) as f32, |s| s.1.now)
+        self.shown.iter().find(|s| s.0 == slider).map_or(self.along(slider), |s| s.1.now)
     }
 
     fn spring_of(&mut self, slider: Slider) -> &mut (Slider, crate::motion::Sprung, bool) {
         let at = match self.shown.iter().position(|s| s.0 == slider) {
             Some(at) => at,
             None => {
-                let level = self.level(slider) as f32;
+                let level = self.along(slider);
                 self.shown.push((slider, crate::motion::Sprung::at(level), false));
                 self.shown.len() - 1
             }
@@ -1421,7 +1431,7 @@ impl Controls {
         let raw = end / width.max(1.) * 100.;
         self.spring_of(slider).1.hold(crate::motion::banded(raw, 0., 100., 25.));
         // The screen never goes fully dark.
-        let percent = (raw.clamp(0., 100.).round() as u32).max(slider.floor(&self.now));
+        let percent = crate::sound::percent_along(raw, slider.most()).max(slider.floor(&self.now));
         if percent != self.level(slider) {
             self.set_level(slider, percent, cx);
         } else {
@@ -1460,7 +1470,7 @@ impl Controls {
             self.spring_of(slider);
         }
         let dragged = self.dragging.as_ref().map(|(s, _)| *s);
-        let levels: Vec<f32> = self.shown.iter().map(|s| self.level(s.0) as f32).collect();
+        let levels: Vec<f32> = self.shown.iter().map(|s| self.along(s.0)).collect();
         for ((slider, shown, springy), level) in self.shown.iter_mut().zip(levels) {
             if dragged == Some(*slider) {
                 continue;
@@ -1549,7 +1559,7 @@ impl Controls {
         let floor = slider.floor(&self.now);
         match event.keystroke.key.as_str() {
             "left" => self.set_level(slider, now.saturating_sub(5).max(floor), cx),
-            "right" => self.set_level(slider, (now + 5).min(100), cx),
+            "right" => self.set_level(slider, (now + 5).min(slider.most()), cx),
             _ => return,
         }
         if slider == Slider::Warmth {
@@ -1568,7 +1578,7 @@ impl Controls {
             self.scrolled -= 40. * self.scrolled.signum();
         }
         if percent != at {
-            self.set_level(slider, (percent.clamp(slider.floor(&self.now) as i32, 100)) as u32, cx);
+            self.set_level(slider, (percent.clamp(slider.floor(&self.now) as i32, slider.most() as i32)) as u32, cx);
             if slider == Slider::Warmth {
                 self.keep_warmth();
             }
@@ -1632,6 +1642,8 @@ impl Controls {
                     // gpui clips to the track's box, not its rounded ends.
                     .child(div().h_full().w(px(fill)).rounded_full().bg(rgb(fill_color))),
             )
+            // Where 100% is, under the knob.
+            .when(slider.most() > 100, |el| el.child(crate::ui::level_mark(GLYPH_ROOM + TRACK / 2. + self.track().1 * 100. / slider.most() as f32)))
             // A sibling, not a child, so its shadow isn't clipped.
             .child(div().absolute().top_0().left(px(knob)).size(px(TRACK)).rounded_full().bg(rgb(color::level_knob())).shadow(crate::look::knob_shadow()))
             .child(icon_part)

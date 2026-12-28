@@ -44,6 +44,11 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// How much of its track is filled, 0 to 1.
+    pub fn along(&self) -> f32 {
+        crate::sound::along(self.percent, if self.kind == Kind::Sound { crate::sound::most() } else { 100 }) / 100.
+    }
+
     pub fn said(&self) -> String {
         let what = match self.kind {
             Kind::Sound => "Volume",
@@ -169,7 +174,7 @@ pub fn press(what: &str, cx: &mut App) {
     };
     let press = match words.as_slice() {
         ["show", kind, percent, rest @ ..] => match (kind_of(kind), percent.parse::<u32>()) {
-            (Some(kind), Ok(p)) => Press::Preview(kind, p.min(100), rest.first() == Some(&"muted")),
+            (Some(kind), Ok(p)) => Press::Preview(kind, p.min(if kind == Kind::Sound { crate::sound::most() } else { 100 }), rest.first() == Some(&"muted")),
             _ => return,
         },
         [kind, how, ..] => match (kind_of(kind), *how) {
@@ -232,8 +237,9 @@ fn apply(presses: &[Press], island: bool) -> Done {
             Press::Step { kind: Kind::Sound, up, steps } => {
                 let Some((level, muted)) = sound.or_else(sound_now) else { continue };
                 sound_from.get_or_insert((level, muted));
-                // Above 100% (set elsewhere), up leaves the level unchanged.
-                let to = if up && level > 1. { level } else { levels::step(level, up, steps) };
+                // Above the most (set elsewhere), up leaves the level unchanged.
+                let most = crate::sound::most() as f32 / 100.;
+                let to = if up && level > most { level } else { levels::step_to(level, up, steps, most) };
                 sound = Some((to, muted && !up));
                 popped = true;
             }
@@ -245,7 +251,7 @@ fn apply(presses: &[Press], island: bool) -> Done {
             Press::SetSound { percent, muted } => {
                 let Some((level, was)) = sound.or_else(sound_now) else { continue };
                 sound_from.get_or_insert((level, was));
-                let level = percent.map_or(level, |p| p.min(100) as f32 / 100.);
+                let level = percent.map_or(level, |p| p.min(crate::sound::most()) as f32 / 100.);
                 sound = Some((level, muted.unwrap_or(if percent.is_some() { false } else { was })));
                 popped = false;
             }
@@ -280,7 +286,7 @@ fn apply(presses: &[Press], island: bool) -> Done {
         }
         crate::sound::keep();
         crate::system::sound_changed();
-        let percent = levels::percent(level);
+        let percent = (level.max(0.) * 100.).round() as u32;
         let name = crate::sound::default_output_name().unwrap_or_else(|| "Sound".into());
         done.shown = Some(Shown { kind: Kind::Sound, icon: levels::sound_glyph(percent, muted), name, percent, muted });
         done.pop = popped && !muted;
@@ -370,12 +376,27 @@ fn note(shown: &Shown, island: bool) {
     let _ = std::fs::write(std::path::Path::new(&dir).join("nami-desktop-level"), said);
 }
 
+/// A track's colours.
+#[derive(Clone, Copy, PartialEq)]
+pub enum On {
+    /// The accent, or grey for brightness.
+    Panel,
+    /// The menu bar's text colour: there's no panel between the level and the wallpaper.
+    Bar,
+}
+
 /// One segment per step, `level` 0..1, spring-animated.
-pub fn track(id: &'static str, level: f32, muted: bool, accent: bool, height: f32, gap: f32) -> AnyElement {
-    let fill = if accent { color::accent_fill() } else { color::level_fill() };
-    let fill = if muted { gpui::rgba((fill << 8) | 0x4d) } else { rgb(fill) };
-    let empty = color::level_track();
-    let steps = levels::STEPS as usize;
+pub fn track(id: &'static str, level: f32, muted: bool, kind: Kind, on: On, height: f32, gap: f32) -> AnyElement {
+    let sound = kind == Kind::Sound;
+    let fill = match on {
+        On::Bar => color::text(),
+        On::Panel if sound => color::accent_fill(),
+        On::Panel => color::level_fill(),
+    };
+    let empty: gpui::Hsla = if on == On::Bar { gpui::rgba((fill << 8) | 0x38).into() } else { color::level_track().into() };
+    let fill = if muted { gpui::rgba((fill << 8) | if on == On::Bar { 0x80 } else { 0x4d }) } else { rgb(fill) };
+    // One for each press of the key.
+    let steps = (if sound { levels::STEPS * crate::sound::most() / 100 } else { levels::STEPS }) as usize;
     div()
         .flex_1()
         .h(px(height))
@@ -398,7 +419,7 @@ pub fn track(id: &'static str, level: f32, muted: bool, accent: bool, height: f3
 
 impl Render for Level {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let level = self.shown.percent.min(100) as f32 / 100.;
+        let level = self.shown.along();
         // Solid, the surface takes no pointer input at all.
         if !surface::glass(cx) {
             window.set_input_region(Some(&[]));
@@ -421,7 +442,7 @@ impl Render for Level {
                     .flex_col()
                     .gap(px(6.))
                     .child(div().h(px(17.)).line_height(px(17.)).text_size(px(crate::look::text::META)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::text())).truncate().child(self.shown.name.clone()))
-                    .child(div().flex().child(track("level-fill", level, self.shown.muted, self.shown.kind == Kind::Sound, 6., 1.))),
+                    .child(div().flex().child(track("level-fill", level, self.shown.muted, self.shown.kind, On::Panel, 6., 1.))),
             );
         // A press during fade-out reverses it with its current velocity.
         let settle = if crate::motion::reduced() { 0. } else { SETTLE };

@@ -19,6 +19,19 @@ pub enum Mod {
     Alt,
 }
 
+impl Mod {
+    /// As niri writes them, or as a person types them ("cmd", "option").
+    fn named(word: &str) -> Option<Mod> {
+        match word.trim().to_lowercase().as_str() {
+            "super" | "mod" | "win" | "logo" | "meta" | "cmd" | "command" => Some(Mod::Super),
+            "ctrl" | "control" => Some(Mod::Ctrl),
+            "shift" => Some(Mod::Shift),
+            "alt" | "option" => Some(Mod::Alt),
+            _ => None,
+        }
+    }
+}
+
 impl Mods {
     pub const NONE: Mods = Mods { super_: false, ctrl: false, shift: false, alt: false };
 
@@ -30,12 +43,12 @@ impl Mods {
             if after.is_empty() {
                 break;
             }
-            match first.trim() {
-                "Super" | "Mod" | "Win" | "Logo" => mods.super_ = true,
-                "Ctrl" | "Control" => mods.ctrl = true,
-                "Shift" => mods.shift = true,
-                "Alt" => mods.alt = true,
-                _ => break,
+            match Mod::named(first) {
+                Some(Mod::Super) => mods.super_ = true,
+                Some(Mod::Ctrl) => mods.ctrl = true,
+                Some(Mod::Shift) => mods.shift = true,
+                Some(Mod::Alt) => mods.alt = true,
+                None => break,
             }
             rest = after;
         }
@@ -172,6 +185,20 @@ impl Entry {
     pub fn on(&self, bind_name: &str) -> bool {
         same_key(&self.key, bind_name)
     }
+
+    /// (A bind niri put on a key of this layout has that key's character: `:`, not `colon`.)
+    pub fn on_face(&self, face: &Face) -> bool {
+        self.on(&face.bind) || face.label == self.key
+    }
+
+    /// Whether it's what opens this overlay; and as a list?
+    pub fn opens(&self) -> Option<bool> {
+        match self.long.as_str() {
+            "Show Keyboard Shortcuts" => Some(false),
+            "Show Keyboard Shortcuts as a list" => Some(true),
+            _ => None,
+        }
+    }
 }
 
 /// Ignores case, spaces and underscores.
@@ -295,6 +322,7 @@ fn spawned(command: &[String]) -> Option<(String, String, Kind)> {
         ("nami-desktop", ["processes"]) => words("Monitor", "Open System Monitor", Apps),
         ("nami-desktop", ["lock"]) => words("Lock", "Lock Screen", System),
         ("nami-desktop", ["keys"]) => words("Shortcuts", "Show Keyboard Shortcuts", System),
+        ("nami-desktop", ["keys", "list"]) => words("Shortcut List", "Show Keyboard Shortcuts as a list", System),
         ("nami-desktop", ["screen-reader"]) => words("Screen Reader", "Turn the screen reader on or off", System),
         ("nami-desktop", ["capture"]) => words("Capture", "Screenshot and recording options", Screenshots),
         ("nami-desktop", ["record"]) => words("Record", "Start or stop screen recording", Screenshots),
@@ -305,6 +333,9 @@ fn spawned(command: &[String]) -> Option<(String, String, Kind)> {
         ("nami-desktop", ["sound", "up"]) => words("Louder", "Turn the volume up", System),
         ("nami-desktop", ["sound", "down"]) => words("Quieter", "Turn the volume down", System),
         ("nami-desktop", ["sound", "mute"]) => words("Mute", "Mute or unmute", System),
+        ("nami-desktop", ["keyboard", "up"]) => words("Keys Brighter", "Make the keyboard light brighter", System),
+        ("nami-desktop", ["keyboard", "down"]) => words("Keys Dimmer", "Make the keyboard light dimmer", System),
+        ("nami-desktop", ["keyboard", "toggle"]) => words("Key Light", "Turn the keyboard light on or off", System),
         ("nami-desktop", ["brightness", "up"]) => words("Brighter", "Make the display brighter", System),
         ("nami-desktop", ["brightness", "down"]) => words("Dimmer", "Make the display dimmer", System),
         ("screens", ["pick"]) => words("Display Mode", "Choose how a second display is used", System),
@@ -581,6 +612,28 @@ pub fn entries(binds: &[crate::shortcuts::Bound], mac: bool) -> Vec<Entry> {
     all
 }
 
+/// Leaves out what no key of this layout does. niri's own binds say their key there; one still on
+/// a symbol no key has alone got none (`]` on German). An app's own has `+` for `=`.
+pub fn on_faces(entries: &mut Vec<Entry>, faces: &[Face]) {
+    if faces.is_empty() {
+        return;
+    }
+    let has = |key: &str| faces.iter().any(|f| same_key(&f.bind, key) || f.label == key);
+    // (Arabic's digits are found by the Latin ones of the layout beside it.)
+    let own_digits = faces.iter().any(|f| f.label.chars().all(|c| c.is_numeric() && !c.is_ascii() && !"½¼¾¹²³".contains(c)) && !f.label.is_empty());
+    entries.retain_mut(|e| {
+        let symbol = e.key.chars().count() == 1 && e.key.chars().all(|c| c.is_ascii_punctuation() || (c.is_ascii_digit() && !own_digits));
+        if !symbol || has(&e.key) {
+            return true;
+        }
+        let plus = e.kind == Kind::InApps && e.key == "=" && has("+");
+        if plus {
+            e.key = "+".into();
+        }
+        plus
+    });
+}
+
 pub fn layers(entries: &[Entry]) -> Vec<(Mods, usize)> {
     let mut out: Vec<(Mods, usize)> = Vec::new();
     for e in entries {
@@ -597,6 +650,59 @@ pub fn matches(entry: &Entry, query: &str) -> bool {
     let hay = format!("{} {} {} {}", entry.short, entry.long, entry.kind.name(), entry.combo()).to_lowercase();
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     !words.is_empty() && words.iter().all(|w| hay.contains(w.as_str()))
+}
+
+/// A line of the list: an action, and every combination that does it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub kind: Kind,
+    pub long: String,
+    pub combos: Vec<String>,
+    pub run: Option<Value>,
+}
+
+/// "super+shift+4" or "super shift 4"; `None` without a modifier and a key.
+fn combo_in(query: &str) -> Option<(Mods, String)> {
+    let query = if query.contains('+') { query.to_string() } else { query.split_whitespace().collect::<Vec<_>>().join("+") };
+    let (mods, key) = Mods::parse(&query);
+    let whole = !key.is_empty() && (key == "+" || !key.ends_with('+'));
+    (whole && !mods.is_empty()).then_some((mods, key))
+}
+
+/// The list, by category. A whole combination finds only what it does; `pressed`: it was pressed,
+/// not typed, so nothing that merely contains it is found either.
+pub fn rows(entries: &[Entry], query: &str, pressed: bool) -> Vec<Row> {
+    let mut seen: Vec<(Mods, String)> = Vec::new();
+    // niri's own come first in `entries`, and get the key.
+    let entries: Vec<&Entry> = entries
+        .iter()
+        .filter(|e| {
+            let combo = (e.mods, e.key.to_lowercase());
+            let first = !seen.contains(&combo);
+            seen.push(combo);
+            first
+        })
+        .collect();
+    let exact: Vec<&Entry> = combo_in(query).map(|(mods, key)| entries.iter().copied().filter(|e| e.mods == mods && (e.on(&key) || same_key(&key_said(&e.key), &key))).collect()).unwrap_or_default();
+    let found = if !exact.is_empty() {
+        exact
+    } else if query.is_empty() {
+        entries
+    } else if pressed {
+        Vec::new()
+    } else {
+        entries.into_iter().filter(|e| matches(e, query)).collect()
+    };
+    let mut rows: Vec<Row> = Vec::new();
+    for kind in Kind::ALL {
+        for e in found.iter().filter(|e| e.kind == kind) {
+            match rows.iter_mut().find(|r| r.kind == kind && r.long == e.long && r.run == e.run) {
+                Some(row) => row.combos.push(e.combo()),
+                None => rows.push(Row { kind, long: e.long.clone(), combos: vec![e.combo()], run: e.run.clone() }),
+            }
+        }
+    }
+    rows
 }
 
 /// Most matches wins, desktop bindings first, ties to `now`.
@@ -754,26 +860,34 @@ fn us(code: u32) -> Option<(&'static str, &'static str)> {
     })
 }
 
+fn us_shifted(text: &str) -> &'static str {
+    const PAIRS: [(&str, &str); 21] = [("1", "!"), ("2", "@"), ("3", "#"), ("4", "$"), ("5", "%"), ("6", "^"), ("7", "&"), ("8", "*"), ("9", "("), ("0", ")"), ("-", "_"), ("=", "+"), ("[", "{"), ("]", "}"), (";", ":"), ("'", "\""), ("`", "~"), ("\\", "|"), (",", "<"), (".", ">"), ("/", "?")];
+    PAIRS.iter().find(|(t, _)| *t == text).map_or("", |(_, s)| s)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Said {
     pub code: u32,
     pub name: String,
     pub text: String,
+    /// With Shift: the text, and the keysym's name.
+    pub shifted: [String; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
     pub label: String,
     pub bind: String,
+    pub shifted: [String; 2],
     pub modifier: Option<Mod>,
 }
 
 pub fn face(code: u32, said: &[Said]) -> Option<Face> {
-    let (name, text) = match said.iter().find(|s| s.code == code) {
-        Some(s) => (s.name.clone(), s.text.clone()),
+    let (name, text, shifted) = match said.iter().find(|s| s.code == code) {
+        Some(s) => (s.name.clone(), s.text.clone(), s.shifted.clone()),
         None => {
             let (n, t) = us(code)?;
-            (n.to_string(), t.to_string())
+            (n.to_string(), t.to_string(), [us_shifted(t).to_string(), String::new()])
         }
     };
     let modifier = match name.as_str() {
@@ -807,15 +921,7 @@ pub fn face(code: u32, said: &[Said]) -> Option<Face> {
         "Insert" => Some("Ins"),
         "Delete" => Some("Delete"),
         "Print" => Some("PrtSc"),
-        "dead_grave" => Some("`"),
-        "dead_acute" => Some("´"),
-        "dead_circumflex" => Some("^"),
-        "dead_tilde" => Some("~"),
-        "dead_diaeresis" => Some("¨"),
-        "dead_cedilla" => Some("¸"),
-        "dead_caron" => Some("ˇ"),
-        "dead_abovering" => Some("°"),
-        _ => None,
+        other => crate::shortcuts::dead(other),
     };
     let label = match named {
         Some(l) => l.to_string(),
@@ -823,10 +929,11 @@ pub fn face(code: u32, said: &[Said]) -> Option<Face> {
         None if !text.trim().is_empty() => Some(text.to_uppercase()).filter(|u| u.chars().count() == 1).unwrap_or(text),
         None => name.clone(),
     };
-    Some(Face { label, bind: niri_name(&name), modifier })
+    Some(Face { label, bind: niri_name(&name), shifted, modifier })
 }
 
-pub fn code_of_pressed(pressed: &str, faces: &[(u32, Face)]) -> Option<u32> {
+/// With Shift, gpui says only what the key types then ("$" for Shift+4).
+pub fn code_of_pressed(pressed: &str, shift: bool, faces: &[(u32, Face)]) -> Option<u32> {
     let wanted = match pressed {
         "pageup" => "Page Up",
         "pagedown" => "Page Down",
@@ -837,7 +944,9 @@ pub fn code_of_pressed(pressed: &str, faces: &[(u32, Face)]) -> Option<u32> {
         "print" => "PrtSc",
         other => other,
     };
-    faces.iter().find(|(_, f)| f.modifier.is_none() && (same_key(&f.bind, wanted) || f.label.eq_ignore_ascii_case(wanted))).map(|(c, _)| *c)
+    let keys = || faces.iter().filter(|(_, f)| f.modifier.is_none());
+    let shifted = shift.then(|| keys().find(|(_, f)| f.shifted.iter().any(|s| !s.is_empty() && s.eq_ignore_ascii_case(wanted)))).flatten();
+    shifted.or_else(|| keys().find(|(_, f)| same_key(&f.bind, wanted) || same_key(&f.bind, &niri_name(wanted)) || f.label.to_lowercase() == wanted.to_lowercase())).map(|(c, _)| *c)
 }
 
 #[cfg(test)]
@@ -894,6 +1003,7 @@ mod tests {
         assert_eq!(run_of("SetColumnWidth(AdjustProportion(10.0))"), Some(json!({"SetColumnWidth": {"change": {"AdjustProportion": 10.0}}})));
         assert_eq!(run_of("Quit(false)"), Some(json!({"Quit": {"skip_confirmation": false}})));
         assert_eq!(run_of(r#"Spawn(["/run/current-system/sw/bin/nami-desktop", "keys"])"#), None);
+        assert_eq!(run_of(r#"Spawn(["/run/current-system/sw/bin/nami-desktop", "keys", "list"])"#), None);
         assert_eq!(run_of("FocusWorkspace(Name(\"mail\"))"), None);
         assert_eq!(run_of("MoveWindowToMonitor(Some(\"DP-1\"))"), None);
     }
@@ -969,11 +1079,11 @@ mod tests {
         assert_eq!(face(125, &[]).unwrap().modifier, Some(Mod::Super));
         assert_eq!(face(109, &[]).unwrap().bind, "Page Down");
         let de = [
-            Said { code: 21, name: "z".into(), text: "z".into() },
-            Said { code: 12, name: "ssharp".into(), text: "ß".into() },
-            Said { code: 13, name: "dead_acute".into(), text: "".into() },
-            Said { code: 39, name: "odiaeresis".into(), text: "ö".into() },
-            Said { code: 44, name: "y".into(), text: "y".into() },
+            Said { code: 21, name: "z".into(), text: "z".into(), shifted: Default::default() },
+            Said { code: 12, name: "ssharp".into(), text: "ß".into(), shifted: Default::default() },
+            Said { code: 13, name: "dead_acute".into(), text: "".into(), shifted: Default::default() },
+            Said { code: 39, name: "odiaeresis".into(), text: "ö".into(), shifted: Default::default() },
+            Said { code: 44, name: "y".into(), text: "y".into(), shifted: Default::default() },
         ];
         let z = face(21, &de).unwrap();
         assert_eq!((z.label.as_str(), z.bind.as_str()), ("Z", "Z"));
@@ -982,7 +1092,7 @@ mod tests {
         assert_eq!(face(39, &de).unwrap().bind, "Ö");
         let e = &entries(&[b("Super+Z", None, "CloseWindow")], false)[0];
         assert!(e.on(&z.bind) && !e.on(&face(44, &de).unwrap().bind));
-        let swapped = [Said { code: 56, name: "Super_L".into(), text: "".into() }, Said { code: 125, name: "Alt_L".into(), text: "".into() }];
+        let swapped = [Said { code: 56, name: "Super_L".into(), text: "".into(), shifted: Default::default() }, Said { code: 125, name: "Alt_L".into(), text: "".into(), shifted: Default::default() }];
         assert_eq!(face(56, &swapped).unwrap().modifier, Some(Mod::Super));
         assert_eq!(face(125, &swapped).unwrap().label, "Alt");
     }
@@ -1009,10 +1119,155 @@ mod tests {
     #[test]
     fn a_pressed_key_on_the_board() {
         let faces: Vec<(u32, Face)> = board(false).iter().filter_map(|c| Some((c.code, face(c.code, &[])?))).collect();
-        assert_eq!(code_of_pressed("t", &faces), Some(20));
-        assert_eq!(code_of_pressed("pagedown", &faces), Some(109));
-        assert_eq!(code_of_pressed("/", &faces), Some(53));
-        assert_eq!(code_of_pressed("left", &faces), Some(105));
-        assert_eq!(code_of_pressed("f5", &faces), Some(63));
+        assert_eq!(code_of_pressed("t", false, &faces), Some(20));
+        assert_eq!(code_of_pressed("pagedown", false, &faces), Some(109));
+        assert_eq!(code_of_pressed("/", false, &faces), Some(53));
+        assert_eq!(code_of_pressed("left", false, &faces), Some(105));
+        assert_eq!(code_of_pressed("f5", false, &faces), Some(63));
+        // Super+Shift+4 and Super+Shift+/, as gpui says them.
+        assert_eq!(code_of_pressed("$", true, &faces), Some(5));
+        assert_eq!(code_of_pressed("?", true, &faces), Some(53));
+        assert_eq!(code_of_pressed("t", true, &faces), Some(20));
+        // Danish: `/` is Shift+7, `?` Shift+`+`.
+        let dk = [Said { code: 8, name: "7".into(), text: "7".into(), shifted: ["/".into(), "slash".into()] }, Said { code: 12, name: "plus".into(), text: "+".into(), shifted: ["?".into(), "question".into()] }];
+        let faces: Vec<(u32, Face)> = [8, 12].iter().filter_map(|c| Some((*c, face(*c, &dk)?))).collect();
+        assert_eq!(code_of_pressed("/", true, &faces), Some(8));
+        assert_eq!(code_of_pressed("?", true, &faces), Some(12));
+    }
+
+    fn shipped(name: &str) -> Vec<Entry> {
+        let text = match name {
+            "linux-scrolling" => include_str!("../testdata/niri-binds/linux-scrolling.json"),
+            "linux-tiling" => include_str!("../testdata/niri-binds/linux-tiling.json"),
+            "mac-scrolling" => include_str!("../testdata/niri-binds/mac-scrolling.json"),
+            _ => include_str!("../testdata/niri-binds/mac-tiling.json"),
+        };
+        let v: Value = serde_json::from_str(text).unwrap();
+        let binds: Vec<Bound> = v["binds"].as_array().unwrap().iter().map(|x| b(x["key"].as_str().unwrap(), x["title"].as_str(), x["action"].as_str().unwrap())).collect();
+        entries(&binds, v["mac_keys"].as_bool().unwrap())
+    }
+
+    const SHIPPED: [&str; 4] = ["linux-scrolling", "linux-tiling", "mac-scrolling", "mac-tiling"];
+
+    #[test]
+    fn the_list_by_action() {
+        let all = shipped("mac-scrolling");
+        let whole = rows(&all, "", false);
+        let kinds: Vec<usize> = whole.iter().map(|r| Kind::ALL.iter().position(|k| *k == r.kind).unwrap()).collect();
+        assert!(kinds.is_sorted() && kinds.first() == Some(&0) && kinds.last() == Some(&5));
+        // Every combination once, whatever does it.
+        let mut combos: Vec<&String> = whole.iter().flat_map(|r| &r.combos).collect();
+        let n = combos.len();
+        combos.sort();
+        combos.dedup();
+        assert_eq!(combos.len(), n);
+        let found = rows(&all, "entire SCREEN", false);
+        assert!(!found.is_empty() && found.iter().all(|r| r.kind == Kind::Screenshots), "{found:?}");
+        assert!(found[0].combos.contains(&"Super+Shift+3".to_string()) && found[0].run.is_some());
+        assert_eq!(rows(&all, "paste", false).len(), 1);
+        assert!(rows(&all, "nothing like it", false).is_empty());
+    }
+
+    #[test]
+    fn the_list_by_combination() {
+        let all = shipped("linux-scrolling");
+        let one = |query: &str, pressed: bool| {
+            let found = rows(&all, query, pressed);
+            assert_eq!(found.len(), 1, "{query}: {found:?}");
+            (found[0].long.clone(), found[0].combos.join(" "))
+        };
+        // Whole: only that one, not Super+Tab with it. In any order, any case, as a person types it.
+        assert_eq!(one("super+t", false), ("Open Terminal".into(), "Super+T".into()));
+        assert_eq!(one("Shift+Super+3", false).1, "Super+Shift+3");
+        assert_eq!(one("cmd shift 3", false).1, "Super+Shift+3");
+        assert_eq!(one("super+page down", false).1, "Super+Page Down");
+        assert_eq!(one("Super+Shift+/", true).0, "Show Keyboard Shortcuts");
+        // On its way to one: what starts so.
+        assert!(rows(&all, "super+ta", false).iter().any(|r| r.combos.contains(&"Super+Tab".to_string())));
+        // Pressed, and nothing has it: nothing (Super+Ctrl+Page Down starts with it).
+        assert!(rows(&all, "Super+Ctrl+P", true).is_empty());
+        assert!(!rows(&all, "Super+Ctrl+P", false).is_empty());
+        assert_eq!(combo_in("Super++"), Some((Mods { super_: true, ..Mods::NONE }, "+".into())));
+        assert_eq!(combo_in("super+"), None);
+        assert_eq!(combo_in("window"), None);
+    }
+
+    /// The combinations a KDL file of ours binds, with what each does. (`unbind` lines left out.)
+    fn bound_in(text: &str) -> Vec<(Mods, String, String)> {
+        text.lines()
+            .filter_map(|l| {
+                let l = l.trim();
+                let (key, _) = l.split_once(char::is_whitespace)?;
+                let (_, does) = l.split_once('{')?;
+                let (mods, k) = Mods::parse(key);
+                let media = key.starts_with("XF86") || key == "Print";
+                ((!mods.is_empty() || media) && !k.is_empty() && !does.contains("unbind")).then(|| (mods, niri_name(match k.as_str() { "Slash" => "slash", o => o }), does.trim().to_string()))
+            })
+            .collect()
+    }
+
+    /// Danish: `=` with Shift, `[` with AltGr; the key above Tab has ½.
+    #[test]
+    fn keys_no_us_keyboard_has() {
+        let said = |code: u32, name: &str, text: &str| Said { code, name: name.into(), text: text.into(), shifted: Default::default() };
+        let keys = [said(41, "onehalf", "½"), said(12, "plus", "+"), said(27, "dead_diaeresis", ""), said(53, "minus", "-")];
+        let faces: Vec<(u32, Face)> = keys.iter().map(|k| (k.code, face(k.code, &keys).unwrap())).collect();
+        let only: Vec<Face> = faces.iter().map(|(_, f)| f.clone()).collect();
+        let mut all = entries(&[b("Super+½", None, "FocusColumnLeft"), b("Super+¨", None, "FocusColumnRight"), b("Super+]", None, "ConsumeOrExpelWindowRight"), b("Super+6", None, "FocusWorkspace(Index(6))")], true);
+        on_faces(&mut all, &only);
+        let on = |code: u32| all.iter().find(|e| e.mods.super_ && !e.mods.shift && e.on_face(&faces.iter().find(|(c, _)| *c == code).unwrap().1)).map(|e| e.short.clone());
+        assert!(on(41).is_some() && on(27).is_some());
+        assert_eq!(on(12).as_deref(), Some("Zoom In"));
+        assert!(!all.iter().any(|e| ["[", "]", "=", "6"].contains(&e.key.as_str())));
+        assert_eq!(code_of_pressed("½", false, &faces), Some(41));
+        assert_eq!(rows(&all, "Super+½", true).len(), 1);
+    }
+
+    /// `/` where it needs Shift, and where the key that opens it types no ASCII.
+    #[test]
+    fn opened_with_the_layouts_own_keys() {
+        let said = |code: u32, name: &str, text: &str, shifted: [&str; 2]| Said { code, name: name.into(), text: text.into(), shifted: shifted.map(str::to_string) };
+        let keys = [said(8, "7", "7", ["/", "slash"]), said(53, "eacute", "é", ["É", "Eacute"])];
+        let faces: Vec<(u32, Face)> = keys.iter().map(|k| (k.code, face(k.code, &keys).unwrap())).collect();
+        let nami = |args: &str| format!(r#"Spawn(["/run/current-system/sw/bin/nami-desktop", {args}])"#);
+        let all = entries(&[b("Super+Shift+É", None, &nami(r#""keys""#)), b("Super+Ctrl+Shift+7", None, &nami(r#""keys", "list""#))], false);
+        let opens = |pressed: &str, ctrl: bool| {
+            let code = code_of_pressed(pressed, true, &faces)?;
+            let (_, face) = faces.iter().find(|(c, _)| *c == code)?;
+            all.iter().find(|e| e.mods == Mods { super_: true, shift: true, ctrl, alt: false } && e.on_face(face))?.opens()
+        };
+        assert_eq!(opens("É", false), Some(false));
+        assert_eq!(opens("/", true), Some(true));
+        assert_eq!(opens("/", false), None);
+        assert_eq!(code_of_pressed("é", false, &faces), Some(53));
+        assert_eq!(rows(&all, "super+shift+é", false)[0].combos, ["Super+Shift+É"]);
+    }
+
+    #[test]
+    fn nothing_else_has_the_keys_that_open_it() {
+        let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../namios/packages");
+        let mut ours: Vec<(Mods, String, String)> = Vec::new();
+        for p in std::fs::read_dir(packages).unwrap().flatten() {
+            ours.extend(bound_in(&std::fs::read_to_string(p.path().join("package.nami")).unwrap_or_default()));
+        }
+        assert!(ours.len() > 200, "{}", ours.len());
+        for (combo, args) in [("Super+Shift+/", r#""keys";"#), ("Super+Ctrl+/", r#""keys" "list";"#)] {
+            let (mods, key) = Mods::parse(combo);
+            let does: Vec<&str> = ours.iter().filter(|(m, k, _)| *m == mods && same_key(k, &key)).map(|(_, _, d)| d.as_str()).collect();
+            assert_eq!(does.len(), 1, "{combo}: {does:?}");
+            assert!(does[0].contains(args), "{combo}: {does:?}");
+            // Nor an app's own, in either key mode, however windows go.
+            for name in SHIPPED {
+                for e in shipped(name).iter().filter(|e| e.mods == mods && e.on(&key)) {
+                    assert!(e.long.starts_with("Show Keyboard Shortcuts"), "{name}: {combo} is {}", e.long);
+                }
+            }
+            for s in crate::shortcuts::ALL {
+                for usual in [s.default, s.mac] {
+                    let (m, k) = Mods::parse(usual);
+                    assert!(!(m == mods && same_key(&niri_name(&k), &key)), "{} is {combo}", s.label);
+                }
+            }
+        }
     }
 }

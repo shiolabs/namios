@@ -49,6 +49,7 @@ impl Shortcut {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bound {
+    /// As pressed on the active layout ("Super+Shift+7" for the bind on `/`, on Danish).
     pub key: String,
     pub title: Option<String>,
     pub action: String,
@@ -62,8 +63,32 @@ pub fn bound() -> Option<(Vec<Bound>, bool)> {
 
 fn of_json(said: &str) -> Option<(Vec<Bound>, bool)> {
     let v: serde_json::Value = serde_json::from_str(said.trim()).ok()?;
-    let binds = v["binds"].as_array()?.iter().filter_map(|b| Some(Bound { key: b["key"].as_str()?.to_string(), title: b["title"].as_str().map(str::to_string), action: b["action"].as_str().unwrap_or("").to_string() })).collect();
+    let key = |b: &serde_json::Value| Some(b["here"].as_str().map(on_this_layout).unwrap_or(b["key"].as_str()?.to_string()));
+    let binds = v["binds"].as_array()?.iter().filter_map(|b| Some(Bound { key: key(b)?, title: b["title"].as_str().map(str::to_string), action: b["action"].as_str().unwrap_or("").to_string() })).collect();
     Some((binds, v["mac_keys"].as_bool().unwrap_or(false)))
+}
+
+/// A dead key, by what's on it.
+pub fn dead(keysym: &str) -> Option<&'static str> {
+    Some(match keysym {
+        "dead_grave" => "`",
+        "dead_acute" => "´",
+        "dead_circumflex" => "^",
+        "dead_tilde" => "~",
+        "dead_diaeresis" => "¨",
+        "dead_cedilla" => "¸",
+        "dead_caron" => "ˇ",
+        "dead_abovering" => "°",
+        _ => return None,
+    })
+}
+
+/// niri says a dead key by its name, any other by its character.
+fn on_this_layout(here: &str) -> String {
+    match here.rsplit_once('+').and_then(|(mods, key)| Some((mods, dead(key)?))) {
+        Some((mods, key)) => format!("{mods}+{key}"),
+        None => here.to_string(),
+    }
 }
 
 pub fn key_for<'a>(binds: &'a [Bound], wanted: impl Fn(&str) -> bool) -> Option<&'a str> {
@@ -203,6 +228,9 @@ mod tests {
         let (binds, mac) = of_json(said).unwrap();
         assert!(mac && binds.len() == 2 && binds[1].title.is_none());
         assert!(of_json("not niri's").is_none());
+        let dk = r#"{"binds":[{"key":"Super+Shift+/","here":"Super+Shift+7","title":null,"action":"ShowHotkeyOverlay"}],"mac_keys":false}"#;
+        assert_eq!(of_json(dk).unwrap().0[0].key, "Super+Shift+7");
+        assert_eq!(["Super+dead_circumflex", "Super++", "Super+½"].map(on_this_layout), ["Super+^", "Super++", "Super+½"]);
     }
 
     #[test]

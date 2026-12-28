@@ -409,7 +409,8 @@ fn main() {
                         "calendar" => calendar::toggle(cx, false),
                         "widgets edit" => widgets::edit(true, cx),
                         "widgets done" => widgets::edit(false, cx),
-                        "keys" => keys::toggle(cx),
+                        "keys" => keys::toggle(None, cx),
+                        "keys list" => keys::toggle(Some(keys::View::List), cx),
                         other if other == "emoji" || other.starts_with("emoji\t") || other.starts_with("accents ") => {
                             let mut parts = other.split('\t');
                             let what = parts.next().unwrap_or("");

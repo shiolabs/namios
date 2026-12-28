@@ -1180,6 +1180,7 @@ pub struct Live {
     /// `nmcli networking off`.
     networking_off: bool,
     vpns: Vec<(String, bool)>,
+    pub dns: Vec<super::dns::Connection>,
     bluetooth: Option<bool>,
     /// (id, name, paired, connected).
     devices: Vec<(String, String, bool, bool)>,
@@ -1936,16 +1937,17 @@ impl Live {
             }
             Part::Network => {
                 // nmcli takes ~50 ms per call.
-                let (radio, devices, networking, list, connections, known, tailscale) = std::thread::scope(|s| {
+                let (radio, devices, networking, list, connections, known, tailscale, dns) = std::thread::scope(|s| {
                     let radio = s.spawn(|| run("nmcli", &["radio", "wifi"]));
                     let networking = s.spawn(|| run("nmcli", &["networking"]));
                     let list = s.spawn(|| run("nmcli", &["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"]));
                     let connections = s.spawn(|| run("nmcli", &["-t", "-f", "NAME,TYPE,ACTIVE", "connection", "show"]));
                     let known = s.spawn(crate::wifi::known);
                     let tailscale = s.spawn(super::tailscale::read);
+                    let dns = s.spawn(super::dns::read);
                     let devices = run("nmcli", &["-t", "-f", "TYPE,STATE,CONNECTION,DEVICE", "device"]);
                     let said = |h: std::thread::ScopedJoinHandle<'_, String>| h.join().unwrap_or_default();
-                    (said(radio), devices, said(networking), said(list), said(connections), known.join().unwrap_or_default(), tailscale.join().unwrap_or_default())
+                    (said(radio), devices, said(networking), said(list), said(connections), known.join().unwrap_or_default(), tailscale.join().unwrap_or_default(), dns.join().unwrap_or_default())
                 });
                 live.networking_off = networking.trim() == "disabled";
                 if devices.lines().any(|l| l.starts_with("wifi:")) {
@@ -1965,6 +1967,7 @@ impl Live {
                 live.known = known;
                 live.wired = devices.lines().map(fields).filter(|f| f.len() >= 4 && f[0] == "ethernet").map(|f| (f[2].clone(), f[1].clone(), f[3].clone())).collect();
                 live.tailscale = tailscale;
+                live.dns = dns;
                 for line in connections.lines() {
                     let f = fields(line);
                     if f.len() >= 3 {
@@ -2319,7 +2322,8 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             });
             let none = wifi_card.is_none() && cable.is_none() && vpn.is_none() && turned_off.is_none();
             let tailscale = (!off).then(|| super::tailscale::cards(g, cx)).unwrap_or_default();
-            body.children(turned_off).children(wifi_card).children(cable).children(vpn).children(tailscale).when(none, |d| d.child(card("", vec![quiet_row("This computer has no network adapters.")])))
+            let dns = (!off).then(|| super::dns::cards(g, cx)).flatten();
+            body.children(turned_off).children(wifi_card).children(cable).children(dns).children(vpn).children(tailscale).when(none, |d| d.child(card("", vec![quiet_row("This computer has no network adapters.")])))
         }
         Part::Bluetooth => match g.os.settings.live.bluetooth {
             None => body.child(card("", vec![quiet_row("This computer has no Bluetooth.")])),
@@ -2448,7 +2452,8 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             let show = pill("show-keys".into(), "Show All", false).stop(cx).on_click(|_, _, _| {
                 crate::bounded::go(std::process::Command::new("nami-desktop").arg("keys"));
             });
-            let all = row("All keyboard shortcuts", "Press Super+Shift+/ to show them anywhere. They're also listed below.", show.into_any_element(), true);
+            let keys = live_binds.and_then(|(b, _)| crate::shortcuts::key_for(b, |a| a.contains("nami-desktop\", \"keys\"]"))).unwrap_or("Super+Shift+/").to_string();
+            let all = row("All keyboard shortcuts", &format!("Press {keys} to show them anywhere. They're also listed below."), show.into_any_element(), true);
             body.track_focus(&capture).on_key_down(cx.listener(|this, event, _, cx| capture_key(this, event, cx))).child(card("", vec![all])).child(card("Your Shortcuts", rows)).child(crate::look::footnote("Shortcuts that are already in use can't be chosen.")).children(plain_rows(g, part, cx))
                 .child(section("Window Keys"))
                 .children(window_cards)
@@ -2648,7 +2653,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             let said = |what: &str, does: &str, last: bool| row(what, does, div().into_any_element(), last);
             let mut keys: Vec<Div> = SETTINGS.iter().filter(|s| s.part == Part::Keyboard && s.card == "Keys").map(|s| setting_row(g, s, s.hint, false, cx)).collect();
             let list = pill("to-shortcuts".into(), "Keyboard Shortcuts…", false).stop(cx).on_click(cx.listener(|this, _, _, cx| go(this, Part::Shortcuts, cx)));
-            keys.push(row("Keyboard shortcuts", "See and change them. Press Super+Shift+/ anywhere to see them on your keyboard.", list.into_any_element(), true));
+            keys.push(row("Keyboard shortcuts", "See and change them, or show them on your keyboard.", list.into_any_element(), true));
             let gestures = has_trackpad().then(|| {
                 let others = trackpad_gestures(&g.user);
                 let n = others.len();
@@ -2672,7 +2677,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .child(card("Keyboard Navigation", vec![
                     said("Settings and panels", "Tab and Shift+Tab move the focus. Enter or Space activates the focused item. Esc closes a panel.", false),
                     said("Super+A, Super+N, Super+Shift+C", "Open Control Center, notifications and the calendar. The Left and Right arrows adjust a slider or change the month.", false),
-                    said("Super+Space, Super+Comma, Super+Shift+M", "Open Search, Settings and the desktop menu. Super+Shift+/ shows all shortcuts.", true),
+                    said("Super+Space, Super+Comma, Super+Shift+M", "Open Search, Settings and the desktop menu.", true),
                 ]))
         }
         Part::Notifications => {
@@ -2944,6 +2949,14 @@ mod tests {
             assert!(fit(query, label, &[words]).is_some(), "{query}");
         }
         assert_eq!(fit("window keys", label, &[words]), Some(100));
+    }
+
+    #[test]
+    fn dns_is_found() {
+        let (_, label, words) = ELSEWHERE.iter().find(|(part, label, _)| *part == Part::Network && *label == "DNS").unwrap();
+        for query in ["DNS", "DoT", "dns over tls", "encrypted dns"] {
+            assert!(fit(&query.to_lowercase(), label, &[words]).is_some(), "{query}");
+        }
     }
 
     #[test]

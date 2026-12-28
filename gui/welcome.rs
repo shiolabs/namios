@@ -1657,8 +1657,14 @@ impl Render for Welcome {
                 // gpui drops Shift from symbol keys: read it from the window.
                 let m = &e.keystroke.modifiers;
                 let held = try_keys::Mods { super_: m.platform, ctrl: m.control, shift: m.shift || window.modifiers().shift, alt: m.alt };
+                // By what the key has on this layout, or as gpui names it.
+                #[cfg(target_os = "linux")]
+                let own = gpui_linux::key_pressed().map(|k| crate::shortcuts::dead(&k.name).map_or(k.text, str::to_string)).filter(|k| !k.trim().is_empty());
+                #[cfg(not(target_os = "linux"))]
+                let own: Option<String> = None;
+                let keys = [own.unwrap_or_default(), e.keystroke.key.clone()];
                 if learning {
-                    if let Some(lesson) = window_keys::pressed(&this.lessons, &e.keystroke.key, held) {
+                    if let Some(lesson) = keys.iter().find_map(|k| window_keys::pressed(&this.lessons, k, held)) {
                         if !e.is_held {
                             this.learn(lesson, cx);
                         }
@@ -1668,7 +1674,7 @@ impl Render for Welcome {
                     }
                     return;
                 }
-                if let Some(what) = try_keys::pressed(&this.try_rows, &e.keystroke.key, held, this.mac) {
+                if let Some(what) = keys.iter().find_map(|k| try_keys::pressed(&this.try_rows, k, held, this.mac)) {
                     if !e.is_held {
                         this.tried(what, cx);
                     }

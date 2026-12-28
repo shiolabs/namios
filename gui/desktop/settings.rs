@@ -1295,7 +1295,10 @@ pub fn tell_look(theme: Option<&str>, accent: Option<&str>, glass: crate::look::
         // GTK reads its stylesheet once, so Files is restarted if windowless. Not the portals:
         // restarting them alone breaks screen sharing.
         run("pkill", &["-USR2", "-f", r"^(\S*/)?\.?ghostty(-wrapped)?( |$)"]);
-        if !crate::niri::window_pids().iter().any(|(_, app)| app == "org.gnome.Nautilus") {
+        // Not in its first 5 seconds: its window is still to come, and would be lost.
+        let me = unsafe { libc::getuid() }.to_string();
+        let running = std::process::Command::new("pgrep").args(["-u", &me, "-O", "5", "nautilus"]).output().is_ok_and(|o| o.status.success());
+        if running && !crate::niri::window_pids().iter().any(|(_, app)| app == "org.gnome.Nautilus") {
             run("nautilus", &["--quit"]);
         }
     });

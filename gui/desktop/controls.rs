@@ -2719,7 +2719,7 @@ fn to_settings(settings: (&'static str, &'static str), cx: &App) -> gpui::Div {
 fn keyboard_shortcuts(cx: &App) -> gpui::Stateful<gpui::Div> {
     surface::foot_row("to-keys", "Keyboard Shortcuts", crate::app_menu::key_for_desktop("keys"), cx).on_click(|_, window, cx| {
         window.remove_window();
-        cx.defer(crate::keys::toggle);
+        cx.defer(|cx| crate::keys::toggle(None, cx));
     })
 }
 

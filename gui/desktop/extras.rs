@@ -169,6 +169,14 @@ fn run(job: &Job, dir: &std::path::Path) -> String {
     out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
+/// A click's shell line, run from the plugin's folder as `run` is.
+fn click_in(click: &str, dir: &std::path::Path) -> String {
+    if click.is_empty() {
+        return String::new();
+    }
+    format!("cd '{}' && {click}", dir.to_string_lossy().replace('\'', "'\\''"))
+}
+
 pub fn start(cx: &mut App) {
     let wanted = Arc::new(Mutex::new(Wanted::default()));
     cx.set_global(Asked(wanted.clone()));
@@ -205,7 +213,7 @@ pub fn start(cx: &mut App) {
                     if due.get(&key).is_none_or(|at| Instant::now() >= *at) {
                         due.insert(key, Instant::now() + Duration::from_secs(job.every));
                         let text: String = run(job, &plugin.dir).lines().next().unwrap_or("").chars().take(40).collect();
-                        let line = BarLine { id: plugin.id.clone(), icon: job.icon.clone(), text, click: job.click.clone() };
+                        let line = BarLine { id: plugin.id.clone(), icon: job.icon.clone(), text, click: click_in(&job.click, &plugin.dir) };
                         changed |= bar.insert(plugin.id.clone(), line.clone()).as_ref() != Some(&line);
                     }
                 }
@@ -252,5 +260,20 @@ pub fn follow(s: &Settings, cx: &App) {
     if let Ok(mut wanted) = cx.global::<Asked>().0.lock() {
         let shown = s.weather || s.widgets.layout.items.iter().any(|i| i.kind == crate::widget_layout::Kind::Weather);
         *wanted = Wanted { weather: shown.then(|| (s.weather_fahrenheit, s.weather_place.clone())), plugins: s.plugins.clone() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::click_in;
+
+    #[test]
+    fn a_click_runs_from_the_plugins_folder() {
+        let dir = std::env::temp_dir().join(format!("nami plugin's {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = std::process::Command::new("sh").args(["-c", &click_in("pwd -P", &dir)]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), dir.canonicalize().unwrap().to_string_lossy());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(click_in("", &dir), "");
     }
 }

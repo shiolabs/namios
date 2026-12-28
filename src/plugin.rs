@@ -57,6 +57,10 @@ impl NamiOs for Impl {
         super::follow_timezone(before, after);
     }
 
+    fn system_file_corrected(&self, root: &Path, before: &str, after: &str) {
+        super::made_from_corrected(root, before, after);
+    }
+
     fn started_from_stick(&self) -> bool {
         super::from_stick()
     }

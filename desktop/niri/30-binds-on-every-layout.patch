@@ -1,0 +1,467 @@
+Binds whose symbol no key has alone on the layout (namiOS's).
+
+niri finds a bind by the key's symbol without Shift, and with exactly its modifiers. Many layouts
+have `/`, `=`, `[`, `]`, the backtick or the digits only with Shift or AltGr, so binds on those
+were on no key there. Each gets one key now, if one is free: the rules are at the top of
+src/input/layout_keys.rs. A bind whose symbol a key has alone is as it was; a test goes through
+every layout for that. `niri msg binds` says where such a bind is on the active layout (`here`).
+
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index fd77481..066f2bd 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -188,6 +188,9 @@ pub struct KeyBinds {
+ pub struct KeyBind {
+     /// The keys, as `Super+Shift+T`.
+     pub key: String,
++    /// The keys on the active layout, where they're others (`Super+Shift+7` for `Super+Shift+/`).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub here: Option<String>,
+     /// Its `hotkey-overlay-title`, if it has one (and isn't hidden with `null`).
+     pub title: Option<String>,
+     /// What it does, as niri says it.
+diff --git a/src/input/layout_keys.rs b/src/input/layout_keys.rs
+new file mode 100644
+index 0000000..bc64700
+--- /dev/null
++++ b/src/input/layout_keys.rs
+@@ -0,0 +1,355 @@
++//! Binds whose symbol no key has alone on the active layout (namiOS's).
++//!
++//! A bind is found by the key's symbol without Shift, and with exactly its modifiers. Many
++//! layouts have `/`, `=`, `[`, the backtick or the digits only with Shift or AltGr, so a bind on
++//! one was on no key there. Each such bind gets one key here, if one is free:
++//!
++//! - the backtick: the key above Tab; `[` and `]`: where a US keyboard has them;
++//! - a digit: the key that types it with Shift (Super+& for Super+1, on French);
++//! - `=`: the `+` key;
++//! - then, for any: the key that types it with Shift, held as well (Super+Shift+7 for Super+/, on
++//!   Danish); then the key where a US keyboard has it.
++//!
++//! A bind whose symbol a key has alone is as it was, and keeps its keys. Of two others that would
++//! get the same key, the later in the config does (a person's own come last). Nothing is added
++//! without Super, Ctrl or Alt, or with AltGr: those type.
++
++use std::collections::HashSet;
++
++use niri_config::{Bind, Key, ModKey, Modifiers, Trigger};
++use smithay::input::keyboard::{xkb, Keycode, Keysym};
++
++/// The unshifted symbols of a US keyboard's four rows, from these XKB codes on.
++const US_ROWS: [(u32, &str); 5] =
++    [(10, "1234567890-="), (24, "qwertyuiop[]"), (38, "asdfghjkl;'`"), (51, "\\"), (52, "zxcvbnm,./")];
++
++fn us_place(c: char) -> Option<u32> {
++    US_ROWS.iter().find_map(|(from, row)| row.chars().position(|r| r == c).map(|i| from + i as u32))
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
++pub struct Place {
++    pub code: u32,
++    /// All that's held with it.
++    pub modifiers: Modifiers,
++}
++
++/// The layout that's active, in its keymap.
++pub struct Keyboard<'a> {
++    pub keymap: &'a xkb::Keymap,
++    pub layout: u32,
++}
++
++impl Keyboard<'_> {
++    fn at(&self, code: u32, layout: u32, level: u32) -> Option<Keysym> {
++        let syms = self.keymap.key_get_syms_by_level(Keycode::new(code), layout, level);
++        syms.first().copied().filter(|sym| *sym != Keysym::NoSymbol)
++    }
++
++    /// What binds go by: `raw_latin_sym_or_raw_current_sym`, for any key.
++    fn raw(&self, code: u32) -> Option<Keysym> {
++        let own = self.at(code, self.layout, 0)?;
++        if own.key_char().is_none_or(|c| c.is_ascii()) {
++            return Some(own);
++        }
++        let latin = |sym: &Keysym| sym.key_char().is_some_and(|c| c.is_ascii() && !c.is_control());
++        let others = (0..self.keymap.num_layouts()).filter(|l| *l != self.layout);
++        let found = others.filter_map(|l| self.at(code, l, 0)).find(latin);
++        Some(found.unwrap_or(own))
++    }
++
++    /// Whether it's a key that types a character, or nothing: not one that picks a level.
++    fn types(&self, code: u32) -> bool {
++        self.raw(code).is_none_or(|sym| {
++            sym == Keysym::VoidSymbol
++                || sym.key_char().is_some_and(|c| !c.is_control())
++                || xkb::keysym_get_name(sym).starts_with("dead_")
++        })
++    }
++
++    /// The keys a symbol's bind may be on, best first; and whether Shift is held as well.
++    fn wanted(&self, c: char) -> Vec<(u32, bool)> {
++        let sym = Keysym::from_char(c);
++        // (Not on a key that has a letter: Super with that is an app's, or will be.)
++        let open = |code: &u32| {
++            !self.raw(*code).and_then(|r| r.key_char()).is_some_and(|c| c.is_ascii_alphabetic())
++        };
++        let place = us_place(c).filter(open).map(|code| (code, false));
++        let rows = || US_ROWS.iter().flat_map(|(from, row)| *from..from + row.len() as u32);
++        let shifted = |shift| rows().find(|k| self.at(*k, self.layout, 1) == Some(sym)).map(|k| (k, shift));
++        let plus = || rows().find(|k| self.raw(*k) == Some(Keysym::plus)).map(|k| (k, false));
++        let (first, second, last) = match c {
++            '`' | '[' | ']' => (place, None, None),
++            '0'..='9' => (shifted(false), place, None),
++            '=' => (plus(), shifted(true), place),
++            // (The one before it, where its place is another bind's: `/`'s is the `-` key on many.)
++            '/' => (shifted(true), place, us_place('.').map(|code| (code, false))),
++            _ => (shifted(true), place, None),
++        };
++        let found = [first, second, last].into_iter().flatten();
++        found.filter(|(code, _)| self.types(*code)).collect()
++    }
++}
++
++/// With `Mod` as what it stands for, and the other way.
++fn whole(mut modifiers: Modifiers, mod_key: ModKey) -> Modifiers {
++    if modifiers.contains(Modifiers::COMPOSITOR) {
++        modifiers |= mod_key.to_modifiers();
++    } else if modifiers.contains(mod_key.to_modifiers()) {
++        modifiers |= Modifiers::COMPOSITOR;
++    }
++    modifiers
++}
++
++/// Where the binds are that no key has alone.
++fn places<'a>(keyboard: &Keyboard, binds: &'a [Bind], mod_key: ModKey) -> Vec<(&'a Bind, Place)> {
++    let (first, last) = (keyboard.keymap.min_keycode().raw(), keyboard.keymap.max_keycode().raw());
++    let keys: Vec<(u32, Keysym)> =
++        (first..=last).filter_map(|code| Some((code, keyboard.raw(code)?))).collect();
++    let mut taken = HashSet::new();
++    let mut without = Vec::new();
++    for bind in binds {
++        let Trigger::Keysym(sym) = bind.key.trigger else { continue };
++        let modifiers = whole(bind.key.modifiers, mod_key);
++        let mut alone = keys.iter().filter(|(_, raw)| *raw == sym).peekable();
++        if alone.peek().is_none() {
++            without.push((bind, sym, modifiers));
++        }
++        taken.extend(alone.map(|(code, _)| Place { code: *code, modifiers }));
++    }
++    let shortcut = Modifiers::COMPOSITOR | Modifiers::SUPER | Modifiers::CTRL | Modifiers::ALT;
++    let types = Modifiers::ISO_LEVEL3_SHIFT | Modifiers::ISO_LEVEL5_SHIFT;
++    let mut found = Vec::new();
++    for (bind, sym, modifiers) in without.into_iter().rev() {
++        if !modifiers.intersects(shortcut) || modifiers.intersects(types) {
++            continue;
++        }
++        let Some(c) = sym.key_char() else { continue };
++        let place = |(code, shift)| {
++            let with = if shift { Modifiers::SHIFT } else { Modifiers::empty() };
++            Place { code, modifiers: whole(modifiers | with, mod_key) }
++        };
++        if let Some(place) = keyboard.wanted(c).into_iter().map(place).find(|p| taken.insert(*p)) {
++            found.push((bind, place));
++        }
++    }
++    found
++}
++
++/// The bind that a key with these modifiers is, where its own symbol has none.
++pub fn bind_at<'a>(
++    keyboard: &Keyboard,
++    binds: &'a [Bind],
++    mod_key: ModKey,
++    code: Keycode,
++    held: Modifiers,
++) -> Option<&'a Bind> {
++    let pressed = Place { code: code.raw(), modifiers: whole(held, mod_key) };
++    places(keyboard, binds, mod_key).into_iter().find(|(_, p)| *p == pressed).map(|(bind, _)| bind)
++}
++
++/// Each bind as the keys to press on this layout (`Super+Shift+7`), where that isn't what it says.
++pub fn said(keyboard: &Keyboard, binds: &[Bind], mod_key: ModKey) -> Vec<Option<String>> {
++    let places = places(keyboard, binds, mod_key);
++    let one = |bind: &Bind| {
++        let Trigger::Keysym(sym) = bind.key.trigger else { return None };
++        let c = sym.key_char()?;
++        let mut modifiers = bind.key.modifiers;
++        let own = match places.iter().find(|(b, _)| b.key == bind.key) {
++            Some((_, place)) => {
++                modifiers |= place.modifiers & Modifiers::SHIFT;
++                keyboard.at(place.code, keyboard.layout, 0)?
++            }
++            // (Found by another layout's symbol for the key: `[` is Danish's Å, next to US.)
++            None if !c.is_alphanumeric() => {
++                let code = us_place(c).filter(|code| keyboard.raw(*code) == Some(sym))?;
++                keyboard.at(code, keyboard.layout, 0).filter(|own| *own != sym)?
++            }
++            None => return None,
++        };
++        // By its character; a dead key, by its name.
++        let name = xkb::keysym_get_name(own);
++        let key = match own.key_char().filter(|c| !c.is_control() && !c.is_whitespace()) {
++            Some(c) => c.to_uppercase().to_string(),
++            None if name.starts_with("dead_") => name,
++            None => return None,
++        };
++        let slash = Key { trigger: Trigger::Keysym(Keysym::slash), modifiers };
++        let with = crate::ui::hotkey_overlay::key_name(false, ModKey::Super, &slash);
++        Some(format!("{}{key}", with.replace(" + ", "+").strip_suffix('/')?))
++    };
++    binds.iter().map(one).collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use niri_config::Action;
++
++    use super::*;
++
++    /// A bind for each combination; what it does says which it is.
++    fn binds(keys: &str) -> Vec<Bind> {
++        let one = |key: &str| Bind {
++            key: key.parse().unwrap(),
++            action: Action::SpawnSh(key.to_string()),
++            repeat: true,
++            cooldown: None,
++            allow_when_locked: false,
++            allow_inhibiting: true,
++            hotkey_overlay_title: None,
++        };
++        keys.split_whitespace().map(one).collect()
++    }
++
++    const OURS: &str = "Mod+Shift+Slash Mod+Ctrl+Slash Mod+T Mod+Q Mod+Shift+J Mod+Ctrl+J Mod+Comma \
++        Mod+Period Alt+grave Mod+grave Mod+Shift+grave Mod+Alt+Equal Mod+Alt+Minus Mod+BracketLeft \
++        Mod+BracketRight Mod+1 Mod+2 Mod+Ctrl+1 Mod+Minus Mod+Equal Mod+Shift+Minus \
++        Mod+Shift+Equal Mod+Ctrl+Minus Mod+Shift+3";
++
++    fn keymap(layout: &str, variant: &str) -> xkb::Keymap {
++        let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
++        let flags = xkb::KEYMAP_COMPILE_NO_FLAGS;
++        xkb::Keymap::new_from_names(&context, "", "pc105", layout, variant, None, flags).unwrap()
++    }
++
++    fn does(bind: &Bind) -> String {
++        let Action::SpawnSh(key) = &bind.action else { unreachable!() };
++        key.clone()
++    }
++
++    fn shown(layout: (&str, &str, u32), binds: &[Bind], key: &str) -> String {
++        let keymap = keymap(layout.0, layout.1);
++        let keyboard = Keyboard { keymap: &keymap, layout: layout.2 };
++        let at = binds.iter().position(|b| does(b) == key).unwrap();
++        said(&keyboard, binds, ModKey::Super).swap_remove(at).unwrap_or("-".into())
++    }
++
++    #[test]
++    fn the_keys_on_each_layout() {
++        let ours = binds(OURS);
++        for (layout, variant, wants) in [
++            ("us", "", "Mod+grave - Mod+Shift+Slash - Mod+Equal - Mod+BracketLeft - Mod+1 -"),
++            (
++                "dk",
++                "",
++                "Mod+grave Super+½ Alt+grave Alt+½ Mod+Shift+Slash Super+Shift+7 \
++                 Mod+Ctrl+Slash Super+Ctrl+Shift+7 Mod+BracketLeft Super+Å \
++                 Mod+BracketRight Super+dead_diaeresis Mod+Equal Super++ Mod+Alt+Equal \
++                 Super+Alt++ Mod+Minus - Mod+1 -",
++            ),
++            ("de", "", "Mod+grave Super+dead_circumflex Mod+BracketLeft Super+Ü Mod+Equal Super++"),
++            (
++                "fr",
++                "",
++                "Mod+grave Super+² Mod+1 Super+& Mod+2 Super+É Mod+Shift+3 Super+Shift+\" \
++                 Mod+Period Super+Shift+; Mod+Shift+Slash Super+Shift+: Mod+Equal -",
++            ),
++            (
++                "ch",
++                "fr",
++                "Mod+grave Super+§ Mod+BracketLeft Super+È Mod+Alt+Equal Super+Shift+Alt+0 \
++                 Mod+Shift+Equal Super+Shift+0 Mod+Equal Super+dead_circumflex",
++            ),
++            ("ca", "", "Mod+Shift+Slash Super+Shift+É Mod+Ctrl+Slash Super+Ctrl+Shift+3"),
++            ("ru", "", "Mod+T Super+Е Mod+grave Super+Ё"),
++        ] {
++            for pair in wants.split_whitespace().collect::<Vec<_>>().chunks(2) {
++                assert_eq!(shown((layout, variant, 0), &ours, pair[0]), pair[1], "{layout} {pair:?}");
++            }
++        }
++        // Next to a US layout they're found by that: shown by the key's own character.
++        assert_eq!(shown(("us,dk", "", 1), &ours, "Mod+BracketLeft"), "Super+Å");
++        assert_eq!(shown(("us,ru", "", 1), &ours, "Mod+T"), "-");
++    }
++
++    /// A person's own bind has the key before one of ours that would only be put there.
++    #[test]
++    fn a_persons_own_come_first() {
++        let direct = binds(&format!("{OURS} Mod+Shift+7"));
++        assert_ne!(shown(("dk", "", 0), &direct, "Mod+Shift+Slash"), "Super+Shift+7");
++        let other = binds(&format!("{OURS} Mod+Slash"));
++        assert_eq!(shown(("dk", "", 0), &other, "Mod+Slash"), "Super+Shift+7");
++        assert_ne!(shown(("dk", "", 0), &other, "Mod+Shift+Slash"), "Super+Shift+7");
++        // Alone or with Shift only, or with AltGr, a key types.
++        let typing = binds("Slash Shift+Slash ISO_Level3_Shift+Mod+Slash");
++        for bind in &typing {
++            assert_eq!(shown(("dk", "", 0), &typing, &does(bind)), "-");
++        }
++    }
++
++    /// Every layout there is, with every key and modifiers: what a bind did it still does, and what
++    /// is new is only of binds that no key had. (`NIRI_BINDS`: other binds than these, a file;
++    /// what has no key left is printed.)
++    #[test]
++    fn nothing_changes_that_worked() {
++        let root = std::env::var("XKB_CONFIG_ROOT").unwrap_or("/usr/share/X11/xkb".into());
++        let Ok(list) = std::fs::read_to_string(format!("{root}/rules/base.lst")) else { return };
++        let given = std::env::var("NIRI_BINDS").map(|f| std::fs::read_to_string(f).unwrap());
++        let binds = binds(given.as_deref().unwrap_or(OURS));
++        let mut held = vec![Modifiers::empty()];
++        for m in [Modifiers::SUPER, Modifiers::CTRL, Modifiers::SHIFT, Modifiers::ALT, Modifiers::ISO_LEVEL3_SHIFT] {
++            held.extend(held.clone().into_iter().map(|h| h | m));
++        }
++        let (mut section, mut tried, mut same, mut new) = ("", 0, 0, 0);
++        for line in list.lines().filter(|l| !l.trim().is_empty()) {
++            if let Some(name) = line.strip_prefix("! ") {
++                section = name.trim();
++                continue;
++            }
++            let mut words = line.split_whitespace();
++            let first = words.next().unwrap();
++            let (layout, variant) = match section {
++                "layout" if first != "custom" => (first, ""),
++                "variant" => (words.next().unwrap().trim_end_matches(':'), first),
++                _ => continue,
++            };
++            let keymap = keymap(layout, variant);
++            let keyboard = Keyboard { keymap: &keymap, layout: 0 };
++            let keys: Vec<_> = (keymap.min_keycode().raw()..=keymap.max_keycode().raw())
++                .map(|code| (code, keyboard.raw(code)))
++                .collect();
++            let table = places(&keyboard, &binds, ModKey::Super);
++            let mut placed = HashSet::new();
++            for (code, raw) in &keys {
++                for h in &held {
++                    let pressed = Place { code: *code, modifiers: whole(*h, ModKey::Super) };
++                    let was = binds.iter().find(|b| {
++                        raw.is_some_and(|r| b.key.trigger == Trigger::Keysym(r))
++                            && whole(b.key.modifiers, ModKey::Super) == pressed.modifiers
++                    });
++                    let added: Vec<_> = table.iter().filter(|(_, p)| *p == pressed).collect();
++                    let at = format!("{layout} {variant} {code} {h:?}");
++                    match was {
++                        Some(_) => {
++                            assert!(added.is_empty(), "{at}");
++                            same += 1;
++                        }
++                        None if added.is_empty() => {}
++                        None => {
++                            assert_eq!(added.len(), 1, "{at}");
++                            let bind = added[0].0;
++                            let had = |k: &(u32, Option<Keysym>)| {
++                                k.1.map(Trigger::Keysym) == Some(bind.key.trigger)
++                            };
++                            assert!(!keys.iter().any(had), "{at} {}", does(bind));
++                            assert!(!h.contains(Modifiers::ISO_LEVEL3_SHIFT), "{at}");
++                            assert!(!(*h - Modifiers::SHIFT).is_empty(), "{at}");
++                            assert!(placed.insert(does(bind)), "{at}");
++                            new += 1;
++                        }
++                    }
++                }
++            }
++            assert_eq!(placed.len(), table.len(), "{layout} {variant}");
++            for bind in &binds {
++                let Trigger::Keysym(sym) = bind.key.trigger else { continue };
++                if !keys.iter().any(|k| k.1 == Some(sym)) && !placed.contains(&does(bind)) {
++                    println!("nowhere: {layout}({variant}) {}", does(bind));
++                }
++            }
++            tried += 1;
++        }
++        println!("{tried} layouts: {same} as they were, {new} new");
++        assert!(tried > 400, "{tried}");
++    }
++}
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index b298b60..4dbf634 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -60,6 +60,7 @@ use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+ mod accents;
+ pub mod backend_ext;
+ pub mod held_popup_grab;
++pub mod layout_keys;
+ pub mod move_grab;
+ pub mod pick_color_grab;
+ pub mod pick_window_grab;
+@@ -551,6 +552,24 @@ impl State {
+                     }
+                 }
+ 
++                // (namiOS's: a bind whose symbol no key has alone on this layout.)
++                let (mut raw_here, mut mods_here) = (raw, *mods);
++                if pressed && (mods.logo || mods.ctrl || mods.alt) {
++                    let config = this.niri.config.borrow();
++                    let xkb = keysym.xkb().lock().unwrap();
++                    let keyboard = layout_keys::Keyboard {
++                        // SAFETY: no reference to the keymap outlives the lock.
++                        keymap: unsafe { xkb.keymap() },
++                        layout: xkb.active_layout().0,
++                    };
++                    let (binds, held) = (&config.binds.0, modifiers_from_state(*mods));
++                    let found = layout_keys::bind_at(&keyboard, binds, mod_key, key_code, held);
++                    if let Some(Key { trigger: Trigger::Keysym(sym), modifiers }) = found.map(|b| b.key) {
++                        raw_here = Some(sym);
++                        mods_here.shift = modifiers.contains(Modifiers::SHIFT);
++                    }
++                }
++
+                 let res = {
+                     // (nami's niri: `focus-workspace-left` and `-right` only where the workspaces
+                     // are side by side; one above the other, their keys are the app's: Ctrl+Left
+@@ -573,9 +592,9 @@ impl State {
+                         mod_key,
+                         key_code,
+                         modified,
+-                        raw,
++                        raw_here,
+                         pressed,
+-                        *mods,
++                        mods_here,
+                         &this.niri.screenshot_ui,
+                         this.niri.config.borrow().input.disable_power_key_handling,
+                         is_inhibiting_shortcuts,
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+index bfaf2d3..7335347 100644
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -453,14 +453,28 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
+         Request::Binds => {
+             let (tx, rx) = async_channel::bounded(1);
+             ctx.event_loop.insert_idle(move |state| {
+-                let config = state.niri.config.borrow();
++                let config = state.niri.config.clone();
++                let config = config.borrow();
++                let mod_key = state.backend.mod_key(&config);
++                let keyboard = state.niri.seat.get_keyboard().unwrap();
++                let here: Vec<Option<String>> = keyboard.with_xkb_state(state, |context| {
++                    let xkb = context.xkb().lock().unwrap();
++                    let keyboard = crate::input::layout_keys::Keyboard {
++                        // SAFETY: no reference to the keymap outlives the lock.
++                        keymap: unsafe { xkb.keymap() },
++                        layout: xkb.active_layout().0,
++                    };
++                    crate::input::layout_keys::said(&keyboard, &config.binds.0, mod_key)
++                });
+                 let binds = config
+                     .binds
+                     .0
+                     .iter()
+-                    .map(|bind| niri_ipc::KeyBind {
++                    .zip(here)
++                    .map(|(bind, here)| niri_ipc::KeyBind {
+                         key: crate::ui::hotkey_overlay::key_name(false, ModKey::Super, &bind.key)
+                             .replace(" + ", "+"),
++                        here,
+                         title: bind.hotkey_overlay_title.clone().flatten(),
+                         action: format!("{:?}", bind.action),
+                     })

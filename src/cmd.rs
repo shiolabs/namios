@@ -121,6 +121,9 @@ pub(crate) fn os_update(store: &Store) -> Result<()> {
         println!("{}", style::out().line(&format!("The system is unchanged: {} has changes not applied yet (sudo nami apply)", file.display())));
         return Ok(());
     }
+    for d in crate::cmd::apply::settle(store, &crate::profile::Profiles::system(store), &file, false, false).said {
+        eprintln!("{}", d.shown(&file.display().to_string(), style::err()));
+    }
     let refreshed = refresh_own_packages(&file);
     let switched = (|| -> Result<()> {
         let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;

@@ -36,9 +36,9 @@ pub fn wanted() -> Option<Mode> {
     Some(Mode::Folder(absolute(&next(i).or_else(files_folder).unwrap_or_else(home))))
 }
 
-/// Never starts Files.
+/// Never starts Files. (Its process is `.nautilus-wrapp`: not pgrep -x.)
 fn files_folder() -> Option<PathBuf> {
-    let running = Command::new("pgrep").args(["-u", &unsafe { libc::getuid() }.to_string(), "-x", "nautilus"]).output().ok()?.status.success();
+    let running = Command::new("pgrep").args(["-u", &unsafe { libc::getuid() }.to_string(), "nautilus"]).output().ok()?.status.success();
     if !running {
         return None;
     }

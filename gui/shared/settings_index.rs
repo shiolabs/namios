@@ -273,6 +273,7 @@ pub const ELSEWHERE: &[(Part, &str, &str)] = &[
     (Part::DateTime, "Menu bar clock", "menu bar seconds date 24-hour"),
     (Part::Plugins, "Add a plugin", "extension addon install git bar widget"),
     (Part::Network, "Wi-Fi networks", "wireless internet password connect ethernet vpn"),
+    (Part::Network, "DNS", "dns servers dot over tls encrypted resolver nameserver cloudflare google quad9 1.1.1.1 8.8.8.8 9.9.9.9"),
     (Part::Network, "Tailscale", "tailscale vpn tailnet exit node private network devices remote anywhere wireguard"),
     (Part::Bluetooth, "Bluetooth devices", "pair headphones speaker mouse keyboard wireless"),
     (Part::Phone, "Use your phone with this computer", "phone iphone android kde connect notifications clipboard send files ring find my phone battery continuity handoff pair"),

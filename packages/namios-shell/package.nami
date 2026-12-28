@@ -548,6 +548,7 @@ package namios-shell {
 			binds {
 			    // nami-desktop reads these from niri for its own list.
 			    Mod+Shift+Slash hotkey-overlay-title="Keyboard shortcuts" { spawn "/run/current-system/sw/bin/nami-desktop" "keys"; }
+			    Mod+Ctrl+Slash hotkey-overlay-title="Keyboard shortcuts as a list" { spawn "/run/current-system/sw/bin/nami-desktop" "keys" "list"; }
 
 			    // The desktop
 			    Mod+Space hotkey-overlay-title="Search apps, files, settings and commands" { spawn "/run/current-system/sw/bin/nami-desktop" "launcher"; }

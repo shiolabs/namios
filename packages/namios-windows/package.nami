@@ -623,8 +623,9 @@ package namios-windows {
 				  done
 				}
 				# GTK reads its stylesheet only at start: restart Files if it has no window (never anyone's windows).
+				# Not in its first 5 seconds: its window is still to come, and would be lost.
 				background_again() {
-				  if ! niri msg -j windows 2>/dev/null | jq -e '.[] | select(.app_id == "org.gnome.Nautilus")' >/dev/null; then
+				  if pgrep -u "$(id -u)" -O 5 nautilus >/dev/null && ! niri msg -j windows 2>/dev/null | jq -e '.[] | select(.app_id == "org.gnome.Nautilus")' >/dev/null; then
 				    timeout 5 nautilus --quit >/dev/null 2>&1
 				  fi
 				}

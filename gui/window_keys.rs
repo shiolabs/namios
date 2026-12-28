@@ -223,8 +223,13 @@ fn rows_of(binds: &[Bound], layout: Layout) -> Vec<(Group, Vec<Row>)> {
         }
         let mut key = crate::shortcuts::said(&b.key);
         if arg == Arg::Number {
-            // Workspace 1's key stands for all: `Super+1, 2, 3…`.
-            key = format!("{}, 2, 3…", key);
+            // Workspace 1's key stands for all: `Super+1, 2, 3…` (`Super+&, É, "…` on French).
+            let mods = b.key.trim_end_matches(|c| c != '+');
+            let nth = |n: &str| {
+                let action = b.action.replacen("(1)", &format!("({n})"), 1);
+                binds.iter().filter(|o| o.action == action).find_map(|o| o.key.strip_prefix(mods).filter(|k| !k.contains('+'))).unwrap_or(n).to_string()
+            };
+            key = format!("{key}, {}, {}…", nth("2"), nth("3"));
         }
         let title = b.title.as_deref().filter(|t| !t.is_empty());
         match found.iter_mut().find(|(_, r)| r.id == ours) {

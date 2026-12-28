@@ -8,6 +8,7 @@ pub mod choice_art;
 pub mod computer;
 pub mod datetime;
 pub mod displays;
+pub mod dns;
 pub mod fingerprints;
 pub mod home;
 pub mod install;

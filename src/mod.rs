@@ -1129,6 +1129,16 @@ pub(crate) fn not_applied(root: &Path, file: &Path) -> bool {
     }
 }
 
+/// `file`'s text corrected by nami, from `before` to `after`: [`not_applied`] goes on by the new one.
+pub(crate) fn made_from_corrected(root: &Path, before: &str, after: &str) {
+    for g in system::generations(root) {
+        let made = system::os_dir(root).join(format!("system-{g}")).join(MADE_FROM);
+        if std::fs::read_to_string(&made).is_ok_and(|t| t == before) {
+            let _ = std::fs::write(&made, after);
+        }
+    }
+}
+
 /// Same settings, whatever the comments and spacing.
 fn same_setup(a: &[u8], b: &[u8]) -> bool {
     let parse = |t: &[u8]| serde_yaml::from_slice::<serde_yaml::Value>(t).ok();

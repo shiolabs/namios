@@ -1,18 +1,52 @@
 //! Keyboard Shortcuts overlay (`nami-desktop keys`, Super+Shift+/): the keyboard in the active
-//! layout, labelled with niri's live bindings plus common app shortcuts.
+//! layout, labelled with niri's live bindings plus common app shortcuts, or the same entries as a
+//! list (`keys list`, Super+Ctrl+/). The view picked in it is the one Super+Shift+/ opens next.
 //! While open, niri's shortcuts are inhibited and delivered here.
 
 use crate::look::Type as _;
 use gpui::prelude::*;
-use gpui::{Animation, AnimationExt, App, Context, Entity, FocusHandle, FontWeight, Global, KeyDownEvent, ModifiersChangedEvent, MouseButton, Window, WindowHandle, div, rgb, rgba};
+use gpui::{Animation, AnimationExt, App, Context, Entity, FocusHandle, FontWeight, Global, KeyDownEvent, ModifiersChangedEvent, MouseButton, ScrollHandle, Window, WindowHandle, div, rgb, rgba};
 
 use crate::icons::glyph;
 use crate::input::TextInput;
 use crate::keys_board::{self as board, Cap, Entry, Face, Kind, Mods};
-use crate::look::{color, px, text};
+use crate::look::{Press, color, px, text};
 use crate::surface;
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum View {
+    Keyboard,
+    List,
+}
+
+impl View {
+    fn file() -> Option<std::path::PathBuf> {
+        Some(std::path::Path::new(&std::env::var_os("HOME")?).join(".local/state/nami/keys-view"))
+    }
+
+    fn said(text: &str) -> View {
+        if text.trim() == "list" { View::List } else { View::Keyboard }
+    }
+
+    fn last() -> View {
+        View::said(&View::file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default())
+    }
+
+    fn keep(self) {
+        let Some(file) = View::file() else { return };
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(file, if self == View::List { "list\n" } else { "keyboard\n" });
+    }
+}
+
 pub struct Keys {
+    view: View,
+    /// The list's: its picked row, and what was pressed to find it, as the field says it.
+    row: usize,
+    pressed: Option<String>,
+    scroll: ScrollHandle,
     focus: FocusHandle,
     search: Entity<TextInput>,
     /// `None` until niri answers, empty if it couldn't be asked.
@@ -42,7 +76,8 @@ pub fn start() {
     gpui_linux::inhibit_shortcuts_in("nami-desktop:keys");
 }
 
-pub fn toggle(cx: &mut App) {
+/// `view`: `None` is the last one picked.
+pub fn toggle(view: Option<View>, cx: &mut App) {
     let open = cx.default_global::<Open>().0.take();
     if let Some(window) = open {
         if window.update(cx, |this, window, cx| this.close(window, cx)).is_ok() {
@@ -67,13 +102,16 @@ pub fn toggle(cx: &mut App) {
                 let _ = this.update(cx, |keys, cx| {
                     let (binds, mac) = said.unwrap_or_default();
                     keys.mac = mac;
-                    keys.entries = Some(if binds.is_empty() { Vec::new() } else { board::entries(&binds, mac) });
+                    let mut entries = if binds.is_empty() { Vec::new() } else { board::entries(&binds, mac) };
+                    let faces: Vec<Face> = keys.keys.iter().map(|(_, f)| f.clone()).collect();
+                    board::on_faces(&mut entries, &faces);
+                    keys.entries = Some(entries);
                     keys.searched(cx);
                     cx.notify();
                 });
             })
             .detach();
-            Keys { focus: cx.focus_handle(), search, entries: None, mac: false, keys: drawn(), picked: Mods::NONE, hover: None, chosen: None, line_hover: None, asked: None, closing: false }
+            Keys { view: view.unwrap_or_else(View::last), row: 0, pressed: None, scroll: ScrollHandle::new(), focus: cx.focus_handle(), search, entries: None, mac: false, keys: drawn(), picked: Mods::NONE, hover: None, chosen: None, line_hover: None, asked: None, closing: false }
         })
     });
     let opened = surface::said("Keyboard Shortcuts", opened).ok();
@@ -83,7 +121,7 @@ pub fn toggle(cx: &mut App) {
 
 fn drawn() -> Vec<(Cap, Face)> {
     #[cfg(target_os = "linux")]
-    let (layout, said): (String, Vec<board::Said>) = gpui_linux::keyboard_keys().map(|(name, keys)| (name, keys.into_iter().map(|k| board::Said { code: k.code, name: k.name, text: k.text }).collect())).unwrap_or_default();
+    let (layout, said): (String, Vec<board::Said>) = gpui_linux::keyboard_keys().map(|(name, keys)| (name, keys.into_iter().map(|k| board::Said { code: k.code, name: k.name, text: k.text, shifted: k.shifted }).collect())).unwrap_or_default();
     #[cfg(not(target_os = "linux"))]
     let (layout, said): (String, Vec<board::Said>) = Default::default();
     board::board(board::iso(&layout)).into_iter().filter_map(|cap| Some((cap, board::face(cap.code, &said)?))).collect()
@@ -140,12 +178,124 @@ impl Keys {
         }
         self.chosen = None;
         self.line_hover = None;
+        self.row = 0;
+        self.scroll.scroll_to_item(0);
+        if self.pressed.as_ref() != Some(&query) {
+            self.pressed = None;
+        }
         cx.notify();
+    }
+
+    fn rows(&self, cx: &App) -> Vec<board::Row> {
+        self.entries.as_ref().map(|e| board::rows(e, &self.query(cx), self.pressed.is_some())).unwrap_or_default()
+    }
+
+    fn pick(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = view;
+        std::thread::spawn(move || view.keep());
+        // What was pressed means nothing to the keyboard's search.
+        if self.pressed.take().is_some() {
+            self.search.update(cx, |field, cx| field.set(cx, ""));
+        }
+        self.row = 0;
+        window.focus(&gpui::Focusable::focus_handle(self.search.read(cx), cx), cx);
+        cx.notify();
+    }
+
+    /// The scroll's child that `row` is: each category has a heading before its rows.
+    fn child_of(rows: &[board::Row], row: usize) -> usize {
+        row + rows.iter().take(row + 1).enumerate().filter(|(i, r)| *i == 0 || rows[i - 1].kind != r.kind).count()
+    }
+
+    fn move_to(&mut self, row: usize, rows: &[board::Row], cx: &mut Context<Self>) {
+        self.row = row;
+        // The first one's heading comes into view with it.
+        self.scroll.scroll_to_item(if row == 0 { 0 } else { Self::child_of(rows, row) });
+        cx.notify();
+    }
+
+    fn key_in_list(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        let key = k.key.as_str();
+        // gpui leaves Shift out of a press that types a symbol.
+        let held = Mods { shift: window.modifiers().shift || k.modifiers.shift, super_: k.modifiers.platform, ctrl: k.modifiers.control, alt: k.modifiers.alt };
+        let alone = held.is_empty();
+        match key {
+            "escape" if alone => {
+                if !event.is_held {
+                    self.close(window, cx);
+                }
+            }
+            "enter" if alone => {
+                if let Some(run) = self.rows(cx).get(self.row).and_then(|r| r.run.clone()) {
+                    self.run(run, window, cx);
+                }
+            }
+            "down" | "up" if alone => {
+                let rows = self.rows(cx);
+                let to = if key == "down" { (self.row + 1).min(rows.len().saturating_sub(1)) } else { self.row.saturating_sub(1) };
+                self.move_to(to, &rows, cx);
+            }
+            _ => {
+                // The field's own (Ctrl+A, Ctrl+V) while there's text typed in it.
+                let editing = self.pressed.is_none() && !self.query(cx).is_empty();
+                let of_field = held.ctrl && !held.super_ && !held.alt && editing;
+                let types = !held.super_ && !held.ctrl && !held.alt;
+                let edits = matches!(key, "backspace" | "delete" | "left" | "right" | "home" | "end" | "tab" | "space");
+                let function = key == "print" || key.strip_prefix('f').is_some_and(|n| n.parse::<u8>().is_ok());
+                if of_field || (types && (edits || !function)) {
+                    return;
+                }
+                let Some(face) = self.key_pressed(key, held.shift).filter(|(_, f)| f.modifier.is_none()).cloned() else {
+                    cx.stop_propagation();
+                    return;
+                };
+                // (niri's name for it, or its character where that's what a bind has.)
+                let by_label = self.entries.iter().flatten().any(|e| e.mods == held && !e.on(&face.1.bind) && e.on_face(&face.1));
+                let name = if by_label || face.1.bind.starts_with("dead_") { &face.1.label } else { &face.1.bind };
+                let said = if held.is_empty() { name.clone() } else { format!("{}+{name}", held.said()) };
+                self.pressed = Some(said.clone());
+                // Selected, so what's typed next takes its place.
+                self.search.update(cx, |field, cx| {
+                    field.set(cx, &said);
+                    field.pick_all(cx);
+                });
+                cx.notify();
+            }
+        }
+        cx.stop_propagation();
+    }
+
+    /// The key pressed, by its code: gpui names it as on a US keyboard where it types no ASCII.
+    fn key_pressed(&self, key: &str, shift: bool) -> Option<&(Cap, Face)> {
+        let on = |code: u32| self.keys.iter().find(|(c, _)| c.code == code);
+        #[cfg(target_os = "linux")]
+        if let Some(found) = gpui_linux::key_pressed().and_then(|k| on(k.code)) {
+            return Some(found);
+        }
+        let faces: Vec<(u32, Face)> = self.keys.iter().map(|(c, f)| (c.code, f.clone())).collect();
+        on(board::code_of_pressed(key, shift, &faces)?)
+    }
+
+    /// The view that the keys pressed open, on this layout.
+    fn opened_by(&self, event: &KeyDownEvent, window: &Window) -> Option<View> {
+        let k = &event.keystroke;
+        // gpui leaves Shift out of a press that types a symbol.
+        let held = Mods { shift: window.modifiers().shift || k.modifiers.shift, super_: k.modifiers.platform, ctrl: k.modifiers.control, alt: k.modifiers.alt };
+        if held.is_empty() {
+            return None;
+        }
+        // Without niri's word on them, as on a US keyboard.
+        if self.entries.as_ref().is_none_or(Vec::is_empty) {
+            return (held.super_ && !held.alt && matches!(k.key.as_str(), "/" | "?")).then_some(if held.ctrl { View::List } else { View::Keyboard });
+        }
+        let list = self.entry_at(self.key_pressed(&k.key, held.shift)?.0.code, held)?.opens()?;
+        Some(if list { View::List } else { View::Keyboard })
     }
 
     fn entry_at(&self, code: u32, mods: Mods) -> Option<&Entry> {
         let face = &self.keys.iter().find(|(c, _)| c.code == code)?.1;
-        self.entries.as_ref()?.iter().find(|e| e.mods == mods && e.on(&face.bind))
+        self.entries.as_ref()?.iter().find(|e| e.mods == mods && e.on_face(face))
     }
 
     fn in_layer(&self, mods: Mods, query: &str) -> Vec<&Entry> {
@@ -158,13 +308,12 @@ impl Keys {
             seen.push(key);
             first
         });
-        list.sort_by_key(|e| (Kind::ALL.iter().position(|k| *k == e.kind), !self.keys.iter().any(|(_, f)| e.on(&f.bind))));
+        list.sort_by_key(|e| (Kind::ALL.iter().position(|k| *k == e.kind), !self.keys.iter().any(|(_, f)| e.on_face(f))));
         list
     }
 
     /// Runs after closing, so it acts on the window that was in front.
-    fn run(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(action) = entry.run.clone() else { return };
+    fn run(&mut self, action: serde_json::Value, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
         std::thread::spawn(move || {
             std::thread::sleep(crate::motion::ms(OUT + 80));
@@ -175,6 +324,11 @@ impl Keys {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let key = k.key.as_str();
+        let opens = self.opened_by(event, window);
+        if self.view == View::List && opens.is_none() {
+            self.key_in_list(event, window, cx);
+            return;
+        }
         // Ignore repeat: a held Esc that closed something else would close this too.
         if key == "escape" {
             if !event.is_held {
@@ -190,8 +344,14 @@ impl Keys {
             cx.stop_propagation();
             return;
         }
-        if k.modifiers.platform && (key == "/" || key == "?") {
-            self.close(window, cx);
+        // The keys that open it close it; the list's show it from the keyboard.
+        if let Some(view) = opens {
+            if view == View::List && self.view == View::Keyboard {
+                self.view = View::List;
+                cx.notify();
+            } else {
+                self.close(window, cx);
+            }
             cx.stop_propagation();
             return;
         }
@@ -200,8 +360,8 @@ impl Keys {
             let query = self.query(cx);
             let chosen = self.chosen.and_then(|c| self.entry_at(c, layer)).cloned();
             let found = chosen.or_else(|| self.in_layer(layer, &query).into_iter().find(|e| e.run.is_some() && (query.is_empty() || board::matches(e, &query))).cloned());
-            if let Some(entry) = found {
-                self.run(&entry, window, cx);
+            if let Some(action) = found.and_then(|e| e.run) {
+                self.run(action, window, cx);
             }
             cx.stop_propagation();
             return;
@@ -209,9 +369,10 @@ impl Keys {
         // Ctrl combos go to the search field while it has text.
         let shortcut = k.modifiers.platform || k.modifiers.alt || (k.modifiers.control && self.query(cx).is_empty());
         if shortcut {
-            let faces: Vec<(u32, Face)> = self.keys.iter().map(|(c, f)| (c.code, f.clone())).collect();
-            if let Some(code) = board::code_of_pressed(key, &faces) {
-                self.picked = Mods { super_: k.modifiers.platform, ctrl: k.modifiers.control, shift: k.modifiers.shift, alt: k.modifiers.alt };
+            // gpui leaves Shift out of a press that types a symbol.
+            let shift = k.modifiers.shift || window.modifiers().shift;
+            if let Some(code) = self.key_pressed(key, shift).map(|(c, _)| c.code) {
+                self.picked = Mods { super_: k.modifiers.platform, ctrl: k.modifiers.control, shift, alt: k.modifiers.alt };
                 self.chosen = Some(code);
                 cx.notify();
             }
@@ -228,9 +389,9 @@ impl Keys {
             return;
         }
         let layer = self.layer(window);
-        match self.entry_at(code, layer).cloned() {
-            Some(entry) if entry.run.is_some() => self.run(&entry, window, cx),
-            _ => {
+        match self.entry_at(code, layer).and_then(|e| e.run.clone()) {
+            Some(action) => self.run(action, window, cx),
+            None => {
                 self.chosen = Some(code);
                 cx.notify();
             }
@@ -243,7 +404,7 @@ impl Keys {
         let entry = face.modifier.is_none().then(|| self.entry_at(code, layer)).flatten();
         let held = face.modifier.is_some_and(|m| layer.has(m));
         let found = query.is_empty() || entry.is_some_and(|e| board::matches(e, query));
-        let pointed = self.hover == Some(code) || self.chosen == Some(code) || self.line_hover.and_then(|i| self.in_layer(layer, query).get(i).map(|e| e.on(&face.bind))).unwrap_or(false);
+        let pointed = self.hover == Some(code) || self.chosen == Some(code) || self.line_hover.and_then(|i| self.in_layer(layer, query).get(i).map(|e| e.on_face(face))).unwrap_or(false);
         let small = cap.h < 1.;
         let (fill, line, label_ink, ink) = match (entry, held) {
             (_, true) => (rgb(color::accent_fill()), rgba((color::accent_fill() << 8) | 0xff), color::on_accent(), color::on_accent()),
@@ -361,7 +522,11 @@ impl Keys {
                         cx.notify();
                     }
                 }))
-                .on_click(cx.listener(move |this, _, window, cx| this.run(&entry, window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(action) = entry.run.clone() {
+                        this.run(action, window, cx);
+                    }
+                }))
                 .child(mark(e.kind == Kind::InApps, 6.))
                 .child(div().flex_1().min_w_0().truncate().child(e.long.clone()))
                 .child(div().flex_none().text_size(px(text::META)).text_color(rgb(color::muted())).child(board::key_said(&e.key)))
@@ -379,10 +544,108 @@ impl Keys {
             .children(rows)
             .into_any_element()
     }
-}
 
-impl Render for Keys {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn views(&self, cx: &mut Context<Self>) -> gpui::Div {
+        crate::look::segments().children([(View::Keyboard, "keys-as-board", "Keyboard"), (View::List, "keys-as-list", "List")].map(|(view, id, label)| {
+            crate::look::segment(id, label, self.view == view)
+                .relative()
+                .role(gpui::Role::RadioButton)
+                .aria_label(label)
+                .aria_selected(self.view == view)
+                .child(crate::look::placed(id))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| this.pick(view, window, cx)))
+        }))
+    }
+
+    fn field(&self) -> gpui::Div {
+        div().h(px(30.)).flex().items_center().gap(px(8.)).px(px(10.)).rounded(px(crate::look::shape::ROW)).bg(color::steadied(color::round_off())).child(glyph("search", 14., color::muted())).child(div().flex_1().min_w_0().child(self.search.clone()))
+    }
+
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        const WIDTH: f32 = 520.;
+        const TALL: f32 = 440.;
+        let rows = self.rows(cx);
+        let room = f32::from(window.viewport_size().height) / crate::look::scale() - 160.;
+        let mut lines: Vec<gpui::AnyElement> = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            if i == 0 || rows[i - 1].kind != row.kind {
+                lines.push(surface::section(row.kind.name()).flex_none().pt(px(if i == 0 { 2. } else { 12. })).pb(px(4.)).into_any_element());
+            }
+            let (run, on) = (row.run.clone(), self.row == i);
+            lines.push(
+                // (Without list_row's hover: the row under the pointer is the picked one once it
+                // moves, and only one looks picked while the arrows do.)
+                div()
+                    .id(("key-row", i))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .rounded(px(crate::look::shape::ROW))
+                    .cursor_pointer()
+                    .press_row()
+                    .min_h(px(28.))
+                    .py(px(4.))
+                    .when(run.is_none(), |d| d.cursor_default())
+                    .when(on, |d| d.bg(color::row_picked()))
+                    .role(gpui::Role::ListItem)
+                    .aria_label(format!("{}, {}", row.long, row.combos.join(" or ")))
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.row != i {
+                            this.row = i;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(action) = run.clone() {
+                            this.run(action, window, cx);
+                        }
+                    }))
+                    .child(div().flex_1().min_w_0().truncate().child(row.long.clone()))
+                    // Two are enough to know it by; a search by the others finds it too.
+                    .child(div().flex_none().text_color(rgb(color::muted())).child(row.combos.iter().take(2).cloned().collect::<Vec<_>>().join(" or ")))
+                    .into_any_element(),
+            );
+        }
+        let said = match &self.entries {
+            None => Some(crate::motion::looking("keys-looking", "Loading…")),
+            Some(e) if e.is_empty() => Some("Shortcuts can't be loaded right now.".into_any_element()),
+            Some(_) if rows.is_empty() => Some(match &self.pressed {
+                Some(combo) => format!("Nothing uses {combo}.").into_any_element(),
+                None => "No shortcuts found. Try a different search.".into_any_element(),
+            }),
+            Some(_) => None,
+        };
+        surface::sheet_round("panel", crate::look::shape::FLOATING, cx)
+            .id("keys-list")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .role(gpui::Role::Dialog)
+            .aria_label("Keyboard Shortcuts")
+            .w(px(WIDTH))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .p(px(12.))
+            .child(div().flex().items_center().gap(px(10.)).child(self.field().flex_1().min_w_0()).child(self.views(cx)))
+            .child(
+                div()
+                    .id("keys-rows")
+                    // As tall whatever's found, so the panel doesn't move while typing.
+                    .h(px(TALL.min(room)))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .children(lines)
+                    .children(said.map(|s| div().px(px(10.)).py(px(8.)).text_color(rgb(color::muted())).child(s))),
+            )
+            .into_any_element()
+    }
+
+    fn board(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let layer = self.layer(window);
         let query = self.query(cx);
         let wide = f32::from(window.viewport_size().width) / crate::look::scale();
@@ -429,7 +692,7 @@ impl Render for Keys {
             Some(_) => self.side(layer, &query, board_h, cx),
         };
         let nothing_found = !query.is_empty() && found.is_empty() && self.entries.is_some();
-        let panel = surface::sheet_round("panel", crate::look::shape::FLOATING, cx)
+        surface::sheet_round("panel", crate::look::shape::FLOATING, cx)
             .id("keys")
             .flex()
             .flex_col()
@@ -442,7 +705,7 @@ impl Render for Keys {
                     .justify_between()
                     .gap(px(20.))
                     .child(div().flex().flex_col().gap(px(2.)).child(div().type_size(text::HEADLINE).font_weight(FontWeight::SEMIBOLD).child("Keyboard Shortcuts")).child(div().text_color(rgb(color::muted())).child("Hold Super, Ctrl, Alt or Shift, or click them below, to see what each key does.")))
-                    .child(div().w(px(SIDE)).flex_none().h(px(30.)).flex().items_center().gap(px(8.)).px(px(10.)).rounded(px(crate::look::shape::ROW)).bg(color::steadied(color::round_off())).child(glyph("search", 14., color::muted())).child(div().flex_1().min_w_0().child(self.search.clone()))),
+                    .child(div().flex().flex_none().items_center().gap(px(10.)).child(self.views(cx)).child(self.field().w(px(SIDE)).flex_none())),
             )
             .child(div().flex().flex_wrap().items_center().gap(px(6.)).child(div().flex().flex_wrap().items_center().gap(px(2.)).p(px(2.)).rounded_full().bg(color::segment_track()).children(chips)).when(nothing_found, |d| d.child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child("No shortcuts found. Try a different search."))))
             .child(div().flex().gap(px(24.)).child(drawn).child(div().w(px(SIDE)).flex_none().child(side)))
@@ -483,7 +746,17 @@ impl Render for Keys {
                                     .child("Keyboard Settings…"),
                             ),
                     ),
-            );
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for Keys {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = match self.view {
+            View::Keyboard => self.board(window, cx),
+            View::List => self.list(window, cx),
+        };
         let reduced = crate::motion::reduced();
         let root = div()
             .id("keys-root")
@@ -499,7 +772,7 @@ impl Render for Keys {
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
             .font_family("Geist")
-            .child(panel.relative());
+            .child(div().relative().child(panel));
         if self.closing {
             root.with_animation("keys-going", Animation::new(crate::motion::ms(OUT)).with_easing(crate::motion::ease_out()), |el, t| el.opacity(1. - t)).into_any_element()
         } else if reduced {
@@ -507,5 +780,24 @@ impl Render for Keys {
         } else {
             root.with_animation("keys-coming", Animation::new(crate::motion::ms(IN)).with_easing(crate::motion::ease_out()), |el, t| el.opacity(t).pt(px(8. * (1. - t)))).into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_kept() {
+        assert_eq!(View::said("list\n"), View::List);
+        assert_eq!(View::said("keyboard\n"), View::Keyboard);
+        assert_eq!(View::said(""), View::Keyboard);
+    }
+
+    #[test]
+    fn a_rows_place_among_the_headings() {
+        let row = |kind| board::Row { kind, long: String::new(), combos: Vec::new(), run: None };
+        let rows = [row(Kind::Windows), row(Kind::Windows), row(Kind::Apps)];
+        assert_eq!([0, 1, 2].map(|i| Keys::child_of(&rows, i)), [1, 2, 4]);
     }
 }

@@ -1,0 +1,78 @@
+The first move after a menu's closed with a key counts (namiOS's).
+
+A program that closes its pop-up itself leaves the pointer's pop-up grab to end at the next move.
+smithay ends it by sending the pointer to where it was before that move, and the move is lost: a
+click right after pressed what was under the pointer as the menu closed. The grab ends here
+without going back, and the pointer goes where it was moved.
+
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index d27e7d0..5be7c2d 100644
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -4,7 +4,7 @@ use calloop::Interest;
+ use niri_config::PresetSize;
+ use smithay::desktop::{
+     find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output, utils, LayerSurface,
+-    PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, PopupUngrabStrategy, Window,
++    PopupKeyboardGrab, PopupKind, PopupManager, PopupUngrabStrategy, Window,
+     WindowSurfaceType,
+ };
+ use smithay::input::pointer::Focus;
+@@ -402,7 +402,7 @@ impl XdgShellHandler for State {
+             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+         }
+         // (A press held as it opened stays with the program, wherever it's let go.)
+-        let pointer_grab = HeldPopupPointerGrab::new(PopupPointerGrab::new(&grab), root.clone());
++        let pointer_grab = HeldPopupPointerGrab::new(&grab, root.clone());
+         pointer.set_grab(self, pointer_grab, serial, Focus::Keep);
+         self.niri.popup_grab = Some(PopupGrabState {
+             root,
+diff --git a/src/input/held_popup_grab.rs b/src/input/held_popup_grab.rs
+index cf8d7a3..837a8c8 100644
+--- a/src/input/held_popup_grab.rs
++++ b/src/input/held_popup_grab.rs
+@@ -8,9 +8,9 @@
+ //! down keeps it until every button's up; here, while a button's held, the pointer stays with the
+ //! last of the program's surfaces it was over (where it is, outside it, is still said to it), so
+ //! the program hears the release and can close its menu. With no button held it's
+-//! smithay's grab as it was.
++//! smithay's grab as it was, but for the move that ends it: see `motion`.
+ 
+-use smithay::desktop::PopupPointerGrab;
++use smithay::desktop::{PopupGrab, PopupPointerGrab};
+ use smithay::input::pointer::{
+     AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+     GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
+@@ -26,13 +26,14 @@ use crate::niri::State;
+ 
+ pub struct HeldPopupPointerGrab {
+     inner: PopupPointerGrab<State>,
++    grab: PopupGrab<State>,
+     /// The surface the grab's for (its pop-ups' root): the program it keeps the pointer with.
+     root: WlSurface,
+ }
+ 
+ impl HeldPopupPointerGrab {
+-    pub fn new(inner: PopupPointerGrab<State>, root: WlSurface) -> Self {
+-        Self { inner, root }
++    pub fn new(grab: &PopupGrab<State>, root: WlSurface) -> Self {
++        Self { inner: PopupPointerGrab::new(grab), grab: grab.clone(), root }
+     }
+ 
+     fn is_the_programs(&self, surface: &WlSurface) -> bool {
+@@ -48,6 +49,15 @@ impl PointerGrab<State> for HeldPopupPointerGrab {
+         focus: Option<(<State as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
+         event: &MotionEvent,
+     ) {
++        // The menu's closed by its program (a key in it): smithay ends the grab at the first move
++        // after, but sends the pointer to where it was before that move, and the move is lost. A
++        // click there pressed what was under the pointer as the menu closed.
++        if self.grab.has_ended() {
++            handle.unset_grab(self, data, event.serial, event.time, false);
++            handle.motion(data, focus, event);
++            return;
++        }
++
+         let leaving = !focus.as_ref().is_some_and(|(s, _)| self.is_the_programs(s));
+         let focus = if leaving && !handle.current_pressed().is_empty() {
+             // Held: where it was, if that's the program's.

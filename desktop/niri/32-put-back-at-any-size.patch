@@ -1,0 +1,95 @@
+A window put back where it floated stays there, however small it was meanwhile (namiOS's).
+
+A window that floated partly under the dock went back there as windows float again (16), then took
+its size back; if it had been smaller in Tiling or Scrolling, that was a window grown by itself,
+which moves clear of the dock (07). The first size it takes after it's put back is its own.
+
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index 101302c..52d6398 100644
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -133,6 +133,9 @@ struct Data {
+ 
+     /// Working area used for conversions.
+     working_area: Rectangle<f64, Logical>,
++
++    /// Put back where it floated before, at a size it's yet to take.
++    put_back: bool,
+ }
+ 
+ impl Data {
+@@ -146,6 +149,7 @@ impl Data {
+             logical_pos: Point::default(),
+             size: Size::default(),
+             working_area,
++            put_back: false,
+         };
+         rv.update(tile);
+         rv.set_logical_pos(logical_pos);
+@@ -1557,8 +1561,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
+ 
+         // As on a Mac, a window that floats keeps clear of the dock and the bar: grown by itself
+         // past them, it moves back, its top in view; bigger than the room there is, it's asked to
+-        // fit. (Not one resized by hand, nor one put partly under them.)
+-        if resize.is_none() && !tiled && data.size != prev_size {
++        // fit. (Not one resized by hand, nor one put partly under them; nor one that takes the size
++        // it had as it floated before.)
++        let put_back = data.size != prev_size && std::mem::take(&mut data.put_back);
++        if resize.is_none() && !tiled && !put_back && data.size != prev_size {
+             let area = self.working_area;
+             let (x, y) = (
+                 data.logical_pos.x + prev_size.w <= area.loc.x + area.size.w + 0.5,
+@@ -1975,6 +1981,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+                         size.w = ensure_min_max_size(size.w, min.w, max.w);
+                         size.h = ensure_min_max_size(size.h, min.h, max.h);
+                         win.request_size_once(size, true);
++                        self.data[idx].put_back = tile.window_size().to_i32_round() != size;
+                     }
+                     let pos = self.scale_by_working_area(place.pos);
+                     self.move_to(idx, pos, true);
+diff --git a/src/layout/tests/remember.rs b/src/layout/tests/remember.rs
+index af10912..a861586 100644
+--- a/src/layout/tests/remember.rs
++++ b/src/layout/tests/remember.rs
+@@ -350,3 +350,41 @@ fn zoomed_in_tiling_goes_to_scrolling() {
+     ]);
+     check_ops_on_layout(&mut layout, [Op::WindowsMode { from: 1, to: 0 }]);
+ }
++
++/// Shorter in Tiling than it floats, it grows as it floats again: that isn't a window grown by
++/// itself, which moves clear of the dock.
++#[test]
++fn partly_past_the_edge_stays_there_from_any_size() {
++    let mut layout = check_ops([
++        Op::AddOutput(1),
++        floating(1, 500, 600),
++        floating(2, 500, 600),
++        floating(3, 500, 600),
++        floating(4, 500, 600),
++    ]);
++    for id in 1..=4 {
++        check_ops_on_layout(
++            &mut layout,
++            [
++                Op::MoveFloatingWindow {
++                    id: Some(id),
++                    x: PositionChange::SetFixed(300.),
++                    y: PositionChange::SetFixed(300.),
++                    animate: false,
++                },
++                Op::Communicate(id),
++            ],
++        );
++    }
++    let sorted = |layout: &Layout<TestWindow>| {
++        let mut places = floating_places(layout);
++        places.sort_by_key(|p| p.0);
++        places
++    };
++    let before = sorted(&layout);
++    switch(&mut layout, "floating", "tiling");
++    let heights: Vec<i32> = layout.windows().map(|(_, win)| win.0.bbox.get().size.h).collect();
++    assert!(heights.iter().any(|h| 300 + *h < 720), "{heights:?}");
++    switch(&mut layout, "tiling", "floating");
++    assert_eq!(sorted(&layout), before);
++}

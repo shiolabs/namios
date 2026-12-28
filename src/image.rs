@@ -514,14 +514,15 @@ fn config_tree<W: Write>(t: &mut Tar<W>, rel: &str, src: &Path, computer: bool, 
             let theirs = person.or_else(|| crate::config::person_of(&e.path()).map(|login| people.get(&login).copied().unwrap_or(0)));
             config_tree(t, &format!("{rel}/{name}"), &e.path(), false, people, theirs)?;
         } else if ty.is_file() {
+            // (A program in a package's own folder is one there too.)
+            let exec = if std::fs::metadata(e.path())?.permissions().mode() & 0o100 != 0 { 0o111 } else { 0 };
             if let Some(uid) = person {
-                let exec = std::fs::metadata(e.path())?.permissions().mode() & 0o110;
-                t.file_from_owned(&format!("{rel}/{name}"), 0o660 | exec, uid, super::system::WHEEL, &e.path())?;
+                t.file_from_owned(&format!("{rel}/{name}"), 0o660 | (exec & 0o110), uid, super::system::WHEEL, &e.path())?;
             } else if crate::profile::is_system_file(&name) {
                 // Contains password hashes.
                 t.file_from_for(&format!("{rel}/{name}"), 0o640, super::system::WHEEL, &e.path())?;
             } else {
-                t.file_from(&format!("{rel}/{name}"), 0o644, &e.path())?;
+                t.file_from(&format!("{rel}/{name}"), 0o644 | exec, &e.path())?;
             }
         }
     }
@@ -561,6 +562,29 @@ mod tests {
             assert!(!is_dir || image.join(new).is_dir(), "{new}");
         }
         assert_eq!(std::fs::read_to_string(image.join("db/abc-hello.json")).unwrap(), "{}", "read through its old name");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Regression: a program in a package's folder came out as 0644, and the computer's next
+    /// build of that package installed it so ("niri: Permission denied").
+    #[test]
+    fn a_program_in_a_packages_folder_stays_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("nami-image-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (src, out) = (dir.join("packages"), dir.join("out"));
+        std::fs::create_dir_all(src.join("tool/src")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        for (f, mode) in [("tool/src/run", 0o700), ("tool/package.nami", 0o600)] {
+            std::fs::write(src.join(f), "x").unwrap();
+            std::fs::set_permissions(src.join(f), std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let mut t = Tar::new(Vec::new());
+        config_tree(&mut t, "packages", &src, false, &Default::default(), None).unwrap();
+        std::fs::write(dir.join("t.tar"), t.finish().unwrap()).unwrap();
+        assert!(Command::new("tar").arg("-xpf").arg(dir.join("t.tar")).arg("-C").arg(&out).arg("--no-same-owner").status().unwrap().success());
+        let mode = |f: &str| std::fs::metadata(out.join("packages").join(f)).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode("tool/src/run"), mode("tool/package.nami")), (0o755, 0o644));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Whole days from today to the date; 0 once it has come.
+case $1 in
+	[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;;
+	*) echo "Write the date as 2027-07-01." >&2; exit 1 ;;
+esac
+# (At noon in UTC, so summer time takes no day away.)
+then=$(date -u -d "$1 12:00" +%s 2>/dev/null) || { echo "There is no $1." >&2; exit 1; }
+left=$(((then - $(date -u -d "$(date +%F) 12:00" +%s)) / 86400))
+[ "$left" -gt 0 ] || left=0
+echo "$left"

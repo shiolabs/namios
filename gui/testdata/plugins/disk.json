@@ -1,0 +1,39 @@
+[
+ {
+  "is": "section",
+  "title": "Disk usage",
+  "items": [
+   {
+    "is": "progress",
+    "title": "Home folder",
+    "value": 412,
+    "max": 512,
+    "detail": "412 of 512 GB"
+   },
+   {
+    "is": "chart",
+    "title": "Largest folders",
+    "values": [
+     148,
+     92.4,
+     61,
+     22.5,
+     8.1
+    ],
+    "labels": [
+     "Videos",
+     "Pictures",
+     "Projects",
+     "Downloads",
+     "Documents"
+    ],
+    "unit": "GB"
+   }
+  ]
+ },
+ {
+  "is": "button",
+  "id": "x",
+  "label": "Measure Again"
+ }
+]

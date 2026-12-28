@@ -1,0 +1,8 @@
+// The next public holidays in one country.
+package public-holidays {
+	files {
+		~/.local/share/nami/plugins/public-holidays {
+			source ./plugin
+		}
+	}
+}

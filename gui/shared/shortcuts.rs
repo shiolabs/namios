@@ -32,7 +32,7 @@ pub const ALL: &[Shortcut] = &[
     s("screens", "Display Mode", "Mod+P", "Mod+Alt+P", r#"spawn "/etc/namios/screens" "pick";"#),
     s("terminal", "Terminal", "Mod+T", "Mod+Alt+T", r#"spawn "ghostty";"#),
     s("files", "Files", "Mod+E", "Mod+Alt+E", r#"spawn "nautilus";"#),
-    s("browser", "Web Browser", "Mod+B", "Mod+Alt+B", r#"spawn "firefox";"#),
+    s("browser", "Web Browser", "Mod+B", "Mod+Alt+B", r#"spawn "/run/current-system/sw/bin/nami-desktop" "browser";"#),
     s("overview", "Show All Windows", "Mod+O", "Mod+Ctrl+O", "toggle-overview;"),
     s("screenshot", "Screenshot of Selected Area", "Print", "Print", "screenshot show-pointer=false;"),
     s("screenshot-screen", "Screenshot of Entire Screen", "Mod+Shift+3", "Mod+Shift+3", "screenshot-screen show-pointer=false;"),

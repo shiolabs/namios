@@ -1,0 +1,41 @@
+{
+ "https://api.github.com/repos/": {
+  "workflow_runs": [
+   {
+    "name": "Runner",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-28T11:21:00Z",
+    "display_title": "Add internal shared file dialog"
+   },
+   {
+    "name": "Static checks",
+    "status": "queued",
+    "conclusion": null,
+    "created_at": "2026-12-28T11:18:00Z",
+    "display_title": "Fix SpinBox theme colors"
+   },
+   {
+    "name": "Runner",
+    "status": "completed",
+    "conclusion": "failure",
+    "created_at": "2026-12-28T10:47:00Z",
+    "display_title": "Avoid heap allocations for clear colors"
+   },
+   {
+    "name": "Linux builds",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-28T10:02:00Z",
+    "display_title": "Bump the documentation version"
+   },
+   {
+    "name": "Web builds",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-28T09:30:00Z",
+    "display_title": "Use one scene screen"
+   }
+  ]
+ }
+}

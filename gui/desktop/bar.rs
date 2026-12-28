@@ -708,8 +708,8 @@ impl Render for Bar {
             let symbol = if cx.global::<crate::settings::Now>().0.read(cx).weather_fahrenheit { "°F" } else { "°C" };
             cx.global::<crate::extras::Shared>().0.read(cx).weather.as_ref().map(|w| (crate::extras::weather_icon(w.code), format!("{}{symbol}", w.now)))
         };
-        let plugin_lines: Vec<_> = cx.global::<crate::extras::Shared>().0.read(cx).bar.iter().filter(|l| !l.text.is_empty()).map(|line| {
-            let click = line.click.clone();
+        let plugin_lines: Vec<_> = cx.global::<crate::extras::Shared>().0.read(cx).bar.iter().filter(|l| !l.text.is_empty() || l.panel).map(|line| {
+            let (click, panel, id) = (line.click.clone(), line.panel, line.id.clone());
             let key = format!("plugin-{}", line.id);
             let _ink = ink(&key, 2, 4.5);
             let text = color::text();
@@ -725,9 +725,12 @@ impl Render for Bar {
                 .items_center()
                 .gap(px(6.))
                 .rounded(px(crate::look::shape::ROW))
-                .when(!click.is_empty(), |d| d.cursor_pointer().press_row().hover(|s| s.bg(lit())))
-                .on_click(move |_, _, _| {
-                    if !click.is_empty() {
+                .when(panel || !click.is_empty(), |d| d.cursor_pointer().press_row().hover(|s| s.bg(lit())))
+                .when(panel, |d| d.role(gpui::Role::Button).aria_label(line.text.clone()))
+                .on_click(move |e, _, cx| {
+                    if panel {
+                        crate::plugin_panel::toggle(&id, Some(f32::from(e.position().x)), true, cx);
+                    } else if !click.is_empty() {
                         niri::spawn(&click);
                     }
                 })

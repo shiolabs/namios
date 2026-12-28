@@ -10,7 +10,7 @@ use super::preferences::{card, quiet_row, row, said_switch, switch};
 use crate::look::{Stop, pill, px, shape, text};
 use crate::ui::color;
 use crate::widget_faces::{self as faces, Look};
-use crate::widget_layout::{self as layout, Item, KINDS, Kind, Size};
+use crate::widget_layout::{self as layout, Item, KINDS, Size};
 use crate::Shell;
 
 const CITIES: [(&str, &str); 8] = [
@@ -39,20 +39,6 @@ fn write(g: &mut Shell, items: Vec<Item>, cx: &mut Context<Shell>) {
         }
     }
     super::setup::set_now(g, json!(["namios", "widgets", "items"]), layout::items_value(&items), cx);
-}
-
-pub fn icon_of(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Clock => "clock",
-        Kind::Calendar => "calendar",
-        Kind::Weather => "cloud-sun",
-        Kind::System => "cpu",
-        Kind::Battery => "battery",
-        Kind::Playing => "music",
-        Kind::Photos => "image",
-        Kind::Note => "sticky-note",
-        Kind::Places => "folder",
-    }
 }
 
 fn sample() -> faces::Data {
@@ -86,7 +72,7 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
                 list.remove(i);
                 write(this, list, cx);
             }));
-            let icon = div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded(px(shape::ROW)).bg(color::push()).child(crate::icons::glyph(icon_of(item.kind), 15., color::muted()));
+            let icon = div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded(px(shape::ROW)).bg(color::push()).child(crate::icons::glyph(item.kind.icon(), 15., color::muted()));
             crate::look::group_row(i + 1 == n)
                 .min_h(px(52.))
                 .child(icon)
@@ -106,8 +92,9 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
 
     let data = sample();
     let noop: faces::Act = Rc::new(|_, _| {});
-    let tiles = KINDS.into_iter().enumerate().map(|(k, kind)| {
+    let tiles = KINDS.into_iter().chain(layout::plugin_kinds()).enumerate().map(|(k, kind)| {
         let item = Item::new(kind, Size::Small);
+        // (A plugin's isn't run here: its icon and name.)
         let preview = faces::frame(Size::Small, rgb(color::panel())).child(faces::face(1000 + k, &item, &data, Look::default(), noop.clone()));
         let add = div().flex().gap(px(4.)).children(kind.sizes().iter().map(|s| {
             let (s, list) = (*s, items.clone());

@@ -1,0 +1,40 @@
+from std import list
+from ./functions import folders
+
+plugin "Disk usage" {
+	about "The largest folders in a folder."
+	places {
+		settings
+	}
+	data {
+		folder "~"
+		found folders.sizes folder
+		largest list.first found 8
+		total list.sum found size
+	}
+	view {
+		section {
+			row "Folder" folder
+			row "Total" total
+			chart "Largest folders" largest {
+				x name
+				y size
+			}
+		}
+		section "Folders" {
+			for f in found {
+				row f.name f.size {
+					click {
+						set folder f.path
+					}
+				}
+				empty "No folders here."
+			}
+		}
+		button "Home folder" {
+			click {
+				set folder "~"
+			}
+		}
+	}
+}

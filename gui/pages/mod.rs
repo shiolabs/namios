@@ -16,6 +16,8 @@ pub mod moving;
 pub mod nearby;
 pub mod people;
 pub mod phone;
+pub mod plugin;
+pub mod plugin_tool;
 pub mod preferences;
 pub mod privacy;
 pub mod settings;

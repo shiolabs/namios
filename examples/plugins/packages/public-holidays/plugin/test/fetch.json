@@ -1,0 +1,54 @@
+{
+ "https://date.nager.at/api/v3/NextPublicHolidays/": [
+  {
+   "date": "2027-01-01",
+   "localName": "Nytårsdag",
+   "name": "New Year's Day"
+  },
+  {
+   "date": "2027-03-25",
+   "localName": "Skærtorsdag",
+   "name": "Maundy Thursday"
+  },
+  {
+   "date": "2027-03-26",
+   "localName": "Langfredag",
+   "name": "Good Friday"
+  },
+  {
+   "date": "2027-03-28",
+   "localName": "Påskedag",
+   "name": "Easter Sunday"
+  },
+  {
+   "date": "2027-03-29",
+   "localName": "2. Påskedag",
+   "name": "Easter Monday"
+  },
+  {
+   "date": "2027-05-06",
+   "localName": "Kristi Himmelfartsdag",
+   "name": "Ascension Day"
+  },
+  {
+   "date": "2027-05-16",
+   "localName": "Pinsedag",
+   "name": "Pentecost"
+  },
+  {
+   "date": "2027-05-17",
+   "localName": "2. Pinsedag",
+   "name": "Whit Monday"
+  },
+  {
+   "date": "2027-12-25",
+   "localName": "Juledag / 1. juledag",
+   "name": "Christmas Day"
+  },
+  {
+   "date": "2027-12-26",
+   "localName": "2. juledag",
+   "name": "St. Stephen's Day"
+  }
+ ]
+}

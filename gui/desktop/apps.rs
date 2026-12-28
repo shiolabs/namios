@@ -861,6 +861,25 @@ pub fn note_used(id: &str) {
     }
 }
 
+/// The default web browser, a new window of it when it has one. With none installed, Settings
+/// opens where one is chosen.
+pub fn open_browser() {
+    std::thread::spawn(|| {
+        let said = crate::bounded::text("xdg-mime", &["query", "default", "x-scheme-handler/https"], std::time::Duration::from_secs(5));
+        let all = all();
+        match browser(said.trim(), &all) {
+            Some(entry) => start(entry),
+            None => crate::niri::open_settings("default-apps"),
+        }
+    });
+}
+
+/// The one `xdg-mime` names, or any browser when that one is gone.
+fn browser<'a>(said: &str, all: &'a [Entry]) -> Option<&'a Entry> {
+    let id = said.strip_suffix(".desktop").unwrap_or(said);
+    all.iter().find(|e| !id.is_empty() && e.id.eq_ignore_ascii_case(id)).or_else(|| all.iter().find(|e| e.categories.iter().any(|c| c == "WebBrowser")))
+}
+
 pub fn start_id(id: &str) {
     let id = id.to_string();
     std::thread::spawn(move || {
@@ -895,6 +914,18 @@ mod tests {
             }
         }
         sys
+    }
+
+    #[test]
+    fn the_default_browser_or_any_that_is_installed() {
+        let mut brave = test_entry("Brave", "");
+        brave.categories = vec!["Network".into(), "WebBrowser".into()];
+        let all = [test_entry("Files", ""), brave, test_entry("Zen", "")];
+        let id = |said: &str| browser(said, &all).map(|e| e.id.as_str());
+        assert_eq!(id("zen.desktop"), Some("zen"));
+        assert_eq!(id("firefox.desktop"), Some("brave"));
+        assert_eq!(id(""), Some("brave"));
+        assert!(browser("firefox.desktop", &all[..1]).is_none());
     }
 
     #[test]

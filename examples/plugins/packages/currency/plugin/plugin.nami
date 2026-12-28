@@ -1,0 +1,90 @@
+from std import {
+	fetch
+	list
+	logic
+	math
+}
+
+plugin "Currency" {
+	about "An amount in another currency, at the day's reference rate."
+	places {
+		bar
+		widget
+	}
+	every "1h"
+	data {
+		amount 100
+		have "EUR"
+		want "DKK"
+		day fetch.json "https://api.frankfurter.dev/v1/latest?base={have}" {
+			date text
+			rates map number
+		}
+		found list.get day.rates want
+		same logic.equal have want
+		rate logic.choose same 1 found
+		exact math.multiply amount rate
+		total math.round exact 2
+	}
+	view {
+		section {
+			text-field "Amount" amount
+			choice "From" have {
+				options {
+					AUD
+					CAD
+					CHF
+					CNY
+					CZK
+					DKK
+					EUR
+					GBP
+					JPY
+					NOK
+					PLN
+					SEK
+					USD
+				}
+			}
+			choice "To" want {
+				options {
+					AUD
+					CAD
+					CHF
+					CNY
+					CZK
+					DKK
+					EUR
+					GBP
+					JPY
+					NOK
+					PLN
+					SEK
+					USD
+				}
+			}
+			row "{amount} {have}" "{total} {want}"
+			row "Rate" rate {
+				detail "From {day.date}"
+			}
+			button "Swap" {
+				click {
+					set have want
+					set want have
+				}
+			}
+		}
+	}
+	widget {
+		size small
+		text "{amount} {have}"
+		text "{total}" {
+			headline true
+		}
+		text want
+	}
+	bar {
+		icon "calculator"
+		text "{want} {rate}"
+	}
+}

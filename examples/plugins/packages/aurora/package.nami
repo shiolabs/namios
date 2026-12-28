@@ -1,0 +1,8 @@
+// The planetary Kp index, for the chance of northern lights.
+package aurora {
+	files {
+		~/.local/share/nami/plugins/aurora {
+			source ./plugin
+		}
+	}
+}

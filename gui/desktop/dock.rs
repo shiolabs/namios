@@ -1,5 +1,5 @@
 //! The dock: pinned and running apps on one edge of each screen, Trash last.
-//! Icons magnify under the pointer; files dropped on an app open in it, on the Trash they are trashed.
+//! Icons magnify under the pointer, out of the background; files dropped on an app open in it, on the Trash they are trashed.
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -70,7 +70,9 @@ pub struct Dock {
     edge: Option<WindowHandle<Edge>>,
     edge_opening: bool,
     edge_region: Vec<(f32, f32, f32, f32)>,
+    /// The background and the icons on it, which a menu opens clear of.
     shelf: Bounds<Pixels>,
+    behind: Option<WindowHandle<Shelf>>,
 }
 
 #[derive(Clone, Copy)]
@@ -164,6 +166,112 @@ impl Render for Edge {
     }
 }
 
+/// The Dock's background, on a surface of its own under the icons': niri blurs where a surface
+/// takes the pointer, and a magnified icon stands out of the background.
+pub struct Shelf {
+    position: Position,
+    /// Its start and length along the edge, its thickness, and how far it has slid out.
+    at: (f32, f32, f32, f32),
+    opacity: f32,
+    /// The length of the icons' surface: a bar on top leaves it less than this one's.
+    length: f32,
+    gone: bool,
+}
+
+impl Shelf {
+    fn open(display: &dyn PlatformDisplay, position: Position, cx: &mut App) -> Option<WindowHandle<Shelf>> {
+        let screen = display.bounds();
+        let deep = px(settings::DOCK_LARGEST + PADDING * 2. + EDGE);
+        let (anchor, size_of) = match position {
+            Position::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, size(screen.size.width, deep)),
+            Position::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, size(deep, screen.size.height)),
+            Position::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, size(deep, screen.size.height)),
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size_of))),
+            titlebar: None,
+            focus: false,
+            show: true,
+            is_movable: false,
+            display_id: Some(display.id()),
+            window_background: WindowBackgroundAppearance::Transparent,
+            app_id: Some("nami-desktop".into()),
+            kind: WindowKind::LayerShell(LayerShellOptions {
+                namespace: "nami-desktop:dock".into(),
+                layer: Layer::Top,
+                anchor,
+                // At the screen's edge, whatever room the icons' surface keeps free.
+                exclusive_zone: Some(gpui::px(-1.)),
+                keyboard_interactivity: KeyboardInteractivity::None,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            crate::surface::follow_theme(window, cx);
+            cx.new(|_| Shelf { position, at: (0., 0., 0., 0.), opacity: 1., length: 0., gone: true })
+        })
+        .ok()
+    }
+}
+
+/// Where the background is on its surface, `across` by `along`: at the edge, slid out by `aside`.
+fn shelf_bounds(position: Position, (at, long, thick, aside): (f32, f32, f32, f32), across: f32, before: f32) -> (f32, f32, f32, f32) {
+    match position {
+        Position::Bottom => (before + at, across - EDGE - thick + aside, long, thick),
+        Position::Left => (EDGE - aside, before + at, thick, long),
+        Position::Right => (across - EDGE - thick + aside, before + at, thick, long),
+    }
+}
+
+impl Render for Shelf {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let all = window.viewport_size();
+        let (wide, tall) = (f32::from(all.width) / crate::look::scale(), f32::from(all.height) / crate::look::scale());
+        let (across, own) = if self.position == Position::Bottom { (tall, wide) } else { (wide, tall) };
+        let (x, y, w, h) = shelf_bounds(self.position, self.at, across, own - self.length);
+        let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let region = if self.gone { Vec::new() } else { crate::surface::rounded(bounds, RADIUS) };
+        window.set_input_region(Some(&region));
+        div().size_full().when(!self.gone, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    // No drop shadow: the surface ends a few pixels below and would clip it.
+                    .rounded(px(RADIUS))
+                    .border_1()
+                    .border_color(crate::surface::dock_border(cx))
+                    .bg(crate::surface::dock_fill(cx))
+                    .shadow(crate::look::lit_edge())
+                    .when(self.opacity < 1., |d| d.opacity(self.opacity)),
+            )
+        })
+    }
+}
+
+/// Where the icons' surface takes the pointer: the background with the gap under it, and each
+/// icon that stands out of it, with half the gap to the next. `sizes`: All Apps, apps, Trash.
+/// (start, off the edge, length, depth), along the edge and away from it.
+fn icons_region(at: f32, total: f32, thick: f32, sizes: &[f32]) -> Vec<(f32, f32, f32, f32)> {
+    let mut out = vec![(at, 0., total, EDGE + thick)];
+    let mut x = at + PADDING;
+    for (i, size) in sizes.iter().enumerate() {
+        if i + 1 == sizes.len() {
+            x += SEPARATOR;
+        }
+        let over = PADDING + size - thick;
+        if over > 0. {
+            out.push((x - GAP / 2., EDGE + thick, size + GAP, over));
+        }
+        x += size + GAP;
+    }
+    out
+}
+
 struct Item {
     id: String,
     name: String,
@@ -199,6 +307,8 @@ pub fn open(state: Entity<State>, settings_now: Entity<Settings>, display: &dyn 
         Position::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, size(px(depth(&s)), screen.size.height)),
         Position::Right => (Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM, size(px(depth(&s)), screen.size.height)),
     };
+    // Opened first, so it's under the icons.
+    let behind = Shelf::open(display, s.position, cx)?;
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size_of))),
         titlebar: None,
@@ -209,7 +319,8 @@ pub fn open(state: Entity<State>, settings_now: Entity<Settings>, display: &dyn 
         window_background: WindowBackgroundAppearance::Transparent,
         app_id: Some("nami-desktop".into()),
         kind: WindowKind::LayerShell(LayerShellOptions {
-            namespace: "nami-desktop:dock".into(),
+            // (Not blurred: `settings::STAYING` has only the background's.)
+            namespace: "nami-desktop:icons".into(),
             layer: Layer::Top,
             anchor,
             exclusive_zone: Some(px(reserved(&s))),
@@ -237,6 +348,9 @@ pub fn open(state: Entity<State>, settings_now: Entity<Settings>, display: &dyn 
             cx.on_release(|dock: &mut Dock, cx| {
                 if let Some(edge) = dock.edge.take() {
                     let _ = edge.update(cx, |_, window, _| window.remove_window());
+                }
+                if let Some(behind) = dock.behind.take() {
+                    let _ = behind.update(cx, |_, window, _| window.remove_window());
                 }
             })
             .detach();
@@ -292,6 +406,7 @@ pub fn open(state: Entity<State>, settings_now: Entity<Settings>, display: &dyn 
                 edge_opening: false,
                 edge_region: Vec::new(),
                 shelf: Bounds::default(),
+                behind: Some(behind),
             }
         })
     })
@@ -791,16 +906,33 @@ impl Render for Dock {
         }
 
         let at = (length - total) / 2.;
-        // niri blurs behind the input region: include the edge gap only when not glass and not hiding.
-        let gap = if crate::surface::glass(cx) || s.hide { 0. } else { EDGE };
-        let dock = match s.position {
-            Position::Bottom => Bounds::new(point(px(at), px(surface_depth - EDGE - tallest + aside)), size(px(total), px(tallest + gap))),
-            Position::Left => Bounds::new(point(px(EDGE - gap - aside), px(at)), size(px(tallest + gap), px(total))),
-            Position::Right => Bounds::new(point(px(surface_depth - EDGE - tallest + aside), px(at)), size(px(tallest + gap), px(total))),
+        let thick = s.size + PADDING * 2.;
+        self.shelf = match s.position {
+            Position::Bottom => Bounds::new(point(px(at), px(surface_depth - EDGE - tallest + aside)), size(px(total), px(tallest))),
+            Position::Left => Bounds::new(point(px(EDGE - aside), px(at)), size(px(tallest), px(total))),
+            Position::Right => Bounds::new(point(px(surface_depth - EDGE - tallest + aside), px(at)), size(px(tallest), px(total))),
         };
-        self.shelf = dock;
-        let region = if away { Vec::new() } else { crate::surface::rounded(dock, RADIUS) };
+        // Only the icons grow: the background keeps its thickness, and they stand out of it.
+        let region: Vec<Bounds<Pixels>> = if away { Vec::new() } else { icons_region(at, total, thick, &sizes) }
+            .into_iter()
+            .map(|(x, off, long, deep)| match s.position {
+                Position::Bottom => Bounds::new(point(px(x), px(surface_depth - off - deep + aside)), size(px(long), px(deep))),
+                Position::Left => Bounds::new(point(px(off - aside), px(x)), size(px(deep), px(long))),
+                Position::Right => Bounds::new(point(px(surface_depth - off - deep + aside), px(x)), size(px(deep), px(long))),
+            })
+            .collect();
         window.set_input_region(Some(&region));
+        if let Some(behind) = self.behind {
+            let (now, opacity) = ((at, total, thick, aside), if moving == Moving::Fades { self.out } else { 1. });
+            cx.defer(move |cx| {
+                let _ = behind.update(cx, |shelf, _, cx| {
+                    if (shelf.at, shelf.opacity, shelf.length, shelf.gone) != (now, opacity, length, away) {
+                        (shelf.at, shelf.opacity, shelf.length, shelf.gone) = (now, opacity, length, away);
+                        cx.notify();
+                    }
+                });
+            });
+        }
         let strip = strip_region(s.position, length, (!away).then_some((at, total)));
         if let Some(edge) = self.edge.filter(|_| strip != self.edge_region) {
             self.edge_region = strip.clone();
@@ -1032,12 +1164,6 @@ impl Render for Dock {
             .flex_none()
             .gap(px(GAP))
             .p(px(PADDING))
-            // No drop shadow: the surface ends a few pixels below and would clip it.
-            .rounded(px(RADIUS))
-            .border_1()
-            .border_color(crate::surface::dock_border(cx))
-            .bg(crate::surface::dock_fill(cx))
-            .shadow(crate::look::lit_edge())
             .text_color(rgb(color::text()))
             .font_family("Geist")
             .when(moving == Moving::Fades && self.out < 1., |d| d.opacity(self.out))
@@ -1144,6 +1270,24 @@ mod tests {
         assert_eq!(strip_region(Position::Right, 800., None), [(EDGE - EDGE_STRIP, 0., EDGE_STRIP, 800.)]);
         assert_eq!(strip_region(Position::Bottom, 1280., Some((500., 280.)))[1], (500., 0., 280., EDGE));
         assert_eq!(strip_region(Position::Right, 800., Some((300., 200.)))[1], (0., 300., EDGE, 200.));
+    }
+
+    #[test]
+    fn the_background_keeps_its_thickness_and_the_icons_stand_out() {
+        use super::{EDGE, GAP, PADDING, SEPARATOR, icons_region, shelf_bounds};
+        let thick = 36. + PADDING * 2.;
+        // At rest the pointer counts on the background and the gap under it alone.
+        assert_eq!(icons_region(100., 300., thick, &[36., 36., 36.]), [(100., 0., 300., EDGE + thick)]);
+        // One grown to 50 stands 8 out of it (6 of the 14 are the padding).
+        let grown = icons_region(100., 300., thick, &[36., 50., 36.]);
+        assert_eq!(grown[1..], [(100. + PADDING + 36. + GAP - GAP / 2., EDGE + thick, 50. + GAP, 50. - 36. - PADDING)]);
+        // The Trash is past the divider.
+        let trash = icons_region(0., 300., thick, &[36., 36., 50.]);
+        assert_eq!(trash[1].0, PADDING + 2. * (36. + GAP) + SEPARATOR - GAP / 2.);
+        assert_eq!(shelf_bounds(Position::Bottom, (100., 300., thick, 0.), 116., 0.), (100., 116. - EDGE - thick, 300., thick));
+        // Beside, a bar on top leaves the icons' surface 30 less.
+        assert_eq!(shelf_bounds(Position::Left, (100., 300., thick, 0.), 116., 30.), (EDGE, 130., thick, 300.));
+        assert_eq!(shelf_bounds(Position::Right, (100., 300., thick, 20.), 116., 30.), (116. - EDGE - thick + 20., 130., thick, 300.));
     }
 
     #[test]

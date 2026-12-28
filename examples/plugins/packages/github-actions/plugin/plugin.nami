@@ -1,0 +1,62 @@
+from std import {
+	fetch
+	list
+	time
+}
+
+plugin "GitHub Actions" {
+	about "The newest workflow runs of a public GitHub repository."
+	places {
+		widget
+		settings
+	}
+	every "10m"
+	data {
+		owner "godotengine"
+		repo "godot"
+		reply fetch.json "https://api.github.com/repos/{owner}/{repo}/actions/runs?per_page=10" {
+			workflow_runs list {
+				name text
+				display_title text
+				status text
+				conclusion text optional
+				created_at time
+			}
+		}
+		runs list.fill reply.workflow_runs conclusion status
+		failed list.where runs conclusion "failure"
+		failures list.count failed
+		newest list.first runs 5
+	}
+	view {
+		section {
+			text-field "Owner" owner
+			text-field "Repository" repo
+			row "Failed, of the last 10" failures
+		}
+		section "Runs" {
+			for r in runs {
+				data {
+					age time.since r.created_at
+				}
+				row r.display_title r.conclusion {
+					detail "{r.name}, {age} ago"
+				}
+				empty "No runs."
+			}
+		}
+	}
+	widget {
+		size large
+		text "Runs in {owner}/{repo}"
+		for r in newest {
+			data {
+				age time.since r.created_at
+			}
+			row r.display_title r.conclusion {
+				detail "{r.name}, {age} ago"
+			}
+			empty "No runs."
+		}
+	}
+}

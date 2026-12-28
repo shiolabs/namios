@@ -347,6 +347,7 @@ fn spawned(command: &[String]) -> Option<(String, String, Kind)> {
         ("playerctl", ["previous"]) => words("Previous Track", "Previous track", System),
         ("ghostty", []) => words("Terminal", "Open Terminal", Apps),
         ("nautilus", []) => words("Files", "Open Files", Apps),
+        ("nami-desktop", ["browser"]) => words("Browser", "Open the web browser", Apps),
         ("firefox", []) => words("Firefox", "Open Firefox", Apps),
         _ => None,
     }

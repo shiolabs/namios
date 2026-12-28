@@ -41,7 +41,21 @@ mod yaml_text;
 #[allow(dead_code)]
 mod nami;
 #[path = "../shared/plugin_files.rs"]
+#[allow(dead_code)]
 mod plugin_files;
+#[path = "../shared/plugin_box.rs"]
+mod plugin_box;
+#[path = "../shared/plugin_tree.rs"]
+#[allow(dead_code)]
+mod plugin_tree;
+#[path = "../shared/plugin_run.rs"]
+#[allow(dead_code)]
+mod plugin_run;
+#[path = "../shared/plugin_view.rs"]
+#[allow(dead_code)]
+mod plugin_view;
+mod plugin_panel;
+mod plugin_desk;
 #[path = "../../../nami/gui/src/themes.rs"]
 #[allow(dead_code)]
 mod themes;
@@ -94,9 +108,12 @@ mod receiving;
 #[path = "../shared/phone.rs"]
 #[allow(dead_code)]
 mod phone;
-mod ui {
-    pub use crate::look::color;
-}
+#[path = "../../../nami/gui/src/ui.rs"]
+#[allow(dead_code)]
+mod ui;
+#[path = "../../../nami/gui/src/fit.rs"]
+#[allow(dead_code)]
+mod fit;
 
 mod accents;
 mod airpods;
@@ -335,13 +352,14 @@ fn main() {
         })
         .detach();
         apps::look_again();
+        // Before extras: its plugins' widgets follow the windows.
+        let state = cx.new(|_| State::default());
+        cx.set_global(state::Shared(state.clone()));
         extras::start(cx);
         widget_data::start(cx);
         energy::start();
 
         mark("started its helpers");
-        let state = cx.new(|_| State::default());
-        cx.set_global(state::Shared(state.clone()));
         // Otherwise malloc keeps freed memory.
         cx.on_window_closed(|cx, _| give_back(cx)).detach();
         cx.spawn(async move |cx| {
@@ -423,6 +441,7 @@ fn main() {
                         "app-menu" => app_menu::open_by_keys(&for_switcher, cx),
                         "desktop-menu" => wallpaper::menu_by_keys(cx),
                         "menu-bar" => bar_keys::toggle(cx),
+                        "browser" => apps::open_browser(),
                         "lock" => power::lock(),
                         "newer" => newer::take_over(cx),
                         "capture" => capture::panel(cx),
@@ -432,6 +451,10 @@ fn main() {
                         "record area" => capture::record(true, cx),
                         "record stop" => capture::stop(cx),
                         "shot dismiss" => capture::dismiss(cx),
+                        other if other.starts_with("plugin-panel ") => plugin_panel::toggle(&other["plugin-panel ".len()..], None, false, cx),
+                        // From Settings, whose page of a plugin is open or has closed.
+                        other if other.starts_with("plugin-open ") => extras::plugin_open(&other["plugin-open ".len()..], true),
+                        other if other.starts_with("plugin-closed ") => extras::plugin_open(&other["plugin-closed ".len()..], false),
                         other if other.starts_with("timer ") => island::told(&other["timer ".len()..], cx),
                         other if other.starts_with("island ") => island::told_island(&other["island ".len()..], cx),
                         other if other.starts_with("airpods ") => airpods::told(&other["airpods ".len()..], cx),

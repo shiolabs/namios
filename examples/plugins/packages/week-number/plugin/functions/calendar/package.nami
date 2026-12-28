@@ -1,0 +1,13 @@
+package calendar {
+	functions {
+		today {
+			run "./today"
+			returns {
+				year text
+				week number
+				day number
+				passed number
+			}
+		}
+	}
+}

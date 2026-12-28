@@ -1,0 +1,13 @@
+package moon {
+	functions {
+		phase {
+			run "./phase"
+			returns {
+				name text
+				lit number
+				full time
+				new time
+			}
+		}
+	}
+}

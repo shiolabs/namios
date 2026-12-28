@@ -1,0 +1,8 @@
+// The moon's phase and the next full moon.
+package moon-phase {
+	files {
+		~/.local/share/nami/plugins/moon-phase {
+			source ./plugin
+		}
+	}
+}

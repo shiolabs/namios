@@ -1,0 +1,42 @@
+package networks {
+	functions {
+		wifi {
+			run "./wifi"
+			returns list {
+				id text
+				name text
+				encrypted yes-no
+				server text
+			}
+			access {
+				commands {
+					nmcli
+				}
+			}
+		}
+		encrypt {
+			run "./encrypt"
+			takes {
+				id text
+				on yes-no
+			}
+			access {
+				commands {
+					nmcli
+				}
+			}
+		}
+		use-server {
+			run "./use-server"
+			takes {
+				id text
+				server text
+			}
+			access {
+				commands {
+					nmcli
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,40 @@
+package log {
+	functions {
+		add {
+			run [ "./log" "add" ]
+			takes {
+				project text
+				started time
+			}
+		}
+		remove {
+			run [ "./log" "remove" ]
+			takes {
+				id text
+			}
+		}
+		days {
+			run [ "./log" "days" ]
+			returns list {
+				day text
+				hours number
+			}
+		}
+		projects {
+			run [ "./log" "projects" ]
+			returns list {
+				name text
+				hours number
+			}
+		}
+		entries {
+			run [ "./log" "entries" ]
+			returns list {
+				id text
+				project text
+				started time
+				hours number
+			}
+		}
+	}
+}

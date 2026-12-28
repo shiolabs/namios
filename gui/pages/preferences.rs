@@ -601,10 +601,10 @@ pub enum Group {
 fn group_of(part: Part) -> Group {
     match part {
         Part::Network | Part::Bluetooth | Part::Phone | Part::Displays | Part::Sound | Part::Power | Part::Keyboard | Part::Printers => Group::Devices,
-        Part::Appearance | Part::Notifications | Part::Dock | Part::MenuBar | Part::Accessibility => Group::Desktop,
+        Part::Appearance | Part::Notifications | Part::Dock | Part::MenuBar | Part::Plugins | Part::Accessibility => Group::Desktop,
         Part::Computer | Part::Privacy | Part::Accounts => Group::Computer,
         Part::DateTime | Part::Storage | Part::Startup | Part::DefaultApps | Part::Sharing => Group::General,
-        Part::Plugins | Part::Terminal => Group::Developer,
+        Part::Terminal => Group::Developer,
         Part::Shortcuts => Group::Keyboard,
     }
 }
@@ -686,7 +686,7 @@ pub fn parts_of(group: Group, desktop: bool) -> Vec<Part> {
 pub fn part_row(g: &Shell, part: Part, cx: &mut Context<Shell>) -> Stateful<Div> {
     let here = g.page == Page::Os(OsPage::Settings) && g.os.settings.search.read(cx).content.is_empty();
     let (label, icon) = (label_of(part), PARTS.iter().find(|p| p.0 == part).map_or("settings", |p| p.2));
-    let on = (here && g.os.settings_part == part && under(g, cx).is_none()) || under(g, cx).is_some_and(|b| b.line() == part);
+    let on = (here && g.os.settings_part == part && g.os.plugin.is_none() && under(g, cx).is_none()) || under(g, cx).is_some_and(|b| b.line() == part);
     let waiting = if part == Part::Computer { g.updates.count() } else { 0 };
     let value = side_value(g, part).filter(|v| fits_beside(label, v));
     crate::ui::side_row(ElementId::Name(format!("part-{label}").into()), on)
@@ -735,12 +735,13 @@ fn side_value(g: &Shell, part: Part) -> Option<String> {
     }
 }
 
-/// Plugins and Terminal only in Developer mode, as in the sidebar.
+/// Terminal only in Developer mode, as in the sidebar.
 fn shown(g: &Shell, part: Part, desktop: bool) -> bool {
-    (g.dev.on || !matches!(part, Part::Plugins | Part::Terminal)) && (!desktop || setup::windows_switch().is_some())
+    (g.dev.on || part != Part::Terminal) && (!desktop || setup::windows_switch().is_some())
 }
 
 pub fn go(g: &mut Shell, part: Part, cx: &mut Context<Shell>) {
+    super::plugin::leave(g, cx);
     g.os.settings_part = part;
     g.os.settings.search.update(cx, |s, cx| s.set(cx, ""));
     g.os.settings.asking = None;
@@ -972,61 +973,8 @@ fn choose_theme(cx: &mut Context<Shell>) {
     .detach();
 }
 
-/// Kept only if it's a valid plugin; stays off until turned on.
-fn add_plugin(g: &mut Shell, cx: &mut Context<Shell>) {
-    let address = g.os.settings.plugin_address.read(cx).content.trim().to_string();
-    let name = address.trim_end_matches('/').trim_end_matches(".git").rsplit('/').next().unwrap_or("").to_string();
-    if !address.starts_with("https://") || name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) || name.starts_with('.') {
-        g.problem = Some("Enter the https:// address of a git repository.".into());
-        cx.notify();
-        return;
-    }
-    let target = crate::plugin_files::own_folder().join(&name);
-    if target.exists() {
-        g.problem = Some(format!("A plugin named {name} already exists.").into());
-        cx.notify();
-        return;
-    }
-    if g.os.settings.plugin_adding {
-        return;
-    }
-    g.problem = None;
-    g.os.settings.plugin_adding = true;
-    cx.notify();
-    cx.spawn(async move |this, cx| {
-        let t = target.clone();
-        let said = cx.background_executor().spawn(async move {
-            let _ = std::fs::create_dir_all(t.parent().unwrap_or(&t));
-            let clone = |depth: &[&str]| std::process::Command::new("git").arg("clone").args(depth).args(["--", &address]).arg(&t).env("GIT_TERMINAL_PROMPT", "0").output();
-            // Not every server supports shallow clones.
-            let out = clone(&["--depth", "1"]).and_then(|o| if o.status.success() { Ok(o) } else { let _ = std::fs::remove_dir_all(&t); clone(&[]) });
-            match out {
-                Ok(o) if o.status.success() => match crate::plugin_files::read(t.clone(), true) {
-                    Some(_) => None,
-                    None => {
-                        let _ = std::fs::remove_dir_all(&t);
-                        Some(crate::Problem::from("This repository isn't a plugin. It needs a plugin.nami file."))
-                    }
-                },
-                Ok(o) => Some(crate::Problem::of("The plugin couldn't be fetched.", String::from_utf8_lossy(&o.stderr))),
-                Err(e) => Some(crate::Problem::of("The plugin couldn't be fetched.", format!("git: {e}"))),
-            }
-        }).await;
-        let _ = this.update(cx, |this, cx| {
-            this.os.settings.plugin_adding = false;
-            if said.is_none() {
-                this.os.settings.plugin_address.update(cx, |f, cx| f.set(cx, ""));
-            }
-            this.problem = said;
-            this.os.settings.live = Live::read(Part::Plugins);
-            cx.notify();
-        });
-    })
-    .detach();
-}
-
 pub fn refresh(g: &Shell) -> Option<Part> {
-    (g.page == Page::Os(OsPage::Settings) && matches!(g.os.settings_part, Part::Network | Part::Bluetooth | Part::Phone | Part::Power | Part::Privacy | Part::Sound | Part::Displays | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts | Part::Printers | Part::Startup | Part::DefaultApps | Part::Keyboard)).then_some(g.os.settings_part)
+    (g.page == Page::Os(OsPage::Settings) && matches!(g.os.settings_part, Part::Network | Part::Bluetooth | Part::Phone | Part::Power | Part::Privacy | Part::Sound | Part::Displays | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts | Part::Printers | Part::Startup | Part::DefaultApps | Part::Keyboard | Part::Plugins)).then_some(g.os.settings_part)
 }
 
 /// Used by tests/vm-quick.sh via `nami-gui-status`.
@@ -1107,6 +1055,9 @@ pub fn page_named(name: &str) -> Option<Page> {
 /// Unknown names open the first category; store mode has no Settings pages, so Discover.
 pub fn go_asked(g: &mut Shell, name: &str, cx: &mut Context<Shell>) {
     // From the launcher ("search:dock:Show Dock"): search too, so the row is shown.
+    if let Some(id) = name.strip_prefix("plugin:").filter(|_| !super::store_mode()) {
+        return super::plugin::open(g, id, cx);
+    }
     if let Some((part, words)) = name.strip_prefix("search:").and_then(|r| r.split_once(':'))
         && !super::store_mode()
     {
@@ -1188,7 +1139,7 @@ pub struct Live {
     airpods: Vec<crate::pods::Pods>,
     all_apps: Vec<(String, String)>,
     themes: Vec<crate::themes::Theme>,
-    plugins: Vec<crate::plugin_files::Plugin>,
+    pub plugins: Vec<crate::plugin_files::Plugin>,
     /// (name, description); None if printing isn't installed.
     printers: Option<Vec<(String, String)>>,
     layout_names: Vec<(String, String)>,
@@ -2062,6 +2013,9 @@ fn section(title: &'static str) -> Div {
 
 fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
     let part = g.os.settings_part;
+    if let Some(view) = g.os.plugin.clone().filter(|_| part == Part::Plugins) {
+        return div().child(view);
+    }
     let body = div().flex().flex_col().gap(px(18.));
     // Until read, show Loading rather than "none".
     let reads = matches!(part, Part::Appearance | Part::Network | Part::Bluetooth | Part::Phone | Part::Sound | Part::Power | Part::Privacy | Part::Displays | Part::Startup | Part::DefaultApps | Part::Printers | Part::Plugins | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts);
@@ -2506,51 +2460,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             let place = card("", vec![row("Weather location", "Leave empty to use your time zone.", div().flex().items_center().gap(px(8.)).child(div().w(px(200.)).child(field)).child(keep).into_any_element(), true)]);
             body.children(plain).child(place).child(control_center(g, cx))
         }
-        Part::Plugins => {
-            let plugins = g.os.settings.live.plugins.clone();
-            let on: Vec<String> = at(&g.user, &["namios", "plugins"]).as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
-            let removing = g.os.settings.removing.clone();
-            let n = plugins.len();
-            let rows: Vec<Div> = plugins.into_iter().enumerate().map(|(i, plugin)| {
-                let id = plugin.id.clone();
-                let is_on = on.contains(&id);
-                let list = on.clone();
-                let toggle_id = id.clone();
-                let toggle = said_switch(switch(ElementId::Name(format!("plugin-{id}").into()), is_on), &plugin.name, is_on).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
-                    let mut list = list.clone();
-                    if is_on { list.retain(|p| *p != toggle_id); } else { list.push(toggle_id.clone()); }
-                    setup::set_now(this, json!(["namios", "plugins"]), json!(list), cx);
-                }));
-                let asking = removing.as_deref() == Some(id.as_str());
-                let remove = plugin.own.then(|| {
-                    let (id, dir, list) = (id.clone(), plugin.dir.clone(), on.clone());
-                    pill(ElementId::Name(format!("plugin-remove-{id}").into()), "Remove", asking).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
-                        if this.os.settings.removing.as_deref() == Some(id.as_str()) {
-                            this.os.settings.removing = None;
-                            this.problem = std::fs::remove_dir_all(&dir).err().map(|e| crate::Problem::of("Couldn't remove the plugin.", format!("{}: {e}", dir.display())));
-                            if list.contains(&id) {
-                                let rest: Vec<&String> = list.iter().filter(|p| **p != id).collect();
-                                setup::set_now(this, json!(["namios", "plugins"]), json!(rest), cx);
-                            }
-                            this.os.settings.live = Live::read(Part::Plugins);
-                        } else {
-                            this.os.settings.removing = Some(id.clone());
-                        }
-                        cx.notify();
-                    }))
-                });
-                row(&plugin.name, &plugin.about, div().flex().items_center().gap(px(8.)).children(remove).child(toggle).into_any_element(), i + 1 == n)
-            }).collect();
-            let field = g.os.settings.plugin_address.clone();
-            let adding = g.os.settings.plugin_adding;
-            let add = pill("plugin-add".into(), if adding { "Adding…" } else { "Add" }, false).when(!adding, |b| b.stop(cx).on_click(cx.listener(|this, _, _, cx| add_plugin(this, cx))));
-            let folder = crate::plugin_files::own_folder().display().to_string();
-            body.when(!rows.is_empty(), |d| d.child(card("", rows)))
-                .child(card("Add a Plugin", vec![
-                    row("Git address", "https://… Plugins run commands as you, so only add ones you trust.", div().flex().items_center().gap(px(8.)).child(div().w(px(240.)).child(field)).child(add).into_any_element(), true),
-                ]))
-                .child(crate::look::footnote(format!("To make your own, create a folder with a plugin.nami file in {folder}.")))
-        }
+        Part::Plugins => super::plugin::list(g, body, cx),
         Part::Dock => {
             let now = setup::windows_mode();
             let windows = setup::windows_switch().map(|script| {
@@ -2830,6 +2740,9 @@ fn results(g: &mut Shell, query: &str, cx: &mut Context<Shell>) -> Div {
 
 pub fn title(g: &Shell, cx: &gpui::App) -> String {
     let query = g.os.settings.search.read(cx).content.trim().to_string();
+    if query.is_empty() && let Some(view) = &g.os.plugin {
+        return view.read(cx).plugin.name.clone();
+    }
     if query.is_empty() { label_of(g.os.settings_part).to_string() } else { format!("Results for “{query}”") }
 }
 

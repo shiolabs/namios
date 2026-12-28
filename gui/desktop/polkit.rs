@@ -1148,8 +1148,8 @@ impl Render for Password {
             .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
         let empty = self.password.read(cx).content.is_empty();
         let confirm = button("ok")
-            .bg(rgb(color::accent_fill()))
-            .text_color(rgb(color::on_accent()))
+            .bg(rgb(color::default_fill()))
+            .text_color(rgb(color::on_default()))
             .font_weight(FontWeight::SEMIBOLD)
             .when(self.checking || empty, |d| d.opacity(0.55))
             .when(!self.checking && !empty, |d| d.cursor_pointer().hover(|s| s.opacity(0.85)).press())

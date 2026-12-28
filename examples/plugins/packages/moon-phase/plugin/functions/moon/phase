@@ -1,0 +1,11 @@
+#!/bin/sh
+# The moon's phase from the time since a known new moon (6 January 2000, 18:14 UTC) and the
+# mean lunar month: within about half a day.
+exec awk -v now="$(date +%s)" '
+BEGIN {
+	pi = atan2(0, -1); month = 29.530588853 * 86400
+	age = (now - 947182440) % month; part = age / month
+	split("New moon,Waxing crescent,First quarter,Waxing gibbous,Full moon,Waning gibbous,Last quarter,Waning crescent", name, ",")
+	full = month * 0.5 - age; if (full < 0) full += month
+	printf "%s\t%d\t%.0f\t%.0f\n", name[int(part * 8 + 0.5) % 8 + 1], (1 - cos(2 * pi * part)) * 50 + 0.5, now + full, now + month - age
+}'

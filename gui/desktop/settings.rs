@@ -377,6 +377,9 @@ fn niri_text(nami: &Value, dark: bool) -> String {
     // The ring uses the theme's colours, never the accent.
     let colours = crate::themes::chosen(theme, Some("slate")).map(|(light, night)| if dark { night } else { light });
     let colours = colours.or_else(|| crate::themes::all().first().map(|t| if dark { t.dark } else { t.light })).unwrap_or_default();
+    // namiOS's own ring is slate; only its buttons are black.
+    let slate = crate::themes::ACCENTS.iter().find(|a| a.0 == "slate" && theme.is_none_or(|t| t == "nami")).map(|a| if dark { a.3 } else { a.2 });
+    let ring = slate.unwrap_or(colours[6]);
     let clear = high_contrast || nami["appearance"]["clear-focus"].as_bool() == Some(true);
     if clear {
         let colour = picked.filter(|_| theme.is_some() || accent.is_some()).map_or(0xffb000, |c| c[6]);
@@ -385,7 +388,7 @@ fn niri_text(nami: &Value, dark: bool) -> String {
         let (active, inactive) = if dark { ("ffffff2e", "ffffff14") } else { ("ffffff8c", "ffffff50") };
         layout += &format!("    focus-ring {{\n        width 1\n        active-color \"#{active}\"\n        inactive-color \"#{inactive}\"\n    }}\n");
     } else {
-        let (active, inactive) = (blend(colours[6], colours[1], 0.55), colours[3]);
+        let (active, inactive) = (blend(ring, colours[1], 0.55), colours[3]);
         layout += &format!("    focus-ring {{\n        active-color \"#{active:06x}\"\n        inactive-color \"#{inactive:06x}\"\n    }}\n");
     }
     if let Some(colours) = picked {

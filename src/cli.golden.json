@@ -188,6 +188,18 @@
     "long_about": "Match the computer's people to a system\n\nBring the computer's people (/etc/passwd, group, shadow) in line with a system (as it's activated)",
     "subcommands": {}
   },
+  "plugin": {
+    "about": "Write, check and preview a desktop plugin",
+    "after_help": null,
+    "aliases": [],
+    "args": [
+      "Arg { id: \"args\", help: Some(StyledStr(\"new <name>, check [folder], preview [folder] or functions\")), action: Some(Append), value_parser: Some(ValueParser::string), settings: ArgFlags(544), val_names: [\"ARGS\"], num_vals: Some(1..), index: Some(1), help_heading: Some(None) } conflicts: []",
+      "Arg { id: \"color\", help: Some(StyledStr(\"When to use colour: auto, always or never (auto: in a terminal, unless NO_COLOR is set)\")), action: Some(Set), value_parser: Some(ValueParser::other), settings: ArgFlags(18), long: Some(\"color\"), val_names: [\"WHEN\"], num_vals: Some(1), default_vals: [\"auto\"], help_heading: Some(None) } conflicts: []"
+    ],
+    "hidden": false,
+    "long_about": "Write, check and preview a desktop plugin\n\nWrite a plugin for the bar, the desktop and Settings. `new` makes a package with one, `check` runs it everywhere it shows and says what's wrong, `preview` draws it into a picture. How to write one: the skill namios-plugins",
+    "subcommands": {}
+  },
   "seed-finish": {
     "about": "Apply the seed after the first start",
     "after_help": null,

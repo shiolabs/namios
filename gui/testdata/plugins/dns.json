@@ -1,0 +1,50 @@
+[
+ {
+  "is": "section",
+  "title": "Home",
+  "items": [
+   {
+    "is": "switch",
+    "id": "a",
+    "title": "DNS over TLS",
+    "detail": "Connected",
+    "on": true
+   },
+   {
+    "is": "choice",
+    "id": "b",
+    "title": "Server",
+    "options": [
+     "Quad9",
+     "Cloudflare"
+    ],
+    "value": "Quad9"
+   }
+  ]
+ },
+ {
+  "is": "section",
+  "title": "Office",
+  "items": [
+   {
+    "is": "switch",
+    "id": "c",
+    "title": "DNS over TLS",
+    "on": false
+   }
+  ]
+ },
+ {
+  "is": "section",
+  "title": "Café Nord",
+  "items": [
+   {
+    "is": "switch",
+    "id": "d",
+    "title": "DNS over TLS",
+    "on": false
+   }
+  ],
+  "note": "Port 853 has to be open on the network."
+ }
+]

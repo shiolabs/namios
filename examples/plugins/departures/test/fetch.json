@@ -1,0 +1,79 @@
+{
+ "https://api.example.com/v1/sites/9001/departures": {
+  "departures": [
+   {
+    "destination": "Harbour",
+    "scheduled": "2026-12-27T14:04:00",
+    "line": {
+     "designation": "2"
+    },
+    "expected": "2026-12-27T14:07:00"
+   },
+   {
+    "destination": "University Hospital",
+    "scheduled": "2026-12-27T14:06:00",
+    "line": {
+     "designation": "1A"
+    }
+   },
+   {
+    "destination": "Airport",
+    "scheduled": "2026-12-27T14:01:00",
+    "line": {
+     "designation": "9"
+    },
+    "expected": "2026-12-27T14:01:00"
+   },
+   {
+    "destination": "City Hall",
+    "scheduled": "2026-12-27T14:15:00",
+    "line": {
+     "designation": "2"
+    },
+    "expected": "2026-12-27T14:15:00"
+   },
+   {
+    "destination": "Botanical Garden",
+    "scheduled": "2026-12-27T14:19:00",
+    "line": {
+     "designation": "14"
+    }
+   },
+   {
+    "destination": "Harbour",
+    "scheduled": "2026-12-27T14:24:00",
+    "line": {
+     "designation": "2"
+    },
+    "expected": "2026-12-27T14:29:00"
+   }
+  ]
+ },
+ "https://api.example.com/v1/sites/9002/departures": {
+  "departures": [
+   {
+    "destination": "City Hall",
+    "scheduled": "2026-12-27T14:15:00",
+    "line": {
+     "designation": "2"
+    },
+    "expected": "2026-12-27T14:15:00"
+   },
+   {
+    "destination": "Botanical Garden",
+    "scheduled": "2026-12-27T14:19:00",
+    "line": {
+     "designation": "14"
+    }
+   },
+   {
+    "destination": "Harbour",
+    "scheduled": "2026-12-27T14:24:00",
+    "line": {
+     "designation": "2"
+    },
+    "expected": "2026-12-27T14:29:00"
+   }
+  ]
+ }
+}

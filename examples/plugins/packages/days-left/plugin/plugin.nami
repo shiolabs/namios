@@ -1,0 +1,33 @@
+from ./functions import day
+
+plugin "Days left" {
+	about "The days left until a date."
+	places {
+		widget
+		settings
+	}
+	every "30m"
+	data {
+		name "Summer holidays"
+		date "2027-07-01"
+		left day.left date
+	}
+	view {
+		section {
+			text-field "Name" name
+			text-field "Date" date {
+				placeholder "2027-07-01"
+				detail "Year, month, day."
+			}
+			row "Days left" left
+		}
+	}
+	widget {
+		size small
+		text name
+		text "{left}" {
+			headline true
+		}
+		text "days left"
+	}
+}

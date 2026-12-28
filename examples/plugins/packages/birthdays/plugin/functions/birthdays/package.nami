@@ -1,0 +1,27 @@
+package birthdays {
+	functions {
+		next {
+			run [ "./birthdays" "next" ]
+			returns list {
+				id text
+				name text
+				date text
+				age number
+				days number
+			}
+		}
+		add {
+			run [ "./birthdays" "add" ]
+			takes {
+				name text
+				born text
+			}
+		}
+		remove {
+			run [ "./birthdays" "remove" ]
+			takes {
+				id text
+			}
+		}
+	}
+}

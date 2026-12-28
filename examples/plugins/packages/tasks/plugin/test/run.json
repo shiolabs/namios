@@ -1,0 +1,6 @@
+{
+ "tasks.all": "1\tfalse\tSend the invoice for December\n2\tfalse\tBook the train to Aarhus\n3\tfalse\tReview the draft\n4\tfalse\tBack up the photos\n5\ttrue\tRenew the passport\n",
+ "tasks.add": "",
+ "tasks.set-done": "",
+ "tasks.clear": ""
+}

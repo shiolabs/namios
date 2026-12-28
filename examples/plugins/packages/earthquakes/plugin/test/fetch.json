@@ -1,0 +1,142 @@
+{
+ "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson": {
+  "features": [
+   {
+    "id": "us7000u8zv",
+    "properties": {
+     "mag": 5,
+     "place": "37 km WNW of Fry, Greece",
+     "time": 1798453634919
+    }
+   },
+   {
+    "id": "us7000u8z2",
+    "properties": {
+     "mag": 4.5,
+     "place": "27 km NNW of Coquimbo, Chile",
+     "time": 1798442465135
+    }
+   },
+   {
+    "id": "us7000u8z1",
+    "properties": {
+     "mag": 5.6,
+     "place": "295 km E of Levuka, Fiji",
+     "time": 1798441724591
+    }
+   },
+   {
+    "id": "us7000u8y8",
+    "properties": {
+     "mag": 4.6,
+     "place": "24 km WSW of Apongo, Peru",
+     "time": 1798423839402
+    }
+   },
+   {
+    "id": "us7000u8y2",
+    "properties": {
+     "mag": 4.6,
+     "place": "Chagos Archipelago region",
+     "time": 1798421834901
+    }
+   },
+   {
+    "id": "us7000u8ww",
+    "properties": {
+     "mag": 4.9,
+     "place": "31 km WNW of Fry, Greece",
+     "time": 1798410636739
+    }
+   },
+   {
+    "id": "us7000u8wt",
+    "properties": {
+     "mag": 5,
+     "place": "31 km SW of Ashkāsham, Afghanistan",
+     "time": 1798409498834
+    }
+   },
+   {
+    "id": "us7000u8wr",
+    "properties": {
+     "mag": 5.3,
+     "place": "43 km NW of Fry, Greece",
+     "time": 1798409046382
+    }
+   },
+   {
+    "id": "us7000u8wl",
+    "properties": {
+     "mag": 5.8,
+     "place": "234 km WSW of Kavieng, Papua New Guinea",
+     "time": 1798407813640
+    }
+   },
+   {
+    "id": "us7000u8wk",
+    "properties": {
+     "mag": 5.1,
+     "place": "133 km SW of Merizo Village, Guam",
+     "time": 1798407607858
+    }
+   },
+   {
+    "id": "us7000u8wj",
+    "properties": {
+     "mag": 5.8,
+     "place": "211 km SE of Lorengau, Papua New Guinea",
+     "time": 1798406959544
+    }
+   },
+   {
+    "id": "us7000u8wi",
+    "properties": {
+     "mag": 4.9,
+     "place": "36 km WNW of Fry, Greece",
+     "time": 1798405605110
+    }
+   },
+   {
+    "id": "us7000u8wa",
+    "properties": {
+     "mag": 4.7,
+     "place": "Banda Sea",
+     "time": 1798403578193
+    }
+   },
+   {
+    "id": "us7000u8uh",
+    "properties": {
+     "mag": 4.5,
+     "place": "68 km ESE of Maleyevsk, Kazakhstan",
+     "time": 1798379947547
+    }
+   },
+   {
+    "id": "us7000u8tp",
+    "properties": {
+     "mag": 4.9,
+     "place": "47 km NNE of Chamba, India",
+     "time": 1798374543508
+    }
+   },
+   {
+    "id": "us7000u8tj",
+    "properties": {
+     "mag": 5,
+     "place": "Reykjanes Ridge",
+     "time": 1798372042498
+    }
+   },
+   {
+    "id": "us7000u8tg",
+    "properties": {
+     "mag": 4.7,
+     "place": "Reykjanes Ridge",
+     "time": 1798370868593
+    }
+   }
+  ]
+ }
+}

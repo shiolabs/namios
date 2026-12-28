@@ -1,0 +1,8 @@
+// The ISO week number, and how much of the year has passed.
+package week-number {
+	files {
+		~/.local/share/nami/plugins/week-number {
+			source ./plugin
+		}
+	}
+}

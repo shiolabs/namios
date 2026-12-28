@@ -1,0 +1,5 @@
+#!/bin/sh
+# du ends with 1 when it can't read one folder; what it could read is kept.
+# Its last line is the folder itself.
+du --block-size=1 --max-depth=1 "$1" 2>/dev/null | sort -rn | awk -F '\t' '
+	NR > 1 { n = split($2, part, "/"); print part[n] "\t" $2 "\t" $1 }'

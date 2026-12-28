@@ -1,0 +1,75 @@
+from std import {
+	fetch
+	list
+	logic
+}
+
+plugin "Air quality" {
+	about "The European air quality index at one place."
+	places {
+		bar
+		widget
+	}
+	every "30m"
+	data {
+		place "Copenhagen"
+		latitude 55.68
+		longitude 12.57
+		reply fetch.json "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={latitude}&longitude={longitude}&current=european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide&hourly=european_aqi&forecast_days=1&timezone=auto" {
+			current {
+				european_aqi number
+				pm2_5 number
+				pm10 number
+				ozone number
+				nitrogen_dioxide number
+			}
+			hourly {
+				time list time
+				european_aqi list number
+			}
+		}
+		hours list.rows reply.hourly
+		good logic.less reply.current.european_aqi 20
+		fair logic.less reply.current.european_aqi 40
+		moderate logic.less reply.current.european_aqi 60
+		poor logic.less reply.current.european_aqi 80
+		word-poor logic.choose poor "Poor" "Very poor"
+		word-moderate logic.choose moderate "Moderate" word-poor
+		word-fair logic.choose fair "Fair" word-moderate
+		word logic.choose good "Good" word-fair
+	}
+	view {
+		section {
+			row "Index" "{reply.current.european_aqi}, {word}"
+			chart "Today" hours {
+				x time
+				y european_aqi
+				kind line
+			}
+		}
+		section "Pollutants" {
+			row "PM2.5" "{reply.current.pm2_5} µg/m³"
+			row "PM10" "{reply.current.pm10} µg/m³"
+			row "Ozone" "{reply.current.ozone} µg/m³"
+			row "Nitrogen dioxide" "{reply.current.nitrogen_dioxide} µg/m³"
+		}
+		section {
+			note "Open-Meteo and CAMS, CC BY 4.0, for non-commercial use."
+			text-field "Place" place
+			text-field "Latitude" latitude
+			text-field "Longitude" longitude
+		}
+	}
+	widget {
+		size small
+		text "Air in {place}"
+		text "{reply.current.european_aqi}" {
+			headline true
+		}
+		text word
+	}
+	bar {
+		icon "leaf"
+		text "{reply.current.european_aqi}"
+	}
+}

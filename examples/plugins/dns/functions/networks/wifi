@@ -1,0 +1,8 @@
+#!/bin/sh
+nmcli -g UUID,TYPE connection show | while IFS=: read -r id type; do
+	[ "$type" = 802-11-wireless ] || continue
+	field() { nmcli -e no -g "$1" connection show "$id" </dev/null; }
+	case $(field connection.dns-over-tls) in 2*) on=true ;; *) on=false ;; esac
+	server=$(field ipv4.dns)
+	printf '%s\t%s\t%s\t%s\n' "$id" "$(field connection.id)" "$on" "${server%%,*}"
+done

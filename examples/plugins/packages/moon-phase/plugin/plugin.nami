@@ -1,0 +1,36 @@
+from ./functions import moon
+from std import time
+
+plugin "Moon phase" {
+	about "The moon's phase and the next full moon."
+	places {
+		bar
+		widget
+	}
+	every "1h"
+	data {
+		today moon.phase
+		to-full time.until today.full
+		to-new time.until today.new
+	}
+	view {
+		section {
+			row "Phase" today.name
+			row "Illuminated" "{today.lit} %"
+			row "Full moon in" to-full
+			row "New moon in" to-new
+		}
+	}
+	widget {
+		size small
+		text today.name
+		text "{today.lit} %" {
+			headline true
+		}
+		text "Full in {to-full}"
+	}
+	bar {
+		icon "moon"
+		text "{today.lit} %"
+	}
+}

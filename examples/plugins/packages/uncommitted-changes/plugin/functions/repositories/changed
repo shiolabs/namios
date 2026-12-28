@@ -1,0 +1,9 @@
+#!/bin/sh
+# The git repositories in a folder, two levels down, with changes that aren't committed.
+export GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
+[ -d "$1" ] || { echo "There is no folder $1." >&2; exit 1; }
+find "$1" -maxdepth 3 -name .git -type d 2>/dev/null | sort | while read -r at; do
+	at=${at%/.git}
+	n=$(git -C "$at" status --porcelain 2>/dev/null | wc -l)
+	[ "$n" -eq 0 ] || printf '%s\t%s\t%s\n' "$(basename "$at")" "$(git -C "$at" branch --show-current 2>/dev/null)" "$n"
+done

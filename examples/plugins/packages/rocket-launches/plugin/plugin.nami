@@ -1,0 +1,55 @@
+from std import {
+	fetch
+	list
+	text
+	time
+}
+
+plugin "Rocket launches" {
+	about "The next orbital launches."
+	places {
+		widget
+		settings
+	}
+	every "1h"
+	data {
+		reply fetch.json "https://ll.thespacedevs.com/2.3.0/launches/upcoming/?limit=10&mode=list" {
+			results list {
+				name text
+				net time
+				status {
+					abbrev text
+				}
+			}
+		}
+		now time.now
+		ahead list.from reply.results net now
+		next list.item ahead 1
+		wait time.until next.net
+		parts text.split next.name " | "
+		rocket list.item parts 1
+		payload list.item parts 2
+	}
+	view {
+		section {
+			note "Launch Library 2, The Space Devs. Go: the time is confirmed. TBC, TBD: it can change."
+			for l in ahead {
+				data {
+					left time.until l.net
+				}
+				row l.name left {
+					detail l.status.abbrev
+				}
+				empty "No launches planned."
+			}
+		}
+	}
+	widget {
+		size medium
+		text rocket
+		text wait {
+			headline true
+		}
+		text payload
+	}
+}

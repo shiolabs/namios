@@ -105,6 +105,11 @@ fn hub(place: &Place, base: u16) -> (Sender<Event>, Watch) {
     (events, watch)
 }
 
+/// The computer listens at the first of its ports that nothing else has.
+fn dial(base: u16) -> TcpStream {
+    (base..=base + 5).find_map(|p| TcpStream::connect(("127.0.0.1", p)).ok()).unwrap()
+}
+
 trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
 
@@ -128,7 +133,7 @@ impl FakePhone {
     fn connect(id: &str, port: u16, computer: &str) -> FakePhone {
         let me = fake_me(id, "Pixel 9");
         let tls = Tls::new(&me).unwrap();
-        let mut sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut sock = dial(port);
         sock.write_all(me.identity.packet(Some(port + 1), Some((computer, 8))).line(1).as_bytes()).unwrap();
         let s = tls.as_server(sock).unwrap();
         FakePhone::inside(me, tls, s)
@@ -323,7 +328,7 @@ fn a_paired_phone_is_known_by_its_certificate() {
     let impostor = std::thread::spawn(move || {
         let me = fake_me(PHONE, "Pixel 9");
         let tls = Tls::new(&me).unwrap();
-        let mut sock = TcpStream::connect(("127.0.0.1", base)).unwrap();
+        let mut sock = dial(base);
         sock.write_all(me.identity.packet(Some(1716), Some((&computer, 8))).line(1).as_bytes()).unwrap();
         let mut s = tls.as_server(sock).unwrap();
         let _ = s.write_all(me.identity.packet(None, None).line(2).as_bytes());

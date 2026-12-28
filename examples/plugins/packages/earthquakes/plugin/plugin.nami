@@ -1,0 +1,59 @@
+from std import {
+	fetch
+	list
+	time
+}
+
+plugin "Earthquakes" {
+	about "Earthquakes of magnitude 4.5 or more in the last day."
+	places {
+		widget
+		settings
+	}
+	every "10m"
+	data {
+		reply fetch.json "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson" {
+			features list {
+				id text
+				properties {
+					mag number
+					place text optional
+					time time
+				}
+			}
+		}
+		count list.count reply.features
+		newest list.first reply.features 5
+		more list.first reply.features 20
+	}
+	view {
+		section {
+			note "U.S. Geological Survey."
+			for q in more {
+				data {
+					age time.since q.properties.time
+				}
+				row q.properties.place q.properties.mag {
+					detail "{age} ago"
+				}
+				empty "None in the last day."
+			}
+		}
+	}
+	widget {
+		size large
+		text "Earthquakes, magnitude 4.5 or more, last day"
+		text "{count}" {
+			headline true
+		}
+		for q in newest {
+			data {
+				age time.since q.properties.time
+			}
+			row q.properties.place q.properties.mag {
+				detail "{age} ago"
+			}
+			empty "None in the last day."
+		}
+	}
+}

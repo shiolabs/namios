@@ -25,6 +25,8 @@ from nixpkgs import {
 	ffmpeg_8
 	ghostty
 	xdg-terminal-exec
+	bubblewrap
+	xdg-dbus-proxy
 }
 
 package namios-shell {
@@ -38,8 +40,11 @@ package namios-shell {
 		// Typed into apps by the emoji picker and held-key accents.
 		wtype
 		playerctl
-		// Plugins added by git address in Settings.
+		// For a config repo, and the person.
 		git
+		// What a plugin's own functions run in, and the one D-Bus service each may ask.
+		bubblewrap
+		xdg-dbus-proxy
 		cliphist
 		geist-font
 		namios-icons
@@ -591,7 +596,7 @@ package namios-shell {
 			    // Apps
 			    Mod+T hotkey-overlay-title="Open a terminal" { spawn "ghostty"; }
 			    Mod+E hotkey-overlay-title="Open Files" { spawn "nautilus"; }
-			    Mod+B hotkey-overlay-title="Open Firefox" { spawn "firefox"; }
+			    Mod+B hotkey-overlay-title="Open the web browser" { spawn "/run/current-system/sw/bin/nami-desktop" "browser"; }
 
 			    // Windows
 			    Mod+O repeat=false hotkey-overlay-title="See all windows" { toggle-overview; }
@@ -769,7 +774,7 @@ package namios-shell {
 			    Mod+Alt+W hotkey-overlay-title="Windows: Scrolling, Tiling or Floating" { spawn "/etc/namios/windows" "toggle"; }
 			    Mod+Alt+T hotkey-overlay-title="Open a terminal" { spawn "ghostty"; }
 			    Mod+Alt+E hotkey-overlay-title="Open Files" { spawn "nautilus"; }
-			    Mod+Alt+B hotkey-overlay-title="Open Firefox" { spawn "firefox"; }
+			    Mod+Alt+B hotkey-overlay-title="Open the web browser" { spawn "/run/current-system/sw/bin/nami-desktop" "browser"; }
 			    Mod+Alt+R hotkey-overlay-title="Start or stop screen recording" { spawn "/run/current-system/sw/bin/nami-desktop" "record"; }
 			    Mod+Alt+Escape hotkey-overlay-title="System Monitor" { spawn "/run/current-system/sw/bin/nami-desktop" "processes"; }
 			    Mod+Alt+F hotkey-overlay-title="Zoom the window, and back" { maximize-window-to-edges; }
@@ -937,7 +942,7 @@ package namios-shell {
 			  --sidebar-bg-color: #f4f4f5; --sidebar-fg-color: #18181b; --sidebar-backdrop-color: #fafafa;
 			  --secondary-sidebar-bg-color: #fafafa;
 			  --card-bg-color: #ffffff; --dialog-bg-color: #ffffff; --popover-bg-color: #ffffff;
-			  --accent-bg-color: #33394a; --accent-fg-color: #ffffff; --accent-color: #33394a;
+			  --accent-bg-color: #18181b; --accent-fg-color: #ffffff; --accent-color: #33394a;
 			}
 			@media (prefers-color-scheme: dark) {
 			  :root {
@@ -947,7 +952,7 @@ package namios-shell {
 			    --sidebar-bg-color: #161a22; --sidebar-fg-color: #e4e6eb; --sidebar-backdrop-color: #13161d;
 			    --secondary-sidebar-bg-color: #161a22;
 			    --card-bg-color: #212634; --dialog-bg-color: #212634; --popover-bg-color: #212634;
-			    --accent-bg-color: #cdd3de; --accent-fg-color: #13161d; --accent-color: #cdd3de;
+			    --accent-bg-color: #f2f3f6; --accent-fg-color: #13161d; --accent-color: #cdd3de;
 			  }
 			}
 			`

@@ -1,0 +1,58 @@
+{
+ "https://www.githubstatus.com/api/v2/summary.json": {
+  "status": {
+   "description": "Partially Degraded Service"
+  },
+  "components": [
+   {
+    "name": "Git Operations",
+    "status": "operational"
+   },
+   {
+    "name": "Webhooks",
+    "status": "operational"
+   },
+   {
+    "name": "API Requests",
+    "status": "operational"
+   },
+   {
+    "name": "Issues",
+    "status": "operational"
+   },
+   {
+    "name": "Pull Requests",
+    "status": "operational"
+   },
+   {
+    "name": "Actions",
+    "status": "degraded performance"
+   },
+   {
+    "name": "Packages",
+    "status": "operational"
+   },
+   {
+    "name": "Pages",
+    "status": "operational"
+   },
+   {
+    "name": "Copilot",
+    "status": "operational"
+   },
+   {
+    "name": "Codespaces",
+    "status": "operational"
+   },
+   {
+    "name": "Copilot AI Model Providers",
+    "status": "operational"
+   }
+  ],
+  "incidents": [
+   {
+    "name": "Delayed start of Actions runs"
+   }
+  ]
+ }
+}

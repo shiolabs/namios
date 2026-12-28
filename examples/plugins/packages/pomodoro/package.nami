@@ -1,0 +1,8 @@
+// 25 minutes of work, then a break.
+package pomodoro {
+	files {
+		~/.local/share/nami/plugins/pomodoro {
+			source ./plugin
+		}
+	}
+}

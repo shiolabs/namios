@@ -1,0 +1,28 @@
+package tasks {
+	functions {
+		all {
+			run [ "./tasks" "all" ]
+			returns list {
+				id text
+				done yes-no
+				title text
+			}
+		}
+		add {
+			run [ "./tasks" "add" ]
+			takes {
+				title text
+			}
+		}
+		set-done {
+			run [ "./tasks" "set-done" ]
+			takes {
+				id text
+				done yes-no
+			}
+		}
+		clear {
+			run [ "./tasks" "clear" ]
+		}
+	}
+}

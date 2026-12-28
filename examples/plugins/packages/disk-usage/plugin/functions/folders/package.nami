@@ -1,0 +1,23 @@
+package folders {
+	functions {
+		sizes {
+			run "./sizes"
+			takes {
+				folder text
+			}
+			returns list {
+				name text
+				path text
+				size bytes
+			}
+			access {
+				commands {
+					du
+				}
+				files {
+					folder
+				}
+			}
+		}
+	}
+}

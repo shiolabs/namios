@@ -1,0 +1,23 @@
+package repositories {
+	functions {
+		changed {
+			run "./changed"
+			takes {
+				folder text
+			}
+			returns list {
+				name text
+				branch text optional
+				files number
+			}
+			access {
+				commands {
+					git
+				}
+				files {
+					folder
+				}
+			}
+		}
+	}
+}

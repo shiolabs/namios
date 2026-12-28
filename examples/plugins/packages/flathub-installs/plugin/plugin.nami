@@ -1,0 +1,36 @@
+from std import fetch
+
+plugin "Flathub installs" {
+	about "Installs of an app on Flathub."
+	places {
+		widget
+		settings
+	}
+	every "6h"
+	data {
+		app "org.gimp.GIMP"
+		reply fetch.json "https://flathub.org/api/v2/stats/{app}" {
+			installs_total number
+			installs_last_month number
+			installs_last_7_days number
+		}
+	}
+	view {
+		section {
+			text-field "App ID" app {
+				placeholder "org.gimp.GIMP"
+			}
+			row "Last 7 days" reply.installs_last_7_days
+			row "Last 30 days" reply.installs_last_month
+			row "Total" reply.installs_total
+		}
+	}
+	widget {
+		size small
+		text app
+		text "{reply.installs_last_7_days}" {
+			headline true
+		}
+		text "installs in 7 days"
+	}
+}

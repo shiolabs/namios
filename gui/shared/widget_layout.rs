@@ -1,8 +1,10 @@
 //! Desktop widget layout (`namios: widgets:` in user.nami), shared by the desktop and Settings.
 //! Widgets span 2×2, 4×2 or 4×4 grid cells. Keys: `items` (kind, size, at), `cities`,
-//! `behind-windows: tint|full`.
+//! `behind-windows: tint|full`. A plugin's kind is `plugin:<its folder's name>`.
 // Each binary uses only part of it.
 #![allow(dead_code)]
+
+use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
@@ -17,6 +19,52 @@ pub enum Kind {
     Photos,
     Note,
     Places,
+    /// `plugin:pomodoro`. In the file it's kept when the plugin is gone, and not drawn.
+    Plugin(&'static str),
+}
+
+const PLUGIN: &str = "plugin:";
+
+/// The plugins that are on and have a widget.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Known {
+    kind: &'static str,
+    name: &'static str,
+    icon: &'static str,
+    size: Size,
+}
+
+static KNOWN: Mutex<Vec<Known>> = Mutex::new(Vec::new());
+
+/// Kept for good, once each: there are few.
+fn kept(t: &str) -> &'static str {
+    static ALL: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let Ok(mut all) = ALL.lock() else { return "" };
+    if let Some(s) = all.iter().find(|s| **s == t) {
+        return s;
+    }
+    let s: &'static str = t.to_string().leak();
+    all.push(s);
+    s
+}
+
+/// Says which plugins have a widget now; whether that's new.
+pub fn know(plugins: &[crate::plugin_files::Plugin]) -> bool {
+    let now: Vec<Known> = plugins.iter().filter_map(|p| Some(Known { kind: kept(&format!("{PLUGIN}{}", p.id)), name: kept(&p.name), icon: kept(p.icon()), size: p.program.as_ref()?.widget? })).collect();
+    KNOWN.lock().is_ok_and(|mut k| {
+        let new = *k != now;
+        *k = now;
+        new
+    })
+}
+
+/// The kinds of the plugins there are, for the gallery.
+pub fn plugin_kinds() -> Vec<Kind> {
+    KNOWN.lock().map(|k| k.iter().map(|k| Kind::Plugin(k.kind)).collect()).unwrap_or_default()
+}
+
+fn known(kind: &str) -> Option<Known> {
+    KNOWN.lock().ok()?.iter().find(|k| k.kind == kind).copied()
 }
 
 pub const KINDS: [Kind; 9] = [Kind::Clock, Kind::Calendar, Kind::Weather, Kind::System, Kind::Battery, Kind::Playing, Kind::Photos, Kind::Note, Kind::Places];
@@ -33,12 +81,16 @@ impl Kind {
             Kind::Photos => "photos",
             Kind::Note => "note",
             Kind::Places => "places",
+            Kind::Plugin(word) => word,
         }
     }
 
     pub fn of(word: &str) -> Option<Kind> {
         // Legacy name.
         let word = if word == "month" { "calendar" } else { word };
+        if let Some(id) = word.strip_prefix(PLUGIN) {
+            return (!id.is_empty()).then(|| Kind::Plugin(kept(word)));
+        }
         KINDS.into_iter().find(|k| k.word() == word)
     }
 
@@ -53,6 +105,7 @@ impl Kind {
             Kind::Photos => "Photos",
             Kind::Note => "Note",
             Kind::Places => "Favourites",
+            Kind::Plugin(word) => known(word).map_or(&word[PLUGIN.len()..], |k| k.name),
         }
     }
 
@@ -67,6 +120,7 @@ impl Kind {
             Kind::Photos => "Photos from your Pictures folder, changing over time.",
             Kind::Note => "A note to yourself.",
             Kind::Places => "Folders and apps you use often.",
+            Kind::Plugin(word) => if known(word).is_some() { "From a plugin." } else { "Its plugin isn't installed or is turned off." },
         }
     }
 
@@ -74,7 +128,41 @@ impl Kind {
         match self {
             Kind::Clock | Kind::System | Kind::Playing => &[Size::Small, Size::Medium],
             Kind::Calendar | Kind::Weather | Kind::Battery | Kind::Photos | Kind::Note | Kind::Places => &[Size::Small, Size::Medium, Size::Large],
+            // The one it's made for.
+            Kind::Plugin(word) => known(word).map_or(&[Size::Small, Size::Medium, Size::Large], |k| match k.size {
+                Size::Small => &[Size::Small],
+                Size::Medium => &[Size::Medium],
+                Size::Large => &[Size::Large],
+            }),
         }
+    }
+
+    /// The plugin's folder name, for one that's a plugin's.
+    pub fn plugin(self) -> Option<&'static str> {
+        match self {
+            Kind::Plugin(word) => word.strip_prefix(PLUGIN),
+            _ => None,
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Kind::Clock => "clock",
+            Kind::Calendar => "calendar",
+            Kind::Weather => "cloud-sun",
+            Kind::System => "cpu",
+            Kind::Battery => "battery",
+            Kind::Playing => "music",
+            Kind::Photos => "image",
+            Kind::Note => "sticky-note",
+            Kind::Places => "folder",
+            Kind::Plugin(word) => known(word).map_or("plug", |k| k.icon),
+        }
+    }
+
+    /// Not a plugin's that's gone or off.
+    pub fn is_here(self) -> bool {
+        !matches!(self, Kind::Plugin(word) if known(word).is_none())
     }
 
     /// Batteries only when some device reports a battery.
@@ -302,13 +390,32 @@ pub fn arrange(items: &[Item], grid: (i32, i32), right: bool) -> Vec<Option<(i32
     placed
 }
 
+/// The items as they're shown: a plugin's in the size it has now, and None in `arrange`'s places
+/// for one that's gone. It keeps its line in the file, and its place when it's back.
+pub fn here(items: &[Item], grid: (i32, i32), right: bool) -> (Vec<Item>, Vec<Option<(i32, i32)>>) {
+    let items: Vec<Item> = items.iter().map(|i| if i.kind.plugin().is_some() && i.kind.is_here() { Item { size: i.kind.sizes()[0], ..i.clone() } } else { i.clone() }).collect();
+    let shown: Vec<usize> = (0..items.len()).filter(|i| items[*i].kind.is_here()).collect();
+    let mut places = vec![None; items.len()];
+    for (i, at) in shown.iter().zip(arrange(&shown.iter().map(|i| items[*i].clone()).collect::<Vec<_>>(), grid, right)) {
+        places[*i] = at;
+    }
+    (items, places)
+}
+
 /// Overlapped items move to the nearest free cell; every item gets an explicit `at`.
 pub fn moved(items: &[Item], places: &[Option<(i32, i32)>], index: usize, to: (i32, i32), grid: (i32, i32)) -> Vec<Item> {
     let mut out: Vec<Item> = items.to_vec();
     for (item, at) in out.iter_mut().zip(places) {
         item.at = *at;
     }
-    let Some(dragged) = out.get_mut(index) else { return out };
+    // One that isn't shown moves nothing, and stays where it was.
+    let back = |mut out: Vec<Item>| {
+        for (item, was) in out.iter_mut().zip(items).filter(|(i, _)| !i.kind.is_here()) {
+            item.at = was.at;
+        }
+        out
+    };
+    let Some(dragged) = out.get_mut(index) else { return back(out) };
     dragged.at = Some(to);
     let mine = dragged.rect(to);
     let mut taken = vec![mine];
@@ -324,7 +431,7 @@ pub fn moved(items: &[Item], places: &[Option<(i32, i32)>], index: usize, to: (i
             taken.push(out[i].rect(at));
         }
     }
-    out
+    back(out)
 }
 
 #[cfg(test)]
@@ -414,5 +521,27 @@ mod tests {
         assert_eq!(nearest(5000., 5000., Size::Medium, grid), (8, 5));
         assert_eq!(Size::Small.pixels(), (164., 164.));
         assert_eq!(Size::Large.pixels(), (344., 344.));
+    }
+
+    #[test]
+    fn a_plugins_widget_is_placed_as_ours_and_skipped_when_its_gone() {
+        use crate::plugin_files::{From, Plugin, Program};
+        let plugin = |id: &str, name: &str, size| Plugin { id: id.into(), name: name.into(), about: String::new(), dir: Default::default(), bar: None, widget: None, program: Some(Program { widget: size, ..Default::default() }), from: From::Package };
+        let file = json!({ "items": ["clock", { "kind": "plugin:test-price", "size": "small", "at": [2, 0] }, { "kind": "plugin:test-gone", "size": "large", "at": [0, 0] }, { "kind": "plugin:" }, { "kind": "nothing" }, 5, { "kind": "note", "at": [6, 0] }] });
+        let items = read(&file).items;
+        assert_eq!(items.len(), 4);
+        assert!(know(&[plugin("test-price", "Electricity", Some(Size::Medium)), plugin("test-bar", "Bar only", None)]));
+        assert!(!know(&[plugin("test-price", "Electricity", Some(Size::Medium)), plugin("test-bar", "Bar only", None)]));
+        assert_eq!(plugin_kinds().iter().map(|k| (k.word(), k.name(), k.sizes())).collect::<Vec<_>>(), [("plugin:test-price", "Electricity", &[Size::Medium][..])]);
+        // In its own size; the one that's gone takes no room, and the others stay.
+        let (shown, places) = here(&items, (12, 6), false);
+        assert_eq!((shown[1].size, places[1], places[2], places[3]), (Size::Medium, Some((2, 0)), None, Some((6, 0))));
+        assert_eq!(places[0], Some((0, 0)));
+        // Moving another keeps it in the file, where it was.
+        let after = moved(&shown, &places, 0, (0, 2), (12, 6));
+        assert_eq!((after[2].kind.word(), after[2].at, after[2].size), ("plugin:test-gone", Some((0, 0)), Size::Large));
+        assert_eq!(read(&json!({ "items": items_value(&after) })).items, after);
+        assert!(know(&[]));
+        assert!(!items[1].kind.is_here() && items[0].kind.is_here());
     }
 }

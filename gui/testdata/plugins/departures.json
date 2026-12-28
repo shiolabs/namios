@@ -1,0 +1,67 @@
+[
+ {
+  "is": "section",
+  "title": "Departures",
+  "items": [
+   {
+    "is": "list",
+    "empty": "No departures in the next hour.",
+    "items": [
+     {
+      "is": "row",
+      "title": "17",
+      "value": "3 min",
+      "detail": "Harbour"
+     },
+     {
+      "is": "row",
+      "title": "5C",
+      "value": "6 min",
+      "detail": "Airport"
+     },
+     {
+      "is": "row",
+      "title": "350S",
+      "value": "14 min",
+      "detail": "University Hospital and Science Park",
+      "id": "r"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "is": "section",
+  "title": "",
+  "items": [
+   {
+    "is": "choice",
+    "id": "s",
+    "title": "Stop",
+    "options": [
+     [
+      "1",
+      "Central"
+     ],
+     [
+      "2",
+      "Harbour"
+     ],
+     [
+      "3",
+      "Town Hall"
+     ],
+     [
+      "4",
+      "University"
+     ],
+     [
+      "5",
+      "Airport"
+     ]
+    ],
+    "value": "1"
+   }
+  ]
+ }
+]

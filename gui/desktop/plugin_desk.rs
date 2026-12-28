@@ -1,0 +1,68 @@
+//! Plugins' widgets on the desktop: a view for each plugin that has one, given what its runs say
+//! (extras.rs), and what a press on it opens.
+
+use std::collections::HashMap;
+
+use gpui::prelude::*;
+use gpui::{App, Entity, Global};
+
+use crate::plugin_files::{self, Plugin};
+use crate::plugin_view::PluginView;
+use crate::widget_layout::Kind;
+
+#[derive(Default)]
+struct Faces(HashMap<String, Entity<PluginView>>);
+impl Global for Faces {}
+
+pub enum Said {
+    View(Vec<crate::plugin_tree::Node>),
+    Wrong(String),
+    /// It isn't allowed what it asks for.
+    Asks,
+}
+
+/// The plugins that are on, as they were read.
+pub fn are(plugins: Vec<Plugin>, cx: &mut App) {
+    let mut had = std::mem::take(&mut cx.default_global::<Faces>().0);
+    let mut now = HashMap::new();
+    for p in plugins.into_iter().filter(|p| p.program.as_ref().is_some_and(|p| p.widget.is_some())) {
+        let id = p.id.clone();
+        let face = match had.remove(&id).filter(|v| v.read(cx).plugin == p) {
+            Some(v) => v,
+            None => cx.new(|_| PluginView::on_desktop(p)),
+        };
+        now.insert(id, face);
+    }
+    cx.default_global::<Faces>().0 = now;
+    cx.refresh_windows();
+}
+
+pub fn said(id: &str, said: Said, cx: &mut App) {
+    let Some(face) = cx.default_global::<Faces>().0.get(id).cloned() else { return };
+    face.update(cx, |v, cx| match said {
+        Said::View(nodes) => v.fed(Ok(nodes), cx),
+        Said::Wrong(why) => v.fed(Err(why), cx),
+        Said::Asks => v.asks(cx),
+    });
+}
+
+pub fn face(id: &str, quiet: bool, still: bool, cx: &mut App) -> Option<Entity<PluginView>> {
+    let face = cx.try_global::<Faces>()?.0.get(id).cloned()?;
+    // (Drawn next, so nothing is told.)
+    face.update(cx, |v, _| (v.quiet, v.still) = (quiet, still));
+    Some(face)
+}
+
+/// A press beside its controls: its panel, else its page in Settings, else nothing. One that asks
+/// for access is allowed in Settings.
+pub fn open_for(kind: Kind, x: f32, cx: &mut App) {
+    let Some(id) = kind.plugin() else { return };
+    let Some(program) = plugin_files::all().into_iter().find(|p| p.id == id).and_then(|p| p.program) else { return };
+    if !plugin_files::is_allowed(id, &program.access) {
+        crate::niri::open_settings("plugins");
+    } else if program.bar {
+        crate::plugin_panel::toggle(id, Some(x), false, cx);
+    } else if program.settings {
+        crate::niri::open_settings(&format!("plugin:{id}"));
+    }
+}

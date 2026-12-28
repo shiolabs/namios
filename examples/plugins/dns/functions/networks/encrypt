@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$2" = true ]; then
+	nmcli connection modify "$1" connection.dns-over-tls 2 ipv4.dns 9.9.9.9#dns.quad9.net ipv4.ignore-auto-dns yes
+else
+	nmcli connection modify "$1" connection.dns-over-tls -1 ipv4.dns "" ipv4.ignore-auto-dns no
+fi
+[ "$(nmcli -g GENERAL.STATE connection show "$1")" != activated ] || nmcli connection up "$1" >/dev/null

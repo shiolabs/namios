@@ -43,6 +43,7 @@ pub const PARTS: [(Part, &str, &str, bool); 24] = [
     (Part::Notifications, "Notifications", "bell", true),
     (Part::Dock, "Desktop & Dock", "window", true),
     (Part::MenuBar, "Menu Bar", "menu-bar", true),
+    (Part::Plugins, "Plugins", "plug", true),
     (Part::Accessibility, "Accessibility", "accessibility", true),
     (Part::DateTime, "Date & Time", "clock", true),
     (Part::Storage, "Storage", "disk", false),
@@ -53,7 +54,6 @@ pub const PARTS: [(Part, &str, &str, bool); 24] = [
     (Part::Startup, "Startup Apps", "startup", true),
     (Part::DefaultApps, "Default Apps", "default-apps", true),
     (Part::Sharing, "Sharing", "screen-share", true),
-    (Part::Plugins, "Plugins", "plug", true),
     (Part::Terminal, "Terminal", "terminal", false),
 ];
 
@@ -271,7 +271,7 @@ pub const ELSEWHERE: &[(Part, &str, &str)] = &[
     (Part::Dock, "Add widgets", "clock calendar weather battery photos note music playing favourites folders cpu memory disk"),
     (Part::Dock, "World clocks", "world clock time zone cities"),
     (Part::DateTime, "Menu bar clock", "menu bar seconds date 24-hour"),
-    (Part::Plugins, "Add a plugin", "extension addon install git bar widget"),
+    (Part::Plugins, "Add a plugin", "extension addon install github store bar widget menu"),
     (Part::Network, "Wi-Fi networks", "wireless internet password connect ethernet vpn"),
     (Part::Network, "DNS", "dns servers dot over tls encrypted resolver nameserver cloudflare google quad9 1.1.1.1 8.8.8.8 9.9.9.9"),
     (Part::Network, "Tailscale", "tailscale vpn tailnet exit node private network devices remote anywhere wireguard"),
@@ -329,7 +329,7 @@ pub const ELSEWHERE: &[(Part, &str, &str)] = &[
     (Part::Privacy, "Lock when the screen turns off", "lock password security away idle screen off"),
     (Part::Privacy, "Ask for the password after sleep", "lock password security suspend lid sleep wake"),
     (Part::Privacy, "Fingerprints", "fingerprint finger reader fprintd unlock add enroll biometric touch id sudo"),
-    (Part::Privacy, "Developer Mode", "developer files user.nami system.nami terminal plugins edit code"),
+    (Part::Privacy, "Developer Mode", "developer files user.nami system.nami terminal edit code"),
     (Part::Privacy, "Disk encryption", "luks encrypted password security"),
     (Part::Privacy, "Secure Boot", "uefi signed boot security"),
     (Part::Privacy, "Security updates", "automatic patches fixes"),

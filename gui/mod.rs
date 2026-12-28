@@ -43,9 +43,13 @@ pub enum OsLine {
     /// Listed first when running from the USB drive.
     Install,
     Part(Part),
+    /// A plugin's own page, by its folder and name.
+    Plugin(&'static str, &'static str),
 }
 
 pub struct State {
+    /// The plugin's page that's open: Plugins' part, with it in place of the list.
+    pub plugin: Option<Entity<shared::plugin_view::PluginView>>,
     pub settings_part: Part,
     pub people: people::Form,
     pub fingerprints: fingerprints::Form,
@@ -83,7 +87,7 @@ impl Os for Namios {
     }
 
     fn command(args: &[String]) -> bool {
-        whats_new::command(args) || pages::privacy::command(args) || storage::command(args) || shared::sound::command(args) || pages::brightness::command(args)
+        pages::plugin_tool::command(args) || whats_new::command(args) || pages::privacy::command(args) || storage::command(args) || shared::sound::command(args) || pages::brightness::command(args)
     }
 
     /// A folder's backups or a file's earlier versions.
@@ -220,6 +224,7 @@ impl Os for Namios {
 
     fn first_look(g: &mut Shell, cx: &mut Context<Shell>) {
         home::look_first(g, cx);
+        pages::plugin::look(g);
         preferences::first_look(g, cx);
     }
 
@@ -232,6 +237,10 @@ impl Os for Namios {
                 let used = cx.update(crate::shell::in_use);
                 let again = used && !was_used;
                 was_used = used;
+                // Settings goes on without a window (an app installing); a plugin doesn't.
+                if cx.update(|cx| cx.windows().is_empty()) {
+                    let _ = this.update(cx, |this, cx| pages::plugin::leave(this, cx));
+                }
                 let Ok((part, home)) = this.update(cx, |this, _| (preferences::refresh(this).filter(|_| preferences::settled(this) && used), used && (again || ticks % 3 == 0))) else { return };
                 if home {
                     let _ = this.update(cx, |_, cx| home::look(cx));
@@ -251,7 +260,9 @@ impl Os for Namios {
             }
         })
         .detach();
+        cx.set_global(shared::plugin_view::Outside { notify: pages::plugin::notify, bar: |_, _, _| {}, open: pages::plugin::open_or_closed });
         State {
+            plugin: None,
             settings_part: if setup::windows_switch().is_some() { Part::Appearance } else { Part::Terminal },
             people: people::Form::new(cx),
             fingerprints: Default::default(),
@@ -308,6 +319,10 @@ impl Os for Namios {
     }
 
     fn first_part(g: &mut Shell, asked: Option<String>, cx: &mut Context<Shell>) {
+        // The gear in a plugin's panel, with Settings not open yet.
+        if let Some(name) = asked.as_deref().filter(|a| a.starts_with("plugin:") && !pages::store_mode()) {
+            return g.go_asked(name, cx);
+        }
         if (g.page == SETTINGS || asked.is_some()) && !pages::store_mode() {
             let part = asked.as_deref().and_then(preferences::named).unwrap_or_else(|| preferences::first(g));
             preferences::open(g, part, cx);
@@ -315,6 +330,7 @@ impl Os for Namios {
     }
 
     fn entering(g: &mut Shell, page: Page, cx: &mut Context<Shell>) {
+        pages::plugin::leave(g, cx);
         if page == SETTINGS {
             let part = preferences::first(g);
             preferences::go(g, part, cx);
@@ -399,6 +415,11 @@ impl Os for Namios {
         // System-wide changes need an admin, or an admin's unlock.
         lines.push(Line::To("people", "people", "People", Page::Os(OsPage::People), have_nami));
         lines.extend(parts(Group::Computer).filter(|l| !general(l)));
+        let plugins = if s.desktop { pages::plugin::listed() } else { Vec::new() };
+        if !plugins.is_empty() {
+            heading(&mut lines, "Plugins");
+            lines.extend(plugins.into_iter().map(|(id, name)| Line::Os(OsLine::Plugin(id, name))));
+        }
         if s.move_to {
             lines.push(Line::To("move-to-namios", "computer", "Move to namiOS", Page::MoveToNamios, true));
         }
@@ -436,8 +457,8 @@ impl Os for Namios {
                 .flex()
                 .items_center()
                 .rounded(px(crate::look::shape::ROW))
-                .bg(rgb(color::accent_fill()))
-                .text_color(rgb(color::on_accent()))
+                .bg(rgb(color::default_fill()))
+                .text_color(rgb(color::on_default()))
                 .text_size(px(text::BODY))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
@@ -447,26 +468,33 @@ impl Os for Namios {
                 .child("Install on This Computer")
                 .into_any_element(),
             OsLine::Part(part) => preferences::part_row(g, part, cx).into_any_element(),
+            OsLine::Plugin(id, name) => pages::plugin::side_row(g, id, name, cx).into_any_element(),
         }
     }
 
     fn line_lit(g: &Shell, line: OsLine) -> bool {
-        matches!(line, OsLine::Part(part) if g.page == SETTINGS && part == g.os.settings_part)
+        match line {
+            OsLine::Part(part) => g.page == SETTINGS && part == g.os.settings_part && g.os.plugin.is_none(),
+            _ => false,
+        }
     }
 
     fn line_stop(line: OsLine) -> bool {
-        matches!(line, OsLine::Part(_))
+        matches!(line, OsLine::Part(_) | OsLine::Plugin(..))
     }
 
     fn line_open(g: &mut Shell, line: OsLine, _: &mut Window, cx: &mut Context<Shell>) {
         if let OsLine::Part(part) = line {
             preferences::open(g, part, cx);
+        } else if let OsLine::Plugin(id, _) = line {
+            pages::plugin::open(g, id, cx);
         }
     }
 
     fn line_label(line: OsLine) -> Option<String> {
         match line {
             OsLine::Part(part) => Some(preferences::label_of(part).into()),
+            OsLine::Plugin(_, name) => Some(name.into()),
             OsLine::Install => None,
         }
     }
@@ -611,6 +639,7 @@ impl Os for Namios {
 
     fn reloaded(g: &mut Shell, cx: &mut Context<Shell>) {
         settings::sync(g, cx);
+        pages::plugin::look(g);
     }
 
     fn locked(g: &mut Shell) {
@@ -721,6 +750,7 @@ mod tests {
                 Line::Spacer => "-".into(),
                 Line::Os(OsLine::Install) => "install".into(),
                 Line::Os(OsLine::Part(p)) => format!("{p:?}").to_lowercase(),
+                Line::Os(OsLine::Plugin(_, name)) => name.to_string(),
             })
             .collect()
     }
@@ -732,10 +762,10 @@ mod tests {
         assert_eq!(
             side(os),
             [
-                "|Devices", "network", "bluetooth", "phone", "displays", "sound", "power", "keyboard", "printers", "|Desktop", "appearance", "notifications", "dock", "menubar", "accessibility", "|You", "apps", "your-setup", "projects", "sync", "|This Computer", "computer", "people", "accounts", "privacy",
+                "|Devices", "network", "bluetooth", "phone", "displays", "sound", "power", "keyboard", "printers", "|Desktop", "appearance", "notifications", "dock", "menubar", "plugins", "accessibility", "|You", "apps", "your-setup", "projects", "sync", "|This Computer", "computer", "people", "accounts", "privacy",
             ]
         );
-        assert_eq!(side(os).iter().filter(|l| !l.starts_with('|')).count(), 21);
+        assert_eq!(side(os).iter().filter(|l| !l.starts_with('|')).count(), 22);
         assert_eq!(side(Side { desktop: false, ..os }), ["|You", "apps", "your-setup", "projects", "sync", "|This Computer", "computer", "people"]);
         let more = side(Side { from_stick: true, requests: true, ..os });
         assert_eq!(&more[..3], ["install", "|Devices", "network"]);

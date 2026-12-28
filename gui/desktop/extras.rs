@@ -35,6 +35,8 @@ pub struct BarLine {
     pub icon: String,
     pub text: String,
     pub click: String,
+    /// A press opens the plugin's panel.
+    pub panel: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -60,6 +62,12 @@ enum Heard {
     Weather(Option<Weather>, bool),
     Bar(Vec<BarLine>),
     Cards(Vec<Card>),
+    /// The plugin's name, a title and a text.
+    Notify(String, String, String),
+    /// The plugins that are on have changed.
+    Plugins(Vec<plugin_files::Plugin>),
+    /// What a plugin's widget shows.
+    Widget(String, crate::plugin_desk::Said),
 }
 
 /// Weather as (fahrenheit, place) when wanted, and enabled plugin ids.
@@ -67,10 +75,157 @@ enum Heard {
 pub struct Wanted {
     pub weather: Option<(bool, String)>,
     pub plugins: Vec<String>,
+    /// The ones with a widget on the desktop, while the desktop is seen.
+    pub widgets: Vec<String>,
 }
 
 pub struct Asked(pub Arc<Mutex<Wanted>>);
 impl gpui::Global for Asked {}
+
+/// The bar's lines of plugins with `run`: what each last said, and when it's asked again. Each
+/// time is a short run; between them nothing runs, a countdown is drawn here.
+#[derive(Default)]
+struct Line {
+    said: Option<crate::plugin_tree::BarLine>,
+    /// None: at once.
+    due: Option<Instant>,
+    running: Option<crate::plugin_run::Running>,
+    counted: Option<i64>,
+    /// When its line last had all it shows.
+    good: Option<Instant>,
+    /// Its widget: when a run last said it, last had all of it, and when its own `at` comes.
+    widget: Option<Instant>,
+    widget_good: Option<Instant>,
+    next: Option<i64>,
+    /// What its widget was told in place of a view.
+    asks: bool,
+    /// Its panel or page is open and says its line: not asked until then.
+    held: Option<Instant>,
+}
+
+static LINES: Mutex<Option<HashMap<String, Line>>> = Mutex::new(None);
+
+fn line_of(id: &str, change: impl FnOnce(&mut Line)) {
+    if let Ok(mut lines) = LINES.lock() {
+        change(lines.get_or_insert_default().entry(id.to_string()).or_default());
+    }
+}
+
+/// What a run says of the widget; none when the last good one stays, as the bar's line does.
+fn widget_said(id: &str, nodes: Vec<crate::plugin_tree::Node>, is: crate::plugin_run::Is) -> Option<crate::plugin_desk::Said> {
+    let mut out = None;
+    line_of(id, |l| {
+        l.widget = Some(Instant::now());
+        l.next = is.next;
+        if is.failed && l.widget_good.is_some_and(|at| at.elapsed() < Duration::from_secs(600)) {
+            return;
+        }
+        l.widget_good = if is.failed { None } else { l.widget };
+        out = Some(crate::plugin_desk::Said::View(nodes));
+    });
+    out
+}
+
+/// When a plugin is run next: at its `every`, at once when its widget is seen again and is older
+/// than that, and at the end of what it waits for.
+fn is_due(line: &Line, widget: bool, every: u64, ended: bool) -> bool {
+    let old = |at: Option<Instant>| at.is_none_or(|at| at.elapsed() >= Duration::from_secs(every));
+    ended || line.due.is_none_or(|at| Instant::now() >= at) || widget && old(line.widget)
+}
+
+/// Its panel or Settings page is open; or has closed, and its state may have changed. (Held for a
+/// day at most, if Settings never says so.)
+pub fn plugin_open(id: &str, open: bool) {
+    line_of(id, |l| {
+        l.held = open.then(|| Instant::now() + Duration::from_secs(86400));
+        l.due = None;
+    });
+}
+
+/// What a plugin's open panel says for the bar, so nothing is started for it.
+pub fn bar_said(id: &str, said: crate::plugin_tree::BarLine) {
+    line_of(id, |l| {
+        l.due = Some(Instant::now() + Duration::from_secs(said.every));
+        // A failed answer leaves the last good line up for ten minutes.
+        if said.failed && l.good.is_some_and(|at| at.elapsed() < Duration::from_secs(600)) {
+            return;
+        }
+        if !said.failed {
+            l.good = Some(Instant::now());
+        }
+        l.said = Some(said);
+        l.counted = None;
+    });
+}
+
+/// One run says both the bar's line and the widget, when the plugin has both and the widget is seen.
+fn program_line(plugin: &plugin_files::Plugin, widget: bool, say: &mpsc::UnboundedSender<Heard>) -> Option<BarLine> {
+    let program = plugin.program.as_ref()?;
+    let (access, every) = (&program.access, program.program.every.max(crate::plugin_tree::SOONEST));
+    let mut out = None;
+    // Two at a time: ten at once, as at login, each with a request, leave their memory behind.
+    let busy = LINES.lock().ok().and_then(|l| Some(l.as_ref()?.iter().filter(|(id, l)| **id != plugin.id && l.running.as_ref().is_some_and(|r| !r.ended())).count())).unwrap_or(0) >= 2;
+    line_of(&plugin.id, |line| {
+        let now = seconds_now();
+        if line.running.as_ref().is_some_and(|r| r.ended()) {
+            line.running = None;
+            // What the run's threads used goes back; malloc keeps it otherwise.
+            // SAFETY: glibc's own, from any thread.
+            unsafe { libc::malloc_trim(0) };
+        }
+        // An update that asks for more isn't run: its name is shown, and its panel asks.
+        let allowed = plugin_files::is_allowed(&plugin.id, access);
+        if !allowed {
+            (line.running, line.said, line.due, line.widget) = (None, None, None, None);
+            if widget && !line.asks {
+                let _ = say.unbounded_send(Heard::Widget(plugin.id.clone(), crate::plugin_desk::Said::Asks));
+            }
+        }
+        line.asks = !allowed && widget;
+        // A countdown at its end: asked at once, once.
+        let ended = line.said.as_ref().and_then(|s| s.until).into_iter().chain(line.next.filter(|_| widget)).filter(|t| *t <= now && line.counted != Some(*t)).min();
+        if line.running.is_none() && !busy && line.held.is_none_or(|t| t <= Instant::now()) && is_due(line, widget, every, ended.is_some()) && allowed {
+            line.counted = ended.or(line.counted);
+            line.due = Some(Instant::now() + Duration::from_secs(line.said.as_ref().map_or(every, |s| s.every)));
+            let (id, name, say) = (plugin.id.clone(), plugin.name.clone(), say.clone());
+            let heard = Arc::new(move |h: crate::plugin_run::Heard| match h {
+                // From its own thread, after this lock is let go.
+                crate::plugin_run::Heard::Bar(said) => bar_said(&id, said),
+                crate::plugin_run::Heard::View(nodes, is) => {
+                    if let Some(said) = widget_said(&id, nodes, is) {
+                        let _ = say.unbounded_send(Heard::Widget(id.clone(), said));
+                    }
+                }
+                crate::plugin_run::Heard::Notify(title, text) => drop(say.unbounded_send(Heard::Notify(name.clone(), title, text))),
+                crate::plugin_run::Heard::Wrong(why) => {
+                    eprintln!("nami-desktop: the plugin {id}: {why}");
+                    line_of(&id, |l| {
+                        // (Asked again as rarely as the bar is after a mistake.)
+                        l.widget = Some(Instant::now());
+                        l.widget_good = None;
+                        l.due = Some(Instant::now() + Duration::from_secs(300));
+                        l.said = Some(crate::plugin_tree::BarLine { text: "—".into(), icon: "plug".into(), every: 300, until: None, failed: false });
+                    });
+                    let _ = say.unbounded_send(Heard::Widget(id.clone(), crate::plugin_desk::Said::Wrong(why)));
+                }
+                _ => {}
+            });
+            match crate::plugin_run::start(plugin, if widget { crate::plugin_run::Place::WidgetOnce } else { crate::plugin_run::Place::Bar }, None, heard) {
+                Ok(r) => line.running = Some(r),
+                Err(why) => eprintln!("nami-desktop: the plugin {}: {why}", plugin.id),
+            }
+        }
+        if !program.bar || line.said.as_ref().is_some_and(|s| s.is_hidden()) {
+            return;
+        }
+        // Until it has said something, or while it isn't allowed: its name, to open it by.
+        out = Some(match &line.said {
+            Some(said) => BarLine { id: plugin.id.clone(), icon: said.icon.clone(), text: said.shown(now), click: String::new(), panel: true },
+            None => BarLine { id: plugin.id.clone(), icon: "plug".into(), text: plugin.name.chars().take(40).collect(), click: String::new(), panel: true },
+        });
+    });
+    out
+}
 
 /// WMO weather code.
 pub fn weather_icon(code: u64) -> &'static str {
@@ -182,12 +337,19 @@ pub fn start(cx: &mut App) {
     cx.set_global(Asked(wanted.clone()));
     let extras = cx.new(|_| Extras::default());
     cx.set_global(Shared(extras.clone()));
+    cx.set_global(crate::plugin_view::Outside { notify: |p, title, text, cx| crate::notifications::post(&p.name, title, text, None, cx), bar: |p, line, _| bar_said(&p.id, line), open: |id, open, _| plugin_open(id, open) });
+    let state = cx.global::<crate::state::Shared>().0.clone();
+    cx.observe(&state, |_, cx| look_at_desktop(cx)).detach();
     let (say, mut heard) = mpsc::unbounded();
     std::thread::spawn(move || {
         let mut weather_at: Option<(Instant, Option<(bool, String)>)> = None;
         let mut due: HashMap<(String, bool), Instant> = HashMap::new();
         let mut bar: HashMap<String, BarLine> = HashMap::new();
         let mut cards: HashMap<String, Card> = HashMap::new();
+        // The files, read again every 5 seconds or when others are on, not each second.
+        let mut read: (Option<Instant>, Vec<String>, Vec<plugin_files::Plugin>) = Default::default();
+        let mut gone = HashMap::new();
+        let mut told: Vec<plugin_files::Plugin> = Vec::new();
         loop {
             let now = wanted.lock().map(|w| w.clone()).unwrap_or_default();
             // Every 30 min or on a new request; retry a failure after 5 min.
@@ -201,19 +363,35 @@ pub fn start(cx: &mut App) {
                     return;
                 }
             }
-            let plugins = if now.plugins.is_empty() { Vec::new() } else { plugin_files::all() };
-            let on: Vec<_> = plugins.iter().filter(|p| now.plugins.contains(&p.id)).collect();
+            if read.1 != now.plugins || read.0.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
+                read = (Some(Instant::now()), now.plugins.clone(), plugin_files::all().into_iter().filter(|p| p.on(&now.plugins)).collect());
+                plugin_files::forget_removed(&mut gone);
+                if told != read.2 {
+                    told = read.2.clone();
+                    if say.unbounded_send(Heard::Plugins(told.clone())).is_err() {
+                        return;
+                    }
+                }
+            }
+            let on = &read.2;
+            if let Some(lines) = LINES.lock().ok().as_mut().and_then(|l| l.as_mut()) {
+                lines.retain(|id, _| on.iter().any(|p| p.id == *id));
+            }
             let before = (bar.len(), cards.len());
-            bar.retain(|id, _| on.iter().any(|p| p.id == *id && p.bar.is_some()));
+            bar.retain(|id, _| on.iter().any(|p| p.id == *id && (p.bar.is_some() || p.program.as_ref().is_some_and(|p| p.bar))));
             cards.retain(|id, _| on.iter().any(|p| p.id == *id && p.widget.is_some()));
             let mut changed = before != (bar.len(), cards.len());
-            for plugin in &on {
+            for plugin in on {
+                let widget = now.widgets.contains(&plugin.id) && plugin.program.as_ref().is_some_and(|p| p.widget.is_some());
+                if (widget || plugin.program.as_ref().is_some_and(|p| p.bar)) && let Some(line) = program_line(plugin, widget, &say) {
+                    changed |= bar.insert(plugin.id.clone(), line.clone()).as_ref() != Some(&line);
+                }
                 if let Some(job) = &plugin.bar {
                     let key = (plugin.id.clone(), true);
                     if due.get(&key).is_none_or(|at| Instant::now() >= *at) {
                         due.insert(key, Instant::now() + Duration::from_secs(job.every));
                         let text: String = run(job, &plugin.dir).lines().next().unwrap_or("").chars().take(40).collect();
-                        let line = BarLine { id: plugin.id.clone(), icon: job.icon.clone(), text, click: click_in(&job.click, &plugin.dir) };
+                        let line = BarLine { id: plugin.id.clone(), icon: job.icon.clone(), text, click: click_in(&job.click, &plugin.dir), panel: false };
                         changed |= bar.insert(plugin.id.clone(), line.clone()).as_ref() != Some(&line);
                     }
                 }
@@ -240,8 +418,27 @@ pub fn start(cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         while let Some(said) = heard.next().await {
+            let said = match said {
+                Heard::Notify(app, title, text) => {
+                    let _ = cx.update(|cx| crate::notifications::post(&app, title, text, None, cx));
+                    continue;
+                }
+                Heard::Plugins(all) => {
+                    let _ = cx.update(|cx| {
+                        crate::widget_layout::know(&all);
+                        crate::plugin_desk::are(all, cx);
+                    });
+                    continue;
+                }
+                Heard::Widget(id, said) => {
+                    let _ = cx.update(|cx| crate::plugin_desk::said(&id, said, cx));
+                    continue;
+                }
+                said => said,
+            };
             extras.update(cx, |e, cx| {
                 match said {
+                    Heard::Notify(..) | Heard::Plugins(_) | Heard::Widget(..) => {}
                     Heard::Weather(w, asked) => {
                         e.weather_failed = asked && w.is_none();
                         e.weather = w;
@@ -259,13 +456,22 @@ pub fn start(cx: &mut App) {
 pub fn follow(s: &Settings, cx: &App) {
     if let Ok(mut wanted) = cx.global::<Asked>().0.lock() {
         let shown = s.weather || s.widgets.layout.items.iter().any(|i| i.kind == crate::widget_layout::Kind::Weather);
-        *wanted = Wanted { weather: shown.then(|| (s.weather_fahrenheit, s.weather_place.clone())), plugins: s.plugins.clone() };
+        *wanted = Wanted { weather: shown.then(|| (s.weather_fahrenheit, s.weather_place.clone())), plugins: s.plugins.clone(), widgets: std::mem::take(&mut wanted.widgets) };
+    }
+    look_at_desktop(cx);
+}
+
+/// A plugin's widget runs only while it's on the desktop and the desktop is seen.
+fn look_at_desktop(cx: &App) {
+    let widgets = if crate::widgets::seen(cx) { crate::widgets::plugins_placed(cx) } else { Vec::new() };
+    if let Ok(mut wanted) = cx.global::<Asked>().0.lock() {
+        wanted.widgets = widgets;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::click_in;
+    use super::*;
 
     #[test]
     fn a_click_runs_from_the_plugins_folder() {
@@ -275,5 +481,31 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), dir.canonicalize().unwrap().to_string_lossy());
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(click_in("", &dir), "");
+    }
+
+    #[test]
+    fn a_widget_runs_at_its_every_and_shares_the_bars_run() {
+        let ago = |s| Some(Instant::now().checked_sub(Duration::from_secs(s)).unwrap());
+        let later = Some(Instant::now() + Duration::from_secs(50));
+        // Just run for the bar alone: the widget, seen now, has nothing yet.
+        assert!(!is_due(&Line { due: later, ..Default::default() }, false, 60, false));
+        assert!(is_due(&Line { due: later, ..Default::default() }, true, 60, false));
+        // Run for both: neither is due.
+        assert!(!is_due(&Line { due: later, widget: ago(10), ..Default::default() }, true, 60, false));
+        // Seen again after a while.
+        assert!(is_due(&Line { due: later, widget: ago(61), ..Default::default() }, true, 60, false));
+        // What it waits for has come.
+        assert!(is_due(&Line { due: later, widget: ago(1), ..Default::default() }, true, 60, true));
+    }
+
+    #[test]
+    fn a_widget_keeps_what_it_had_for_ten_minutes() {
+        let is = |failed| crate::plugin_run::Is { failed, ..Default::default() };
+        let id = "test-keeps";
+        assert!(widget_said(id, Vec::new(), is(true)).is_some(), "nothing before it: the failure is shown");
+        assert!(widget_said(id, Vec::new(), is(false)).is_some());
+        assert!(widget_said(id, Vec::new(), is(true)).is_none());
+        line_of(id, |l| l.widget_good = Some(Instant::now().checked_sub(Duration::from_secs(601)).unwrap()));
+        assert!(widget_said(id, Vec::new(), is(true)).is_some());
     }
 }

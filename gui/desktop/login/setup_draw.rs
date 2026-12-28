@@ -50,8 +50,10 @@ pub fn bad() -> u32 {
 pub fn good() -> u32 {
     if dark() { 0x9cc4a4 } else { 0x2e7d4f }
 }
+/// Black, white in dark, as every button of namiOS; the accent once one is picked.
 pub fn fill() -> u32 {
-    let (_, _, light, on_dark) = crate::themes::ACCENTS[ACCENT.load(Ordering::Relaxed).min(crate::themes::ACCENTS.len() - 1)];
+    let (id, _, light, on_dark) = crate::themes::ACCENTS[ACCENT.load(Ordering::Relaxed).min(crate::themes::ACCENTS.len() - 1)];
+    let (light, on_dark) = if id == crate::themes::DEFAULT_ACCENT { (0x18181b, 0xf2f3f6) } else { (light, on_dark) };
     if dark() { on_dark } else { light }
 }
 pub fn on_fill() -> u32 {

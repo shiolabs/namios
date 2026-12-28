@@ -1,0 +1,8 @@
+// The next birthdays, from a list kept on this computer.
+package birthdays {
+	files {
+		~/.local/share/nami/plugins/birthdays {
+			source ./plugin
+		}
+	}
+}

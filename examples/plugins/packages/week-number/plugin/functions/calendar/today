@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+now=$(date +%s)
+from=$(date -d "$(date +%Y)-01-01" +%s)
+to=$(date -d "$(($(date +%Y) + 1))-01-01" +%s)
+printf '%s\t%s\t%s\t%s\n' "$(date +%Y)" "$(date +%-V)" "$(date +%-j)" "$(((now - from) * 100 / (to - from)))"

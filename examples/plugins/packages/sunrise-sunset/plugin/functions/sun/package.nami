@@ -1,0 +1,16 @@
+package sun {
+	functions {
+		today {
+			run "./today"
+			takes {
+				latitude number
+				longitude number
+			}
+			returns {
+				rise time optional
+				set time optional
+				daylight duration
+			}
+		}
+	}
+}

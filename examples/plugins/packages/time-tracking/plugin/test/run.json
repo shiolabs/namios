@@ -1,0 +1,7 @@
+{
+	"log.days": "Mon\t6.5\nTue\t7.2\nWed\t0\nThu\t4.1\nFri\t0\nSat\t1.5\nSun\t2\n",
+	"log.projects": "Design\t12.8\nWriting\t8.5\n",
+	"log.entries": "a1\tDesign\t2026-12-27T10:00\t2\na2\tWriting\t2026-12-26T13:30\t1.5\na3\tDesign\t2026-12-24T09:10\t4.1\n",
+	"log.add": "",
+	"log.remove": ""
+}

@@ -1,0 +1,13 @@
+[
+ {
+  "is": "section",
+  "title": "Entries",
+  "items": [
+   {
+    "is": "list",
+    "items": [],
+    "empty": "No entries yet."
+   }
+  ]
+ }
+]

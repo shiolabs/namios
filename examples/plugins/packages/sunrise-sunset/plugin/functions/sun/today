@@ -1,0 +1,25 @@
+#!/bin/sh
+# Sunrise and sunset today at a latitude and longitude, by NOAA's equations: within a
+# minute or two up to about 65 degrees. Printed as Unix seconds; empty when there's none.
+exec awk -v lat="$1" -v lon="$2" -v now="$(date +%s)" '
+function rad(d) { return d * pi / 180 }
+function asin(x) { return atan2(x, sqrt(1 - x * x)) }
+function acos(x) { return pi / 2 - asin(x) }
+BEGIN {
+	pi = atan2(0, -1)
+	# The Julian day of the solar noon nearest to now.
+	j = now / 86400 + 2440587.5
+	n = int(j - 2451545.0 + lon / 360 + 0.5)
+	noon = n - lon / 360
+	M = (357.5291 + 0.98560028 * noon) % 360
+	C = 1.9148 * sin(rad(M)) + 0.02 * sin(rad(2 * M)) + 0.0003 * sin(rad(3 * M))
+	L = (M + C + 180 + 102.9372) % 360
+	transit = 2451545.0 + noon + 0.0053 * sin(rad(M)) - 0.0069 * sin(rad(2 * L))
+	sd = sin(rad(L)) * sin(rad(23.4397))
+	cd = sqrt(1 - sd * sd)
+	c = (sin(rad(-0.833)) - sin(rad(lat)) * sd) / (cos(rad(lat)) * cd)
+	if (c > 1) { printf "\t\t0\n"; exit }
+	if (c < -1) { printf "\t\t86400\n"; exit }
+	w = acos(c) * 180 / pi / 360
+	printf "%.0f\t%.0f\t%.0f\n", (transit - w - 2440587.5) * 86400, (transit + w - 2440587.5) * 86400, 2 * w * 86400
+}'

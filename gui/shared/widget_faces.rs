@@ -228,6 +228,8 @@ pub fn face(key: usize, item: &Item, d: &Data, look: Look, act: Act) -> AnyEleme
         Kind::Photos => photos(item.size, d, look).into_any_element(),
         Kind::Note => note(item.size, d, look, inside()).into_any_element(),
         Kind::Places => places(key, item.size, d, look, act, inside()).into_any_element(),
+        // Drawn from what it says (plugin_widget.rs); here, where nothing runs, its name.
+        Kind::Plugin(_) => empty(item.kind.icon(), item.kind.name()).into_any_element(),
     }
 }
 

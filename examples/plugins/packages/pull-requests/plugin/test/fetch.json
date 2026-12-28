@@ -1,0 +1,107 @@
+{
+ "https://api.github.com/search/issues?q=is:pr+is:open+repo:": {
+  "total_count": 5787,
+  "items": [
+   {
+    "number": 126959,
+    "title": "Lightprobe direct visibility",
+    "created_at": "2026-12-28T09:44:20Z"
+   },
+   {
+    "number": 126958,
+    "title": "[Editor]: Use only one shared EditorFileDialog",
+    "created_at": "2026-12-28T09:34:58Z"
+   },
+   {
+    "number": 126956,
+    "title": "[Window] Emit dedicated signal when user is trying to close window with exclusive children.",
+    "created_at": "2026-12-28T08:31:43Z"
+   },
+   {
+    "number": 126955,
+    "title": "[iOS] Use scene screen for screen properties.",
+    "created_at": "2026-12-28T07:08:07Z"
+   },
+   {
+    "number": 126954,
+    "title": "GLTF: Guard against null EditorFileSystem when extracting images",
+    "created_at": "2026-12-28T06:24:53Z"
+   },
+   {
+    "number": 126952,
+    "title": "Merge filesystem dock tweaking controls into a `more options` popup menu",
+    "created_at": "2026-12-28T05:22:14Z"
+   },
+   {
+    "number": 126950,
+    "title": "Physics: Fix memory retention and lag when removing overlapping objects",
+    "created_at": "2026-12-28T05:06:51Z"
+   },
+   {
+    "number": 126949,
+    "title": "Move the top bar slightly to the right in the horizontal-split filesystem dock",
+    "created_at": "2026-12-28T03:47:51Z"
+   },
+   {
+    "number": 126948,
+    "title": "Add support for navigating filesystem by extra mouse buttons",
+    "created_at": "2026-12-28T03:23:34Z"
+   },
+   {
+    "number": 126946,
+    "title": "Fix toggled button using normal style while held despite being hovered",
+    "created_at": "2026-12-28T00:22:09Z"
+   },
+   {
+    "number": 126945,
+    "title": "Allow `EditorPropertyVariant` to recognize typed arrays and dictionaries",
+    "created_at": "2026-12-28T00:16:00Z"
+   },
+   {
+    "number": 126944,
+    "title": "Show node name/type when renaming exported variables",
+    "created_at": "2026-12-27T19:33:05Z"
+   },
+   {
+    "number": 126942,
+    "title": "Add checkbox to file items in Find in Files",
+    "created_at": "2026-12-27T17:44:48Z"
+   },
+   {
+    "number": 126941,
+    "title": "Rendering: Avoid heap allocations for render pass clear colors",
+    "created_at": "2026-12-27T17:38:23Z"
+   },
+   {
+    "number": 126940,
+    "title": "Fix SpinBox theme color properties having no effect",
+    "created_at": "2026-12-27T17:37:43Z"
+   },
+   {
+    "number": 126939,
+    "title": "Rename `get_velocity_in_local_point()` to `get_velocity_at_offset()` in `GodotBody2D/3D`",
+    "created_at": "2026-12-27T17:30:58Z"
+   },
+   {
+    "number": 126938,
+    "title": "Rename `get_velocity_at_local_position()` to `get_velocity_at_offset()` in `RigidBody2D/3D` and `PhysicsDirectBodyState2D/3D(Extension)`",
+    "created_at": "2026-12-27T17:27:41Z"
+   },
+   {
+    "number": 126932,
+    "title": "Keep the WebSocket debugger connected when refreshing large scene trees",
+    "created_at": "2026-12-27T11:37:10Z"
+   },
+   {
+    "number": 126929,
+    "title": "Document return values of Curve.add_point and Curve.set_point_offset",
+    "created_at": "2026-12-27T11:04:44Z"
+   },
+   {
+    "number": 126928,
+    "title": "GodotPhysics3D: Compute mass and inertia properties from shape geometry",
+    "created_at": "2026-12-27T06:06:46Z"
+   }
+  ]
+ }
+}

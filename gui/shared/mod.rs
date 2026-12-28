@@ -19,6 +19,13 @@ pub mod widget_layout;
 pub mod wall;
 #[allow(dead_code)]
 pub mod plugin_files;
+pub mod plugin_box;
+#[allow(dead_code)]
+pub mod plugin_tree;
+#[allow(dead_code)]
+pub mod plugin_run;
+#[allow(dead_code)]
+pub mod plugin_view;
 pub mod tailscale;
 pub mod receiving;
 pub mod phone;

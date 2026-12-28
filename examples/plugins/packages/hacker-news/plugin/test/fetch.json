@@ -1,0 +1,46 @@
+{
+ "https://hn.algolia.com/api/v1/search": {
+  "hits": [
+   {
+    "title": "A small database that keeps its pages in one file",
+    "points": 612,
+    "num_comments": 231
+   },
+   {
+    "title": "How the kernel schedules threads on hybrid processors",
+    "points": 488,
+    "num_comments": 164
+   },
+   {
+    "title": "Show HN: a terminal that draws charts",
+    "points": 341,
+    "num_comments": 98
+   },
+   {
+    "title": "Writing a font renderer in a weekend",
+    "points": 297,
+    "num_comments": 77
+   },
+   {
+    "title": "The history of the backslash",
+    "points": 254,
+    "num_comments": 142
+   },
+   {
+    "title": "Compilers for people who write scripts",
+    "points": 203,
+    "num_comments": 61
+   },
+   {
+    "title": "Why your timestamps are wrong twice a year",
+    "points": 187,
+    "num_comments": 205
+   },
+   {
+    "title": "A map of every lighthouse",
+    "points": 96,
+    "num_comments": 18
+   }
+  ]
+ }
+}

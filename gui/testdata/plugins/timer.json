@@ -1,0 +1,40 @@
+[
+ {
+  "is": "text",
+  "text": "24:59",
+  "headline": true
+ },
+ {
+  "is": "button",
+  "id": "stop",
+  "label": "Stop"
+ },
+ {
+  "is": "button",
+  "id": "skip",
+  "label": "Skip",
+  "main": true
+ },
+ {
+  "is": "section",
+  "title": "Length",
+  "items": [
+   {
+    "is": "slider",
+    "id": "w",
+    "title": "Work",
+    "value": 25,
+    "min": 5,
+    "max": 60,
+    "step": 5,
+    "unit": "min"
+   },
+   {
+    "is": "switch",
+    "id": "n",
+    "title": "Notify when it ends",
+    "on": true
+   }
+  ]
+ }
+]

@@ -1,0 +1,78 @@
+from std import {
+	fetch
+	list
+	time
+}
+
+plugin "Public holidays" {
+	about "The next public holidays in one country."
+	places {
+		widget
+		settings
+	}
+	every "1d"
+	data {
+		country "DK"
+		reply fetch.json "https://date.nager.at/api/v3/NextPublicHolidays/{country}" list {
+			date time
+			localName text
+			name text
+		}
+		now time.now
+		ahead list.from reply date now
+		next list.item ahead 1
+		wait time.until next.date
+	}
+	view {
+		section {
+			note "Nager.Date."
+			choice "Country" country {
+				options {
+					AT "Austria"
+					AU "Australia"
+					BE "Belgium"
+					BR "Brazil"
+					CA "Canada"
+					CH "Switzerland"
+					CZ "Czechia"
+					DE "Germany"
+					DK "Denmark"
+					ES "Spain"
+					FI "Finland"
+					FR "France"
+					GB "United Kingdom"
+					IE "Ireland"
+					IT "Italy"
+					JP "Japan"
+					MX "Mexico"
+					NL "Netherlands"
+					NO "Norway"
+					NZ "New Zealand"
+					PL "Poland"
+					PT "Portugal"
+					SE "Sweden"
+					US "United States"
+				}
+			}
+		}
+		section {
+			for h in ahead {
+				data {
+					left time.until h.date
+				}
+				row h.localName left {
+					detail h.name
+				}
+				empty "None known."
+			}
+		}
+	}
+	widget {
+		size small
+		text "Next holiday"
+		text wait {
+			headline true
+		}
+		text next.localName
+	}
+}

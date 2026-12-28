@@ -1,0 +1,11 @@
+package day {
+	functions {
+		left {
+			run "./left"
+			takes {
+				date text
+			}
+			returns number
+		}
+	}
+}

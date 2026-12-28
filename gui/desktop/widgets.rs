@@ -253,7 +253,8 @@ pub fn place_for(entry: &str) -> Option<Place> {
     Some(Place { name: app.name.clone(), picture: app.icon.clone().map_or(Picture::Glyph("apps"), Picture::File) })
 }
 
-fn open_for(item: &Item, cx: &mut App) {
+/// `x`: where it was pressed, for what opens under the bar.
+fn open_for(item: &Item, x: f32, cx: &mut App) {
     let has = |id: &str| crate::apps::Apps::look(id).is_some();
     match item.kind {
         Kind::Clock => {
@@ -298,6 +299,7 @@ fn open_for(item: &Item, cx: &mut App) {
             crate::bounded::go(std::process::Command::new("xdg-open").arg(file));
         }
         Kind::Places => {}
+        Kind::Plugin(_) => crate::plugin_desk::open_for(item.kind, x, cx),
     }
 }
 
@@ -324,6 +326,21 @@ fn act(item: &Item, what: Do, _cx: &mut App) {
             };
         }
     };
+}
+
+/// Whether the desktop is seen on any screen: a workspace shown with no window on it. (Or the
+/// widgets are raised, to arrange them.)
+pub fn seen(cx: &App) -> bool {
+    let state = cx.global::<crate::state::Shared>().0.read(cx);
+    editing(cx) || state.workspaces.iter().filter(|w| w.active).any(|w| !state.windows.iter().any(|x| !x.minimized && !x.hidden && x.workspace == Some(w.id)))
+}
+
+/// The plugins with a widget placed.
+pub fn plugins_placed(cx: &App) -> Vec<String> {
+    let mut all: Vec<String> = current_items(cx).iter().filter_map(|i| i.kind.plugin().map(String::from)).collect();
+    all.sort();
+    all.dedup();
+    all
 }
 
 impl Widgets {
@@ -402,7 +419,7 @@ const REMOVE: i32 = 101;
 
 impl Render for Widgets {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let items = current_items(cx);
+        let listed = current_items(cx);
         let editing_elsewhere = !self.editing && editing(cx);
         let viewport = window.viewport_size();
         let grid = layout::grid_of(f32::from(viewport.width) / scale(), f32::from(viewport.height) / scale());
@@ -413,7 +430,7 @@ impl Render for Widgets {
         };
         let right = cx.global::<Now>().0.read(cx).widgets.right;
         let tint = cx.global::<Now>().0.read(cx).widgets.layout.tint;
-        let places = layout::arrange(&items, grid, right);
+        let (items, places) = layout::here(&listed, grid, right);
         let quiet = tint && !self.editing && self.drag.is_none() && self.covered(cx);
         let look = Look { quiet };
         let mut data = self.data(&items, cx);
@@ -502,7 +519,10 @@ impl Render for Widgets {
                 };
                 let item_for_act = item.clone();
                 let actor: faces::Act = Rc::new(move |what, cx| act(&item_for_act, what, cx));
-                let face = faces::face(i, item, &data, look, actor);
+                let face = match item.kind.plugin().and_then(|id| crate::plugin_desk::face(id, quiet, self.editing, cx)) {
+                    Some(view) => view.into_any_element(),
+                    None => faces::face(i, item, &data, look, actor),
+                };
                 let card = faces::frame(s, fill).child(face);
                 let item_for_menu = item.clone();
                 let handle = window.window_handle();
@@ -526,11 +546,12 @@ impl Render for Widgets {
                         cx.stop_propagation();
                         let anchor = Bounds::new(e.position, size(gpui::px(1.), gpui::px(1.)));
                         let current = item_for_menu.size;
-                        let mut entries: Vec<crate::menu::Entry> = item_for_menu.kind.sizes().iter().enumerate().map(|(n, s)| menu_entry(n as i32, s.name(), *s == current)).collect();
-                        entries.push(crate::menu::Entry { label: String::new(), enabled: false, separator: true, ticked: false, children: Vec::new(), keys: None, id: 0 });
+                        // (A plugin's has the one size.)
+                        let sizes = item_for_menu.kind.sizes();
+                        let mut entries: Vec<crate::menu::Entry> = sizes.iter().enumerate().filter(|_| sizes.len() > 1).map(|(n, s)| menu_entry(n as i32, s.name(), *s == current)).collect();
+                        if !entries.is_empty() { entries.push(crate::menu::Entry { label: String::new(), enabled: false, separator: true, ticked: false, children: Vec::new(), keys: None, id: 0 }); }
                         entries.push(menu_entry(EDIT, "Edit Widgets…", false));
                         entries.push(menu_entry(REMOVE, "Remove Widget", false));
-                        let sizes = item_for_menu.kind.sizes();
                         crate::menu::open(handle, anchor, crate::menu::Place::Below, entries, Rc::new(move |chosen, cx| match chosen {
                             EDIT => edit(true, cx),
                             REMOVE => remove(i, cx),
@@ -657,7 +678,8 @@ impl Render for Widgets {
                         let grid = layout::grid_of(f32::from(viewport.width) / scale(), f32::from(viewport.height) / scale());
                         let pad = layout::pad(f32::from(viewport.width) / scale(), f32::from(viewport.height) / scale());
                         let right = cx.global::<Now>().0.read(cx).widgets.right;
-                        let places = layout::arrange(&items, grid, right);
+                        let (items, places) = layout::here(&items, grid, right);
+                        let item = &items[d.index];
                         let (from, speed) = (d.at(), d.speed());
                         let to = landing(from, speed, pad, item.size, grid);
                         let (x, y) = layout::origin(to);
@@ -669,7 +691,7 @@ impl Render for Widgets {
                         this.dropped = Some(Dropped { index: d.index, x: sx, y: sy, thrown, n, frame: None });
                         save(layout::moved(&items, &places, d.index, to, grid), cx);
                     } else if !editing {
-                        open_for(&item, cx);
+                        open_for(&item, d.start.x * scale(), cx);
                     }
                     cx.notify();
                 }),
@@ -713,10 +735,10 @@ fn gallery(batteries: bool, cx: &mut Context<Widgets>) -> gpui::Div {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| add(kind, kind.sizes()[0], cx))
             .when(matches!(kind, Kind::Clock), |d| d.child(crate::look::placed("widgets-add-clock")))
-            .child(div().size(px(36.)).flex().items_center().justify_center().rounded(px(shape::CONTROL)).bg(crate::surface::well(0x0f)).child(glyph(icon_of(kind), 18., color::text())))
-            .child(div().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).child(kind.name()))
+            .child(div().size(px(36.)).flex().items_center().justify_center().rounded(px(shape::CONTROL)).bg(crate::surface::well(0x0f)).child(glyph(kind.icon(), 18., color::text())))
+            .child(div().max_w_full().px(px(6.)).text_size(px(text::META)).font_weight(FontWeight::MEDIUM).child(crate::tip::cut(kind.name())))
     };
-    let tiles: Vec<_> = KINDS.into_iter().filter(|k| k.offered(batteries)).map(|k| tile(k, cx)).collect();
+    let tiles: Vec<_> = KINDS.into_iter().chain(layout::plugin_kinds()).filter(|k| k.offered(batteries)).map(|k| tile(k, cx)).collect();
     div()
         .absolute()
         .bottom(px(16.))
@@ -748,20 +770,6 @@ fn gallery(batteries: bool, cx: &mut Context<Widgets>) -> gpui::Div {
                 )
                 .child(div().id("gallery-tiles").flex().gap(px(10.)).overflow_x_scroll().children(tiles)),
         )
-}
-
-pub fn icon_of(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Clock => "clock",
-        Kind::Calendar => "calendar",
-        Kind::Weather => "cloud-sun",
-        Kind::System => "cpu",
-        Kind::Battery => "battery",
-        Kind::Playing => "music",
-        Kind::Photos => "image",
-        Kind::Note => "sticky-note",
-        Kind::Places => "folder",
-    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,25 @@
+package habit {
+	functions {
+		state {
+			run [ "./habit" "state" ]
+			returns {
+				done yes-no
+				streak number
+				month number
+			}
+		}
+		week {
+			run [ "./habit" "week" ]
+			returns list {
+				day text
+				done number
+			}
+		}
+		set-today {
+			run [ "./habit" "set-today" ]
+			takes {
+				on yes-no
+			}
+		}
+	}
+}

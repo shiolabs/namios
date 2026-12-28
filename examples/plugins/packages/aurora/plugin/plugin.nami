@@ -1,0 +1,54 @@
+from std import {
+	fetch
+	list
+	logic
+}
+
+plugin "Aurora" {
+	about "The planetary Kp index, for the chance of northern lights."
+	places {
+		bar
+		widget
+	}
+	every "30m"
+	data {
+		reply fetch.json "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json" list {
+			time_tag time
+			Kp number
+		}
+		recent list.last reply 16
+		now-row list.last reply 1
+		latest list.item now-row 1
+		storm logic.greater latest.Kp 4.9
+		active logic.greater latest.Kp 3.9
+		calm logic.choose active "Active" "Quiet"
+		word logic.choose storm "Geomagnetic storm" calm
+	}
+	view {
+		section {
+			note "NOAA Space Weather Prediction Center. Times are UTC."
+			row "Kp index" latest.Kp {
+				detail word
+			}
+			chart "Last two days" recent {
+				x time_tag
+				y Kp
+			}
+		}
+	}
+	widget {
+		size medium
+		text "Kp index, {word}"
+		text "{latest.Kp}" {
+			headline true
+		}
+		chart "" recent {
+			x time_tag
+			y Kp
+		}
+	}
+	bar {
+		icon "star"
+		text "Kp {latest.Kp}"
+	}
+}

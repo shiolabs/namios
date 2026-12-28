@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use clap::{FromArgMatches, Subcommand};
 
 use crate::profile::{self, Profiles};
@@ -231,10 +231,22 @@ pub(crate) enum OsCommand {
     /// then the seed goes (root; nami-seed.service)
     #[command(hide = true)]
     SeedFinish,
+    /// Write, check and preview a desktop plugin
+    ///
+    /// Write a plugin for the bar, the desktop and Settings. `new` makes a
+    /// package with one, `check` runs it everywhere it shows and says what's
+    /// wrong, `preview` draws it into a picture. How to write one: the skill
+    /// namios-plugins
+    #[command(disable_help_flag = true)]
+    Plugin {
+        /// new <name>, check [folder], preview [folder] or functions
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 /// Listed in the namiOS group of `nami help --all`, and of `nami help` on namiOS.
-pub const HELP_GROUP: &[&str] = &["usb", "iso", "install-to", "start-once"];
+pub const HELP_GROUP: &[&str] = &["usb", "iso", "install-to", "start-once", "plugin"];
 
 /// Examples under their `--help`.
 pub const EXAMPLES: &[(&str, &[(&str, &str)])] = &[
@@ -266,6 +278,11 @@ pub(crate) fn daemon_allows(args: &[String], uid: u32, name: &str) -> Option<Res
 
 pub(crate) fn run(root: &Path, m: &clap::ArgMatches) -> Result<()> {
     match OsCommand::from_arg_matches(m)? {
+        // nami-gui draws it with the desktop's own components, so it's all there.
+        OsCommand::Plugin { args } => {
+            use std::os::unix::process::CommandExt;
+            Err(std::process::Command::new("nami-gui").arg("plugin").args(args).exec()).context("starting nami-gui, which draws plugins")
+        }
         OsCommand::SeedTake => {
             ensure!(profile::is_root(), "this runs as root, as the computer starts");
             super::seed::take(root)?;

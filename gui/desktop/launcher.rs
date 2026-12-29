@@ -752,6 +752,13 @@ fn store_folder_of(id: &str) -> Option<String> {
     Some(rest.split('/').next()?.to_string())
 }
 
+pub fn app_icon(entry: &Entry, size: f32) -> AnyElement {
+    div().size(px(size)).flex().flex_none().items_center().justify_center().child(match &entry.icon {
+        Some(path) => img(crate::pictures::sharp(path, size)).size(px(size)).into_any_element(),
+        None => icons::glyph("apps", size * 0.72, color::muted()).into_any_element(),
+    }).into_any_element()
+}
+
 fn openers_of(path: &str) -> Vec<String> {
     let info = crate::bounded::text("gio", &["info", "-a", "standard::content-type", path], Duration::from_secs(2));
     let Some(kind) = info.lines().find_map(|l| l.trim().strip_prefix("standard::content-type:")).map(str::trim) else { return Vec::new() };
@@ -1565,21 +1572,14 @@ impl Launcher {
         }
     }
 
-    fn app_icon(entry: &Entry, size: f32) -> AnyElement {
-        div().size(px(size)).flex().flex_none().items_center().justify_center().child(match &entry.icon {
-            Some(path) => img(crate::pictures::sharp(path, size)).size(px(size)).into_any_element(),
-            None => icons::glyph("apps", size * 0.72, color::muted()).into_any_element(),
-        }).into_any_element()
-    }
-
     fn icon(&self, row: &Row, cx: &App) -> AnyElement {
         let quiet = color::muted();
         let plain = |glyph: &str| div().size(px(24.)).flex().flex_none().items_center().justify_center().child(icons::glyph(glyph, 18., quiet)).into_any_element();
         let tile = |glyph: &str| div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).bg(rgb(color::accent_fill())).child(icons::glyph(glyph, 14., color::on_accent())).into_any_element();
         match row {
-            Row::App(i) | Row::Tile(i) => Self::app_icon(&self.all[*i], 24.),
+            Row::App(i) | Row::Tile(i) => app_icon(&self.all[*i], 24.),
             Row::Window(id) => match self.windows.iter().find(|w| w.id == *id).and_then(|w| self.entry_of(&w.app_id)) {
-                Some(i) => Self::app_icon(&self.all[i], 24.),
+                Some(i) => app_icon(&self.all[i], 24.),
                 None => plain("window"),
             },
             Row::File(path) => {
@@ -1774,7 +1774,7 @@ impl Launcher {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.start(i, window, cx)))
-            .child(Self::app_icon(app, 40.))
+            .child(app_icon(app, 40.))
             .child(div().w_full().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_center().truncate().child(app.name.clone()))
             .into_any_element()
     }

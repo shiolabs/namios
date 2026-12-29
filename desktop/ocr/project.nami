@@ -1,0 +1,27 @@
+// Compiling Tesseract (dev/ocr-release): the program alone, without nixpkgs' 1 GB of
+// languages.
+from nixpkgs import {
+	gcc
+	cmake
+	gnumake
+	pkg-config
+	leptonica
+}
+
+project ocr {
+	packages {
+		gcc
+		cmake
+		gnumake
+		pkg-config
+		leptonica
+	}
+
+	tasks {
+		build `
+			cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TRAINING_TOOLS=OFF \
+			  -DGRAPHICS_DISABLED=ON -DDISABLE_CURL=ON -DDISABLE_ARCHIVE=ON -DOPENMP_BUILD=OFF -DENABLE_NATIVE=OFF
+			cmake --build build --target tesseract -j "${JOBS:-4}"
+			`
+	}
+}

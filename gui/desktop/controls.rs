@@ -2147,7 +2147,7 @@ impl Controls {
         let tools: &[(&'static str, &'static str, &'static str, &'static str)] = if recording {
             &[("capture-stop", "stop", "Stop Recording", "stop")]
         } else {
-            &[("capture-screen", "camera", "Screenshot of Entire Screen", "screen"), ("capture-area", "area", "Screenshot of Selected Area", "area"), ("capture-record", "record-screen", "Record Entire Screen", "record")]
+            &[("capture-screen", "camera", "Screenshot of Entire Screen", "screen"), ("capture-area", "area", "Screenshot of Selected Area", "area"), ("capture-text", "scan-text", "Extract Text", "text"), ("capture-record", "record-screen", "Record Entire Screen", "record")]
         };
         let buttons = tools.iter().map(|&(id, icon, said, what)| {
             round_button(id, icon, said, recording, cx).on_click(cx.listener(move |_, _, window, cx| {

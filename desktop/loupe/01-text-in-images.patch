@@ -1,0 +1,475 @@
+diff --git a/src/widgets/image.rs b/src/widgets/image.rs
+index b454e81..3499173 100644
+--- a/src/widgets/image.rs
++++ b/src/widgets/image.rs
+@@ -42,6 +42,7 @@ mod printing;
+ mod rendering;
+ mod rotation;
+ mod scrollable;
++mod text;
+ mod zoom;
+ 
+ use std::cell::{Cell, OnceCell, RefCell};
+@@ -266,6 +267,9 @@ mod imp {
+         /// Number of snapshots created, debug only
+         pub(super) nth_snapshot: Cell<u8>,
+ 
++        /// namiOS: the text in the image
++        pub(super) text: RefCell<text::Text>,
++
+         /// Editing queue
+         pub(super) editing_queue: crate::editing::Queue,
+         pub(super) operations: RefCell<Option<Arc<Operations>>>,
+@@ -316,6 +320,7 @@ mod imp {
+             self.scaling.set(self.scaling());
+ 
+             self.connect_input_handling();
++            self.connect_text();
+ 
+             let surface_signals = self
+                 .surface_signals
+diff --git a/src/widgets/image/loading.rs b/src/widgets/image/loading.rs
+index f3de791..4dd9372 100644
+--- a/src/widgets/image/loading.rs
++++ b/src/widgets/image/loading.rs
+@@ -96,6 +96,7 @@ impl imp::LpImage {
+             }
+             DecoderUpdate::Dimensions => {
+                 tracing::debug!("Received dimensions: {:?}", self.untransformed_dimensions());
++                self.text_forget();
+                 obj.notify_image_size_available();
+                 self.configure_best_fit();
+                 self.request_tiles();
+@@ -104,6 +105,7 @@ impl imp::LpImage {
+             DecoderUpdate::Redraw => {
+                 self.set_loaded(true);
+                 self.previous_frame_buffer.reset();
++                self.text_ask();
+ 
+                 obj.queue_draw();
+                 self.frame_buffer.rcu(|tiles| {
+diff --git a/src/widgets/image/rendering.rs b/src/widgets/image/rendering.rs
+index 8993d25..5d0d2ed 100644
+--- a/src/widgets/image/rendering.rs
++++ b/src/widgets/image/rendering.rs
+@@ -130,6 +130,8 @@ impl WidgetImpl for imp::LpImage {
+                 tracing::error!("Render node is empty");
+             }
+         } else {
++            // namiOS: where the turned image begins, for the selected text
++            snapshot.save();
+             // Apply rotation and mirroring
+             self.snapshot_rotate_mirror(
+                 snapshot,
+@@ -139,6 +141,8 @@ impl WidgetImpl for imp::LpImage {
+             );
+ 
+             frame_buffer.add_to_snapshot(snapshot, applicable_zoom, &render_options);
++            snapshot.restore();
++            self.text_snapshot(snapshot);
+         }
+ 
+         snapshot.restore();
+diff --git a/src/widgets/image/text.rs b/src/widgets/image/text.rs
+new file mode 100644
+index 0000000..f6d7405
+--- /dev/null
++++ b/src/widgets/image/text.rs
+@@ -0,0 +1,356 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! namiOS: text in the image is selected with the pointer and copied.
++//!
++//! `nami-desktop read-text` finds the words. Without it, or without words, nothing changes.
++
++use super::*;
++
++const READER: &str = "/run/current-system/sw/bin/nami-desktop";
++/// Pixels given to the reader at most.
++const MOST: f64 = 16_000_000.;
++
++#[derive(Debug, Clone)]
++struct Word {
++    x: f64,
++    y: f64,
++    w: f64,
++    h: f64,
++    after: &'static str,
++    text: String,
++}
++
++#[derive(Debug, Default)]
++pub struct Text {
++    words: Vec<Word>,
++    /// The turn it was read at: the words are only there for that one.
++    turned: (f64, bool),
++    selected: Option<(usize, usize)>,
++    /// The word a drag began on, and where.
++    drag: Option<(usize, f64, f64)>,
++    /// Until it fires: a source that has can't be removed.
++    asked: Option<glib::SourceId>,
++    /// Once for an image.
++    read: bool,
++    /// Counts what's been shown, so an answer about something else is dropped.
++    shown: u64,
++}
++
++/// "x y w h after text", tabs between, a word a line.
++fn words(said: &str, scale: f64) -> Vec<Word> {
++    said.lines()
++        .filter_map(|line| {
++            let f: Vec<&str> = line.splitn(6, '\t').collect();
++            let n = |i: usize| f.get(i)?.parse::<f64>().ok().map(|n| n / scale);
++            Some(Word {
++                x: n(0)?,
++                y: n(1)?,
++                w: n(2)?,
++                h: n(3)?,
++                after: match *f.get(4)? {
++                    "space" => " ",
++                    "line" => "\n",
++                    "block" => "\n\n",
++                    _ => "",
++                },
++                text: f.get(5)?.to_string(),
++            })
++        })
++        .collect()
++}
++
++fn away(w: &Word, x: f64, y: f64) -> (f64, f64) {
++    (
++        (w.x - x).max(x - w.x - w.w).max(0.),
++        (w.y - y).max(y - w.y - w.h).max(0.),
++    )
++}
++
++fn at(words: &[Word], (x, y): (f64, f64)) -> Option<usize> {
++    words.iter().position(|w| {
++        let (dx, dy) = away(w, x, y);
++        dx <= 0.25 * w.h && dy <= 0.3 * w.h
++    })
++}
++
++fn nearest(words: &[Word], (x, y): (f64, f64)) -> Option<usize> {
++    let far = |i: &usize| {
++        let (dx, dy) = away(&words[*i], x, y);
++        dx + 4. * dy
++    };
++    (0..words.len()).min_by(|a, b| far(a).total_cmp(&far(b)))
++}
++
++fn line(words: &[Word], i: usize) -> (usize, usize) {
++    let ends = |w: &Word| w.after.starts_with('\n');
++    let from = words[..i].iter().rposition(ends).map_or(0, |p| p + 1);
++    let to = words[i..]
++        .iter()
++        .position(ends)
++        .map_or(words.len() - 1, |p| i + p);
++    (from, to)
++}
++
++fn between(words: &[Word], (a, b): (usize, usize)) -> String {
++    let (a, b) = (a.min(b), a.max(b));
++    words[a..=b]
++        .iter()
++        .enumerate()
++        .flat_map(|(i, w)| [w.text.as_str(), if a + i < b { w.after } else { "" }])
++        .collect()
++}
++
++impl imp::LpImage {
++    fn turn(&self) -> (f64, bool) {
++        (self.rotation_target.get(), self.obj().mirrored())
++    }
++
++    /// Something else is shown: what's known about the text is dropped.
++    pub(super) fn text_forget(&self) {
++        let mut text = self.text.borrow_mut();
++        if let Some(asked) = text.asked.take() {
++            asked.remove();
++        }
++        let shown = text.shown + 1;
++        *text = Text {
++            shown,
++            ..Default::default()
++        };
++    }
++
++    /// Reads the text a moment after the image is there and seen. Not in animations.
++    pub(super) fn text_ask(&self) {
++        let obj = self.obj();
++        let mut text = self.text.borrow_mut();
++        if text.asked.is_some()
++            || text.read
++            || !obj.is_mapped()
++            || !obj.is_loaded()
++            || self.still.get()
++            || self.tick_callback.borrow().is_some()
++            || self.operations.borrow().is_some()
++            || !std::path::Path::new(READER).exists()
++        {
++            return;
++        }
++        text.asked = Some(glib::timeout_add_local_once(
++            std::time::Duration::from_millis(400),
++            glib::clone!(
++                #[weak]
++                obj,
++                move || {
++                    let shown = {
++                        let mut text = obj.imp().text.borrow_mut();
++                        text.asked = None;
++                        text.read = true;
++                        text.shown
++                    };
++                    glib::spawn_future_local(async move {
++                        if let Err(err) = obj.imp().text_read(shown).await {
++                            tracing::warn!("Could not read the text in the image: {err}");
++                        }
++                    });
++                }
++            ),
++        ));
++    }
++
++    async fn text_read(&self, shown: u64) -> anyhow::Result<()> {
++        let obj = self.obj();
++        let (width, height) = obj.image_size();
++        let scale = f64::min(1., (MOST / (width as f64 * height as f64).max(1.)).sqrt());
++        let Some(texture) = obj.print_data(scale) else {
++            return Ok(());
++        };
++        let turned = (obj.metadata().orientation().rotate(), obj.metadata().orientation().mirror());
++        let mut downloader = gdk::TextureDownloader::new(&texture);
++        downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
++        let (pixels, stride) = downloader.download_bytes();
++        let size = [texture.width() as usize, texture.height() as usize, stride].map(|n| n.to_string());
++        let process = gio::Subprocess::newv(
++            &[READER, "read-text", &size[0], &size[1], &size[2], "--lines"].map(std::ffi::OsStr::new),
++            gio::SubprocessFlags::STDIN_PIPE
++                | gio::SubprocessFlags::STDOUT_PIPE
++                | gio::SubprocessFlags::STDERR_SILENCE,
++        )?;
++        let (said, _) = process.communicate_future(Some(&pixels)).await?;
++        let mut text = self.text.borrow_mut();
++        if text.shown != shown || !process.is_successful() {
++            return Ok(());
++        }
++        text.words = words(&String::from_utf8_lossy(&said.unwrap_or_else(|| glib::Bytes::from_static(b""))), scale);
++        text.turned = (-(turned.0.degrees() as f64), turned.1);
++        Ok(())
++    }
++
++    /// The words, if they're where they were read.
++    fn text_here(&self) -> bool {
++        let text = self.text.borrow();
++        let (now, then) = (self.turn(), text.turned);
++        !text.words.is_empty() && (now.0 - then.0).rem_euclid(360.) == 0. && now.1 == then.1 && self.operations.borrow().is_none()
++    }
++
++    fn text_at(&self, x: f64, y: f64) -> Option<usize> {
++        let point = self.obj().widget_to_img_coord((x, y));
++        self.text_here().then(|| at(&self.text.borrow().words, point)).flatten()
++    }
++
++    fn text_select(&self, selected: Option<(usize, usize)>) {
++        let before = std::mem::replace(&mut self.text.borrow_mut().selected, selected);
++        if before != selected {
++            self.obj().queue_draw();
++        }
++    }
++
++    pub(super) fn connect_text(&self) {
++        let obj = self.obj();
++        obj.connect_map(|obj| obj.imp().text_ask());
++
++        let motion = gtk::EventControllerMotion::new();
++        motion.connect_motion(glib::clone!(
++            #[weak]
++            obj,
++            move |_, x, y| {
++                let imp = obj.imp();
++                if imp.last_drag_value.get().is_none() {
++                    let over = imp.text.borrow().drag.is_some() || imp.text_at(x, y).is_some();
++                    obj.set_cursor_from_name(over.then_some("text"));
++                }
++            }
++        ));
++        obj.add_controller(motion);
++
++        // Before the image's own: a double click is full screen, a drag moves the image or drags the file.
++        let click = gtk::GestureClick::builder()
++            .button(1)
++            .propagation_phase(gtk::PropagationPhase::Capture)
++            .build();
++        click.connect_pressed(glib::clone!(
++            #[weak]
++            obj,
++            move |gesture, presses, x, y| {
++                let imp = obj.imp();
++                let Some(on) = imp.text_at(x, y) else {
++                    imp.text_select(None);
++                    return;
++                };
++                match presses {
++                    1 => imp.text_select(None),
++                    2 => imp.text_select(Some((on, on))),
++                    _ => {
++                        let line = line(&imp.text.borrow().words, on);
++                        imp.text_select(Some(line));
++                    }
++                }
++                if presses > 1 {
++                    gesture.set_state(gtk::EventSequenceState::Claimed);
++                }
++            }
++        ));
++        obj.add_controller(click.clone());
++
++        let drag = gtk::GestureDrag::builder()
++            .button(1)
++            .propagation_phase(gtk::PropagationPhase::Capture)
++            .build();
++        drag.connect_drag_begin(glib::clone!(
++            #[weak]
++            obj,
++            move |gesture, x, y| {
++                let imp = obj.imp();
++                let touch = gesture.device().map(|d| d.source()) == Some(gdk::InputSource::Touchscreen);
++                match imp.text_at(x, y).filter(|_| !touch) {
++                    Some(on) => {
++                        imp.text.borrow_mut().drag = Some((on, x, y));
++                        // At once: otherwise the file is dragged.
++                        gesture.set_state(gtk::EventSequenceState::Claimed);
++                    }
++                    None => {
++                        gesture.set_state(gtk::EventSequenceState::Denied);
++                    }
++                }
++            }
++        ));
++        drag.connect_drag_update(glib::clone!(
++            #[weak]
++            obj,
++            move |_, dx, dy| {
++                let imp = obj.imp();
++                let Some((from, x, y)) = imp.text.borrow().drag else {
++                    return;
++                };
++                if dx.hypot(dy) >= 4. {
++                    let point = obj.widget_to_img_coord((x + dx, y + dy));
++                    let to = nearest(&imp.text.borrow().words, point);
++                    imp.text_select(to.map(|to| (from, to)));
++                }
++            }
++        ));
++        drag.connect_drag_end(glib::clone!(
++            #[weak]
++            obj,
++            move |_, _, _| {
++                obj.imp().text.borrow_mut().drag = None;
++            }
++        ));
++        drag.group_with(&click);
++        obj.add_controller(drag);
++    }
++
++    /// Where the image is drawn from its corner, before it's turned.
++    pub(super) fn text_snapshot(&self, snapshot: &gtk::Snapshot) {
++        let text = self.text.borrow();
++        let Some((a, b)) = text.selected.filter(|_| self.text_here()) else {
++            return;
++        };
++        let (a, b) = (a.min(b), a.max(b));
++        let mut colour = adw::StyleManager::default().accent_color_rgba();
++        colour.set_alpha(0.42);
++        for i in a..=b.min(text.words.len() - 1) {
++            let w = &text.words[i];
++            // To the next word on its line, without a gap.
++            let right = match text.words.get(i + 1) {
++                Some(next) if i < b && !w.after.starts_with('\n') && next.x > w.x => next.x,
++                _ => w.x + w.w,
++            };
++            let pad = 0.12 * w.h;
++            let (x, y) = self.obj().img_to_draw_coord((w.x, w.y - pad));
++            let (wide, tall) = self.obj().img_to_draw_coord((right - w.x, w.h + 2. * pad));
++            snapshot.append_color(&colour, &graphene::Rect::new(x as f32, y as f32, wide as f32, tall as f32));
++        }
++    }
++}
++
++impl LpImage {
++    /// False without text.
++    pub fn select_all_text(&self) -> bool {
++        let imp = self.imp();
++        let last = imp.text.borrow().words.len().checked_sub(1);
++        let last = last.filter(|_| imp.text_here());
++        imp.text_select(last.map(|last| (0, last)));
++        last.is_some()
++    }
++
++    /// The text selected in the image.
++    pub fn selected_text(&self) -> Option<String> {
++        let imp = self.imp();
++        let text = imp.text.borrow();
++        text.selected.filter(|_| imp.text_here()).map(|s| between(&text.words, s))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn selected_words() {
++        let w = words("0\t0\t20\t10\tspace\tTwo\n30\t0\t20\t10\tline\twords\n0\t20\t20\t10\tnone\tmore\nnonsense\n", 0.5);
++        assert_eq!(w.len(), 3);
++        assert_eq!((w[1].x, w[1].h), (60., 20.));
++        assert_eq!(between(&w, (0, 2)), "Two words\nmore");
++        assert_eq!(between(&w, (2, 1)), "words\nmore");
++        assert_eq!((at(&w, (5., 5.)), at(&w, (200., 5.)), nearest(&w, (200., 5.))), (Some(0), None, Some(1)));
++        assert_eq!((line(&w, 0), line(&w, 2)), ((0, 1), (2, 2)));
++    }
++}
+diff --git a/src/widgets/image_window.rs b/src/widgets/image_window.rs
+index 6e07913..16e072f 100644
+--- a/src/widgets/image_window.rs
++++ b/src/widgets/image_window.rs
+@@ -607,6 +607,16 @@ impl LpImageWindow {
+     pub fn copy_image(&self) {
+         let imp = self.imp();
+ 
++        // namiOS: text selected in the image
++        if let Some(text) = imp
++            .image_view
++            .current_page()
++            .and_then(|page| page.image().selected_text())
++        {
++            self.clipboard().set_text(&text);
++            return;
++        }
++
+         if let Err(e) = imp.image_view.copy() {
+             tracing::error!("Failed to copy to clipboard: {}", e);
+         } else {
+diff --git a/src/widgets/window.rs b/src/widgets/window.rs
+index e2320ad..d855022 100644
+--- a/src/widgets/window.rs
++++ b/src/widgets/window.rs
+@@ -102,6 +102,15 @@ mod imp {
+                 }
+             });
+ 
++            // namiOS: all the text in the image
++            klass.add_binding(gdk::Key::a, gdk::ModifierType::CONTROL_MASK, |window| {
++                let page = window.image_window().image_view().current_page();
++                match page.is_some_and(|page| page.image().select_all_text()) {
++                    true => glib::Propagation::Stop,
++                    false => glib::Propagation::Proceed,
++                }
++            });
++
+             // Only add shortcut since action is created by libadwaita
+             klass.add_binding_action(
+                 gdk::Key::question,

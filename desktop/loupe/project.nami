@@ -1,0 +1,35 @@
+// Compiling Image Viewer (dev/loupe-release): Loupe with namiOS's patch.
+from nixpkgs import {
+	rustc
+	cargo
+	gcc
+	pkg-config
+	gtk4
+	libadwaita
+	glib
+	lcms2
+	libseccomp
+	libgweather
+	fontconfig
+	gettext
+}
+
+project loupe {
+	packages {
+		rustc
+		cargo
+		gcc
+		pkg-config
+		gtk4
+		libadwaita
+		glib
+		lcms2
+		libseccomp
+		libgweather
+		fontconfig
+		gettext
+	}
+	environment {
+		NIX_ENFORCE_PURITY "0"
+	}
+}

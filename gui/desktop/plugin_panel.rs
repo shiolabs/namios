@@ -5,7 +5,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, FontWeight, Global, KeyDownEvent, MouseButton, Window, WindowHandle, div, rgb};
 
 use crate::look::{color, px, text};
-use crate::plugin_files;
+use crate::plugin_files::{self, Plugin};
 use crate::plugin_run::Place;
 use crate::plugin_view::{self, PluginView};
 use crate::surface;
@@ -40,11 +40,24 @@ pub fn toggle(id: &str, x: Option<f32>, clicked: bool, cx: &mut App) {
         let _ = window.update(cx, |_, window, _| window.remove_window());
     }
     let Some(plugin) = plugin_files::all().into_iter().find(|p| p.id == id && p.program.as_ref().is_some_and(|p| p.bar)) else { return };
+    open(plugin, x, clicked, Vec::new(), cx);
+}
+
+/// Something shared with a plugin: its panel, wherever else it's shown, with that in its lines.
+pub fn share(plugin: Plugin, given: Vec<(String, String)>, cx: &mut App) {
+    if let Some((window, _)) = cx.default_global::<Open>().0.take() {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    open(plugin, None, false, given, cx);
+}
+
+fn open(plugin: Plugin, x: Option<f32>, clicked: bool, given: Vec<(String, String)>, cx: &mut App) {
+    let id = plugin.id.clone();
     let Some(display) = surface::display_in_use(cx) else { return };
     let right = crate::screen::right_under(crate::screen::of(display.as_ref()).0, x, WIDTH, MARGIN, crate::look::scale());
     let outside = surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_screen("plugin", display.as_ref());
-    let view = plugin_view::open(plugin, Place::Panel, cx);
+    let view = if given.is_empty() { plugin_view::open(plugin, Place::Panel, cx) } else { plugin_view::open_with(plugin, Place::Panel, given, cx) };
     let shown = view.clone();
     let opened = cx.open_window(options, |window, cx| {
         surface::follow_theme(window, cx);
@@ -65,7 +78,7 @@ pub fn toggle(id: &str, x: Option<f32>, clicked: bool, cx: &mut App) {
     });
     let opened = opened.ok();
     surface::caught_by(outside, opened, cx);
-    cx.set_global(Open(opened.map(|w| (w, id.to_string()))));
+    cx.set_global(Open(opened.map(|w| (w, id))));
 }
 
 impl Panel {

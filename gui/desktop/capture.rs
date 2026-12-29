@@ -169,6 +169,13 @@ fn begin(area: Option<Area>, cx: &mut App) {
     .detach();
 }
 
+/// In niri's coordinates, across all screens. Asks niri.
+fn placed((screen, x, y, w, h): Area) -> (i32, i32, i32, i32) {
+    let places = niri::output_places();
+    let (ox, oy) = places.iter().find(|(name, ..)| Some(surface::output_id(name)) == screen).or(places.first()).map_or((0, 0), |p| (p.1, p.2));
+    (ox + x.round() as i32, oy + y.round() as i32, w.round() as i32, h.round() as i32)
+}
+
 /// Fails if wf-recorder exits within 800 ms: a plain sentence on screen, its own words in the journal.
 fn launch(area: Option<Area>) -> Result<Recording, String> {
     launch_said(area).map_err(|raw| {
@@ -186,12 +193,10 @@ fn launch_said(area: Option<Area>) -> Result<Recording, String> {
     let mut command = Command::new("wf-recorder");
     command.arg("-y").arg("-f").arg(&file).args(["-c", "libx264", "-p", "preset=veryfast", "-p", "crf=23", "-x", "yuv420p"]);
     match area {
-        Some((screen, x, y, w, h)) => {
-            let places = niri::output_places();
-            let (ox, oy) = places.iter().find(|(name, ..)| Some(surface::output_id(name)) == screen).or(places.first()).map_or((0, 0), |p| (p.1, p.2));
+        Some(area) => {
+            let (x, y, w, h) = placed(area);
             // Even dimensions, required by chroma subsampling.
-            let (w, h) = ((w.round() as i32) & !1, (h.round() as i32) & !1);
-            command.arg("-g").arg(format!("{},{} {w}x{h}", ox + x.round() as i32, oy + y.round() as i32));
+            command.arg("-g").arg(format!("{x},{y} {}x{}", w & !1, h & !1));
         }
         None => {
             let output = niri::focused_output_now().ok_or(NO_DISPLAY)?;
@@ -548,9 +553,7 @@ impl Thumb {
         if self.video.is_none() && markup_here() {
             entries.push(entry("Markup", 5));
         }
-        let mut share = entry("Share", 0);
-        share.children = vec![entry("Nearby\u{2026}", 6)];
-        entries.extend([entry("Show in Files", 2), entry("Copy", 3), share, line, entry("Move to Trash", 4)]);
+        entries.extend([entry("Show in Files", 2), entry("Copy", 3), entry("Share\u{2026}", 6), line, entry("Move to Trash", 4)]);
         let me = cx.entity().downgrade();
         let file = self.file.clone();
         let video = self.video.is_some();
@@ -564,7 +567,7 @@ impl Thumb {
                     bounded::go(Command::new("nautilus").arg("--select").arg(&file).stdout(Stdio::null()).stderr(Stdio::null()));
                 }
                 3 => copy(&file, video),
-                6 => crate::share_sheet::show(vec![file.to_string_lossy().into_owned()], cx),
+                6 => crate::share_sheet::show(vec![file.to_string_lossy().into_owned()], if video { crate::share_apps::Gets::Them } else { crate::share_apps::Gets::CopyBeside }, cx),
                 4 => {
                     let file = file.clone();
                     std::thread::spawn(move || trash(&file));
@@ -913,10 +916,11 @@ fn hint_owned(text: String, cx: &App) -> gpui::Div {
 
 // ---------------------------------------------------------------- Super+Shift+5
 
-const TOOLS: [(&str, &str, &str); 5] = [
+const TOOLS: [(&str, &str, &str); 6] = [
     ("screen", "Screen", "monitor"),
     ("window", "Window", "window"),
     ("area", "Area", "area"),
+    ("text", "Extract Text", "scan-text"),
     ("record", "Record Screen", "record-screen"),
     ("record-area", "Record Area", "record-area"),
 ];
@@ -946,7 +950,7 @@ pub fn panel(cx: &mut App) {
         cx.new(|cx: &mut Context<Panel>| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            Panel { selected: if recording { 3 } else { 0 }, recording, focus }
+            Panel { selected: if recording { 4 } else { 0 }, recording, focus }
         })
     }));
     surface::caught(outside, opened.as_ref().ok().map(|w| (*w).into()), cx);
@@ -956,7 +960,7 @@ pub fn panel(cx: &mut App) {
 /// While recording, one Stop replaces the two Record items.
 fn tools(recording: bool) -> Vec<(&'static str, &'static str, &'static str)> {
     if recording {
-        let mut list = TOOLS[..3].to_vec();
+        let mut list = TOOLS[..4].to_vec();
         list.push(("stop", "Stop Recording", "stop"));
         list
     } else {
@@ -975,6 +979,7 @@ pub fn take(what: &'static str, cx: &mut App) {
     match what {
         "record" => record(false, cx),
         "record-area" => record(true, cx),
+        "text" => crate::text_screen::open(cx),
         "stop" => stop(cx),
         kind => {
             if let Some(action) = shot(kind) {
@@ -1017,7 +1022,7 @@ impl Render for Panel {
         let list = tools(self.recording);
         let mut row = div().flex().items_center().gap(px(2.));
         for (i, (what, label, icon)) in list.iter().copied().enumerate() {
-            if i == 3 {
+            if i == 4 {
                 row = row.child(div().w(px(1.)).h(px(44.)).mx(px(6.)).bg(rgb(color::line())));
             }
             let on = i == self.selected;

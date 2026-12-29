@@ -1,0 +1,8 @@
+// Definitions of an English word, from Free Dictionary API. Shared text is looked up.
+package dictionary {
+	files {
+		~/.local/share/nami/plugins/dictionary {
+			source ./plugin
+		}
+	}
+}

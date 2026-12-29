@@ -278,7 +278,7 @@ impl Run {
     fn start(plugin: &Plugin, place: Place, data: &Path, live: bool, functions: Functions) -> Result<Run, String> {
         let (tx, heard) = mpsc::channel();
         let tx = std::sync::Mutex::new(tx);
-        let running = plugin_run::start(plugin, place, Some(Trial { data: data.to_path_buf(), live, at: at(&plugin.dir, live)?, functions }), Arc::new(move |h| {
+        let running = plugin_run::start(plugin, place, Some(Trial { data: data.to_path_buf(), live, at: at(&plugin.dir, live)?, functions }), &[], Arc::new(move |h| {
             if let Ok(tx) = tx.lock() {
                 let _ = tx.send(h);
             }
@@ -725,7 +725,7 @@ mod picture {
         let (view, events) = match &what {
             What::Runs { data, live, events } => {
                 let trial = Trial { data: data.0.clone(), live: *live, at: super::at(&plugin.dir, *live)?, functions: Functions::Recorded };
-                (cx.update(|cx| cx.new(|cx| PluginView::new(plugin, place, Some(trial), cx))), events.as_slice())
+                (cx.update(|cx| cx.new(|cx| PluginView::new(plugin, place, Some(trial), Vec::new(), cx))), events.as_slice())
             }
             What::Sample(nodes) => (cx.update(|cx| cx.new(|cx| PluginView::sample(plugin, nodes.clone(), cx))), &[][..]),
         };

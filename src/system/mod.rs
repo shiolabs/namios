@@ -912,6 +912,39 @@ mod tests {
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
+    #[test]
+    fn a_package_takes_anothers_place() {
+        let tmp = std::env::temp_dir().join(format!("nami-over-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let s = |n: &str, c: char| format!("/nix/store/{}-{n}", c.to_string().repeat(32));
+        let (loupe, ours, other) = (s("loupe-51.0", 'a'), s("namios-image-viewer-51.0", 'b'), s("other-1", 'c'));
+        let (over, dbus) = (format!("{ours}/share/namios/over"), "share/dbus-1/services");
+        for f in [format!("{loupe}/bin/loupe"), format!("{loupe}/{dbus}/loupe.service"), format!("{other}/bin/other"), format!("{over}/bin/loupe"), format!("{over}/bin/absent"), format!("{over}/{dbus}/loupe.service")] {
+            let p = tmp.join(&f[1..]);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        let store = Store::open_direct_readonly(&tmp).unwrap();
+        let tree = |dir: &str, pkgs: &[&String]| {
+            let pkgs = pkgs.iter().map(|p| (p.to_string(), vec![p.to_string()])).collect();
+            let w = Writer { store: &store, dir: tmp.join(dir), sys: "/nami/os/system-1".into(), pkgs, tools: Vec::new(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), modules: Vec::new(), libraries: Vec::new(), restart_on: Default::default() };
+            w.sw().unwrap();
+            tmp.join(dir).join("sw")
+        };
+        let to = |p: std::path::PathBuf| std::fs::read_link(p).unwrap().to_string_lossy().into_owned();
+        for (dir, pkgs) in [("one", [&loupe, &ours, &other]), ("two", [&other, &ours, &loupe])] {
+            let sw = tree(dir, &pkgs);
+            assert_eq!(to(sw.join("bin/loupe")), format!("{over}/bin/loupe"));
+            assert_eq!(to(sw.join(dbus).join("loupe.service")), format!("{over}/{dbus}/loupe.service"));
+            assert_eq!(to(sw.join("bin/other")), format!("{other}/bin/other"));
+            assert!(sw.join("bin/absent").symlink_metadata().is_err());
+        }
+        // Without Loupe there's no Image Viewer.
+        assert!(tree("three", &[&ours, &other]).join("bin/loupe").symlink_metadata().is_err());
+        assert!(tmp.join(&loupe[1..]).join("bin/loupe").is_file());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
     // An owner nobody on the computer is: said as it's built, not at the next start.
     #[test]
     fn a_files_owner_is_someone() {

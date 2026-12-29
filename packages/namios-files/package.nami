@@ -1,5 +1,6 @@
 // Files on namiOS: Quick Look with Space, thumbnails, default apps per file type, Open in
 // Terminal and Share in the context menu, and full-text search.
+from nami import namios-image-viewer
 from nixpkgs import {
 	sushi
 	gnome-font-viewer
@@ -35,6 +36,8 @@ package namios-files {
 		`
 	packages {
 		sushi
+		// Takes the place of loupe's program, where that's installed: text in images is selected and copied.
+		namios-image-viewer
 		gnome-font-viewer
 		decibels
 		nautilus-python
@@ -200,7 +203,7 @@ package namios-files {
 			font/woff2=org.gnome.font-viewer.desktop
 			application/x-font-ttf=org.gnome.font-viewer.desktop
 			`
-		// Share › Nearby…: sends the selection with LocalSend (nami-desktop's Nearby sheet).
+		// Share…: opens nami-desktop's Share sheet with the selection (apps, LocalSend devices).
 		/etc/nami-os/share/nautilus-python/extensions/nami-share.py `
 			import shutil
 			from gi.repository import Nautilus, GObject, Gio
@@ -217,12 +220,8 @@ package namios-files {
 			        # Local files only, not network shares or Trash.
 			        if not paths or None in paths or any(f.get_uri_scheme() != "file" for f in files):
 			            return []
-			        share = Nautilus.MenuItem(name="NamiShare::share", label="Share")
-			        menu = Nautilus.Menu()
-			        share.set_submenu(menu)
-			        nearby = Nautilus.MenuItem(name="NamiShare::nearby", label="Nearby\u2026")
-			        nearby.connect("activate", send, paths)
-			        menu.append_item(nearby)
+			        share = Nautilus.MenuItem(name="NamiShare::share", label="Share\u2026")
+			        share.connect("activate", send, paths)
 			        return [share]
 			`
 		// Open in Terminal. Named ghostty.py to shadow Ghostty's own "Open in Ghostty" extension.

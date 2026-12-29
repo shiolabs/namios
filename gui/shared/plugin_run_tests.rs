@@ -15,7 +15,7 @@ impl Drop for Scratch {
 fn hear(plugin: &Plugin, place: Place, data: PathBuf, functions: Functions, events: &[(&str, Value)]) -> Vec<Heard> {
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
-    let mut running = start(plugin, place, Some(Trial { data, live: false, at: None, functions }), Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
+    let mut running = start(plugin, place, Some(Trial { data, live: false, at: None, functions }), &[], Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
     let (mut out, mut left, begun) = (Vec::new(), events.iter(), Instant::now());
     while begun.elapsed() < Duration::from_secs(20) {
         let Ok(h) = rx.recv_timeout(Duration::from_millis(100)) else { continue };
@@ -150,7 +150,7 @@ fn a_widget_shares_the_bars_run() {
     let run = |place, event: bool| {
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
-        let mut running = start(&plugin, place, Some(Trial { data: dir.0.join("data"), ..Default::default() }), Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
+        let mut running = start(&plugin, place, Some(Trial { data: dir.0.join("data"), ..Default::default() }), &[], Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
         let mut all = vec![rx.recv_timeout(Duration::from_secs(10)).unwrap(), rx.recv_timeout(Duration::from_secs(10)).unwrap()];
         if event {
             running.event("On", &true.into());
@@ -180,7 +180,7 @@ fn a_trials_clock_stands_still_in_utc() {
     let plugin = crate::plugin_files::read(dir.0.join("p"), crate::plugin_files::From::Own).unwrap();
     let (tx, rx) = mpsc::channel();
     let tx = Mutex::new(tx);
-    let _running = start(&plugin, Place::Settings, Some(Trial { data: dir.0.join("data"), at: Some(1767614700), ..Default::default() }), Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
+    let _running = start(&plugin, Place::Settings, Some(Trial { data: dir.0.join("data"), at: Some(1767614700), ..Default::default() }), &[], Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
     let said = format!("{:?}", rx.recv_timeout(Duration::from_secs(10)).unwrap());
     assert!(said.contains("value: \"12:05\""), "{said}");
 }
@@ -227,4 +227,24 @@ fn each_icon_named_is_there() {
     for name in plugin_tree::ICONS {
         assert!(gpui::AssetSource::load(&crate::icons::Assets, &format!("icons/{name}.svg")).unwrap().is_some(), "{name}");
     }
+}
+
+/// What's shared with a plugin is in its line, whatever it had kept there, and isn't kept itself.
+#[test]
+fn what_is_shared_is_where_it_says() {
+    if helper().is_none() { return }
+    let dir = Scratch(std::env::temp_dir().join(format!("nami-plugin-shared-{}", std::process::id())));
+    std::fs::create_dir_all(dir.0.join("p")).unwrap();
+    std::fs::write(dir.0.join("p/plugin.nami"), "plugin \"T\" {\nplaces {\nsettings\n}\nshare {\ntext word\n}\ndata {\nword \"\"\nother \"mine\"\n}\nview {\ntext \"{word}, {other}\"\n}\n}\n").unwrap();
+    let plugin = crate::plugin_files::read(dir.0.join("p"), crate::plugin_files::From::Own).unwrap();
+    let data = dir.0.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("state.json"), r#"{"word": "old", "other": "kept"}"#).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let given = [(plugin.program.as_ref().unwrap().program.share["text"].clone(), "harbour".to_string())];
+    let _running = start(&plugin, Place::Panel, Some(Trial { data: data.clone(), ..Default::default() }), &given, Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
+    let said = format!("{:?}", rx.recv_timeout(Duration::from_secs(10)).unwrap());
+    assert!(said.contains("harbour, kept"), "{said}");
+    assert!(std::fs::read_to_string(data.join("state.json")).unwrap().contains("old"));
 }

@@ -154,6 +154,8 @@ mod monitor;
 mod newer;
 mod niri;
 mod notifications;
+mod ocr;
+mod ocr_words;
 mod osd;
 mod polkit;
 mod power;
@@ -164,6 +166,10 @@ mod screen;
 mod screens_ask;
 mod connect;
 mod settings;
+mod share_actions;
+mod share_apps;
+mod share_from;
+mod share_plugins;
 mod share_sheet;
 mod sounds;
 mod start;
@@ -176,6 +182,7 @@ pub fn menu_theme(window: &mut gpui::Window, cx: &mut gpui::App) {
 mod switcher;
 mod system;
 mod trash;
+mod text_screen;
 mod tray_items;
 mod wallpaper;
 mod widget_data;
@@ -259,6 +266,9 @@ fn main() {
         }
         return;
     }
+    if said.first().is_some_and(|w| w == "read-text") {
+        std::process::exit(ocr::read_text(&said[1..]));
+    }
     if said == ["trash"] {
         println!("{}", trash::say());
         return;
@@ -275,9 +285,9 @@ fn main() {
     if said.first().is_some_and(|w| w == "send") {
         std::process::exit(localsend::service::send_from_here(&said[1..]));
     }
-    if said.first().is_some_and(|w| w == "share") {
+    if said.len() > 1 && said[0] == "share" {
         let files: Vec<String> = said[1..].iter().map(|f| std::fs::canonicalize(f).map_or_else(|_| f.clone(), |p| p.to_string_lossy().into_owned())).collect();
-        if files.is_empty() || !commands::tell(&format!("share {}", serde_json::to_string(&files).unwrap_or_default())) {
+        if !commands::tell(&format!("share {}", serde_json::to_string(&files).unwrap_or_default())) {
             eprintln!("nami-desktop: it isn't running");
             std::process::exit(1);
         }
@@ -446,8 +456,10 @@ fn main() {
                         "newer" => newer::take_over(cx),
                         "capture" => capture::panel(cx),
                         "connect" => connect::show(cx),
-                        other if other.starts_with("share ") => share_sheet::show(serde_json::from_str(&other["share ".len()..]).unwrap_or_default(), cx),
+                        other if other.starts_with("share ") => share_sheet::show(serde_json::from_str(&other["share ".len()..]).unwrap_or_default(), share_apps::Gets::Them, cx),
+                        "share" => share_sheet::selected(cx),
                         "record" => capture::record(false, cx),
+                        "text" => capture::take("text", cx),
                         "record area" => capture::record(true, cx),
                         "record stop" => capture::stop(cx),
                         "shot dismiss" => capture::dismiss(cx),

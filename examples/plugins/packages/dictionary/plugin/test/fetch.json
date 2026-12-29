@@ -1,0 +1,44 @@
+{
+ "https://api.dictionaryapi.dev/api/v2/entries/en": [
+  {
+   "word": "harbour",
+   "phonetic": "/ˈhɑɹbəɹ/",
+   "meanings": [
+    {
+     "partOfSpeech": "noun",
+     "definitions": [
+      {
+       "definition": "Any place of shelter."
+      },
+      {
+       "definition": "A sheltered expanse of water, adjacent to land, in which ships may anchor or dock, especially for loading and unloading."
+      },
+      {
+       "definition": "(glassworking) A mixing box for materials."
+      },
+      {
+       "definition": "A house of the zodiac, or the mansion of a heavenly body."
+      }
+     ]
+    },
+    {
+     "partOfSpeech": "verb",
+     "definitions": [
+      {
+       "definition": "To provide a harbor or safe place for."
+      },
+      {
+       "definition": "To take refuge or shelter in a protected expanse of water."
+      },
+      {
+       "definition": "To drive (a hunted stag) to covert."
+      },
+      {
+       "definition": "To hold or persistently entertain in one's thoughts or mind."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

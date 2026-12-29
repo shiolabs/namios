@@ -936,7 +936,11 @@ impl Card {
                     .items_center()
                     .justify_between()
                     .child(div().text_size(px(text::META)).text_color(rgb(quiet)).child(format!("{count} {}, kept for a day", if count == 1 { "file" } else { "files" })))
-                    .child(button("island-clear", "Clear", cx).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| super::forget_all(cx))),
+                    .child(div().flex().gap(px(8.)).child(button("island-share", "Share\u{2026}", cx).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close(cx);
+                        crate::share_sheet::show(kept.iter().map(|p| p.to_string_lossy().into_owned()).collect(), crate::share_apps::Gets::CopyInDownloads, cx);
+                    })))
+                    .child(button("island-clear", "Clear", cx).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| super::forget_all(cx)))),
             )
             .into_any_element()
     }

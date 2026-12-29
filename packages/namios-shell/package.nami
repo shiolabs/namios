@@ -9,6 +9,7 @@ from nami import {
 	namios-windows
 	namios-dock
 	namios-pointer
+	namios-ocr
 }
 from nixpkgs import {
 	git
@@ -22,6 +23,7 @@ from nixpkgs import {
 	geist-font
 	adw-gtk3
 	wf-recorder
+	grim
 	ffmpeg_8
 	ghostty
 	xdg-terminal-exec
@@ -56,6 +58,9 @@ package namios-shell {
 		adw-gtk3
 		// Screen recording; ffmpeg for a still from it.
 		wf-recorder
+		// Extract Text: an area of the screen, and what reads it.
+		grim
+		namios-ocr
 		ffmpeg_8
 		// The terminal for anything that asks (xdg-terminal-exec, GNOME apps).
 		ghostty
@@ -562,6 +567,7 @@ package namios-shell {
 			    Mod+Shift+A hotkey-overlay-title="All Apps" { spawn "/run/current-system/sw/bin/nami-desktop" "all-apps"; }
 			    XF86LaunchB { spawn "/run/current-system/sw/bin/nami-desktop" "all-apps"; }
 			    Mod+V hotkey-overlay-title="What you've copied" { spawn "/run/current-system/sw/bin/nami-desktop" "clipboard"; }
+			    Mod+S hotkey-overlay-title="Share what's selected or copied" { spawn "/run/current-system/sw/bin/nami-desktop" "share"; }
 			    Mod+N hotkey-overlay-title="Notifications" { spawn "/run/current-system/sw/bin/nami-desktop" "notifications"; }
 			    Mod+Shift+N hotkey-overlay-title="Do Not Disturb: on or off" { spawn "/run/current-system/sw/bin/nami-desktop" "focus"; }
 			    Mod+Comma hotkey-overlay-title="Settings" { spawn "/run/current-system/sw/bin/nami-desktop" "settings"; }
@@ -696,6 +702,7 @@ package namios-shell {
 			    Mod+Shift+W hotkey-overlay-title="Screenshot of window" { screenshot-window; }
 			    Mod+Shift+5 hotkey-overlay-title="Screenshot and recording options" { spawn "/run/current-system/sw/bin/nami-desktop" "capture"; }
 			    Mod+Shift+R hotkey-overlay-title="Start or stop screen recording" { spawn "/run/current-system/sw/bin/nami-desktop" "record"; }
+			    Mod+Shift+O hotkey-overlay-title="Extract text from an area" { spawn "/run/current-system/sw/bin/nami-desktop" "text"; }
 			    Mod+Shift+S { screenshot show-pointer=false; }
 			    Shift+Print { screenshot-screen show-pointer=false; }
 			    Ctrl+Print { screenshot-screen show-pointer=false; }
@@ -764,6 +771,7 @@ package namios-shell {
 			    Mod+Ctrl+Space hotkey-overlay-title="Emoji and symbols" { spawn "/run/current-system/sw/bin/nami-desktop" "emoji"; }
 			    Mod+Alt+A hotkey-overlay-title="Control Center" { spawn "/run/current-system/sw/bin/nami-desktop" "controls"; }
 			    Mod+Alt+V hotkey-overlay-title="What you've copied" { spawn "/run/current-system/sw/bin/nami-desktop" "clipboard"; }
+			    Mod+Alt+S hotkey-overlay-title="Share what's selected or copied" { spawn "/run/current-system/sw/bin/nami-desktop" "share"; }
 			    Mod+Alt+N hotkey-overlay-title="Notifications" { spawn "/run/current-system/sw/bin/nami-desktop" "notifications"; }
 			    Mod+Alt+Shift+N hotkey-overlay-title="Do Not Disturb: on or off" { spawn "/run/current-system/sw/bin/nami-desktop" "focus"; }
 			    Mod+Alt+Comma hotkey-overlay-title="Settings" { spawn "/run/current-system/sw/bin/nami-desktop" "settings"; }
@@ -776,6 +784,7 @@ package namios-shell {
 			    Mod+Alt+E hotkey-overlay-title="Open Files" { spawn "nautilus"; }
 			    Mod+Alt+B hotkey-overlay-title="Open the web browser" { spawn "/run/current-system/sw/bin/nami-desktop" "browser"; }
 			    Mod+Alt+R hotkey-overlay-title="Start or stop screen recording" { spawn "/run/current-system/sw/bin/nami-desktop" "record"; }
+			    Mod+Alt+O hotkey-overlay-title="Extract text from an area" { spawn "/run/current-system/sw/bin/nami-desktop" "text"; }
 			    Mod+Alt+Escape hotkey-overlay-title="System Monitor" { spawn "/run/current-system/sw/bin/nami-desktop" "processes"; }
 			    Mod+Alt+F hotkey-overlay-title="Zoom the window, and back" { maximize-window-to-edges; }
 
@@ -876,6 +885,8 @@ package namios-shell {
 			    Mod+Shift+W { unbind; }
 			    Mod+Shift+R { unbind; }
 			    Mod+Shift+S { unbind; }
+			    Mod+S { unbind; }
+			    Mod+Shift+O { unbind; }
 			    Mod+Shift+E { unbind; }
 			    Mod+Shift+P { unbind; }
 			}

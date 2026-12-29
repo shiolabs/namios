@@ -210,7 +210,7 @@ fn program_line(plugin: &plugin_files::Plugin, widget: bool, say: &mpsc::Unbound
                 }
                 _ => {}
             });
-            match crate::plugin_run::start(plugin, if widget { crate::plugin_run::Place::WidgetOnce } else { crate::plugin_run::Place::Bar }, None, heard) {
+            match crate::plugin_run::start(plugin, if widget { crate::plugin_run::Place::WidgetOnce } else { crate::plugin_run::Place::Bar }, None, &[], heard) {
                 Ok(r) => line.running = Some(r),
                 Err(why) => eprintln!("nami-desktop: the plugin {}: {why}", plugin.id),
             }

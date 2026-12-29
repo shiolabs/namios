@@ -495,7 +495,7 @@ fn niri_text(nami: &Value, dark: bool) -> String {
 const GTK_TOOLTIP_ROUND: u32 = 9;
 
 const STAYING: &str = "dock|widgets|widgets-edit";
-const OVER: &str = "launcher|all-apps|clipboard|calendar|power|screens|controls|notifications|notification-list|desktop-menu|app-menu|about|capture|switcher|keys|emoji|level|meters";
+const OVER: &str = "launcher|all-apps|clipboard|calendar|power|screens|controls|notifications|notification-list|desktop-menu|app-menu|about|capture|switcher|keys|emoji|level|meters|share|connect|plugin";
 
 pub fn glass_of(nami: &Value) -> crate::look::Glass {
     let look = &nami["appearance"];
@@ -778,6 +778,27 @@ mod tests {
     }
 
     #[test]
+    fn every_panel_is_blurred() {
+        let dir = std::path::Path::new(file!()).parent().unwrap();
+        let dir = [dir.to_path_buf(), std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../namios/gui/desktop")].into_iter().find(|d| d.is_dir()).expect("the sources");
+        let mut found = 0;
+        for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "rs")) {
+            let text = std::fs::read_to_string(file.path()).unwrap();
+            if !text.contains("surface::panel(") && !text.contains("surface::Grown::new") {
+                continue;
+            }
+            for start in ["over_all(\"", "over_screen(\""] {
+                for name in text.split(start).skip(1).filter_map(|rest| rest.split('"').next()) {
+                    // The area to record isn't a panel.
+                    assert!(name == "record-area" || name == "text" || OVER.split('|').any(|o| o == name), "{name} ({:?}) isn't in OVER", file.file_name());
+                    found += 1;
+                }
+            }
+        }
+        assert!(found > 8, "{found}");
+    }
+
+    #[test]
     fn frosted_glass_goes_to_niri_at_its_step() {
         let text = kdl("{}");
         assert!(text.contains("blur {\n    passes 3\n    offset 4.0\n    saturation 1.6\n}"), "{text}");
@@ -806,7 +827,7 @@ mod tests {
         let clear = kdl("appearance: { glass: off, lens: strong }\nbar: { style: solid }");
         assert!(clear.contains("blur {\n    passes 1\n    offset 1.0\n    saturation 1.2\n}") && !clear.contains("tooltips-only") && !clear.contains("draw-border-with-background"), "{clear}");
         assert!(clear.contains("match namespace=\"^nami-desktop:bar$\"\n    background-effect {\n        blur true\n        glass 1.00\n        xray false\n    }"), "{clear}");
-        assert!(clear.contains("app-menu|about|capture|switcher|keys|emoji|level|meters)$\"\n    background-effect {\n        blur true\n        glass 1.00\n        blur-input-region true\n        xray false"), "{clear}");
+        assert!(clear.contains("app-menu|about|capture|switcher|keys|emoji|level|meters|share|connect|plugin)$\"\n    background-effect {\n        blur true\n        glass 1.00\n        blur-input-region true\n        xray false"), "{clear}");
         assert!(clear.contains("match app-id=\"^nami-\"\n    popups {\n        background-effect {\n            blur true\n            glass 1.00\n            blur-input-region true"), "{clear}");
         let both = kdl("appearance: { glass: medium, lens: subtle, glass-in-apps: true }\nbar: { style: solid }");
         assert!(both.contains("offset 4.5") && both.matches("glass 0.40").count() == 5 && both.contains("tooltips-only"), "{both}");

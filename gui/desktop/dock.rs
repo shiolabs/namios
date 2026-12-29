@@ -53,6 +53,8 @@ pub struct Dock {
     unnamed: Option<usize>,
     named: Option<String>,
     dragged: Option<String>,
+    /// The app files are held over. Its window comes forward after `HELD_OVER`.
+    held_over: Option<String>,
     order: Option<Vec<String>>,
     /// Their indicator pulses until a window appears.
     launching: Vec<(String, Instant)>,
@@ -390,6 +392,7 @@ pub fn open(state: Entity<State>, settings_now: Entity<Settings>, display: &dyn 
                 unnamed: None,
                 named: None,
                 dragged: None,
+                held_over: None,
                 order: None,
                 launching: Vec::new(),
                 trash_full: trash::full(),
@@ -516,6 +519,49 @@ impl Dock {
                 let _ = edge.update(cx, |_, window, _| window.remove_window());
             });
         }
+    }
+
+    /// Files dragged over the app `id`'s icon (`over`) or somewhere else. Held there, its window
+    /// comes forward, so they can be dropped in it.
+    fn files_over(&mut self, id: &str, windows: &[u64], over: bool, cx: &mut Context<Self>) {
+        let held = self.held_over.as_deref() == Some(id);
+        if !over {
+            if held {
+                self.held_over = None;
+            }
+            return;
+        }
+        if held || windows.is_empty() {
+            return;
+        }
+        self.held_over = Some(id.to_string());
+        let (id, windows) = (id.to_string(), windows.to_vec());
+        cx.spawn(async move |this, cx| {
+            let mut raised = false;
+            loop {
+                cx.background_executor().timer(HELD_OVER).await;
+                // Away from the dock there are no more moves to hear of.
+                let still = this.update(cx, |this, cx| {
+                    let still = this.held_over.as_deref() == Some(id.as_str());
+                    if still && !cx.has_active_drag() {
+                        this.held_over = None;
+                        return false;
+                    }
+                    if still && !raised {
+                        let focused = this.state.read(cx).focused;
+                        if !focused.is_some_and(|f| windows.contains(&f)) {
+                            niri::focus_window(windows[0]);
+                        }
+                    }
+                    still
+                });
+                raised = true;
+                if !still.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// On the dock's inner edge so the menu doesn't cover the dock.
@@ -685,6 +731,9 @@ fn stepped(now: (f32, f32), to: (f32, f32), seconds: f32, moving: Moving) -> (f3
         Moving::Still => to,
     }
 }
+
+/// How long files are held over an icon before its window comes forward.
+const HELD_OVER: std::time::Duration = std::time::Duration::from_millis(600);
 
 fn press(item_id: &str, windows: &[u64], focused: Option<u64>) {
     if windows.is_empty() {
@@ -966,6 +1015,7 @@ impl Render for Dock {
             let windows: Vec<u64> = item.windows.iter().map(|w| w.0).collect();
             let id = item.id.clone();
             let held = item.id.clone();
+            let (springs, spring_to) = (item.id.clone(), windows.clone());
             let name = item.name.clone();
             let letter_of = item.name.clone();
             let icon = item.icon.clone();
@@ -1051,6 +1101,7 @@ impl Render for Dock {
                         d.child(line().with_animation(breathing.clone(), Animation::new(crate::motion::ms(1000)).repeat().with_easing(pulsating_between(0.25, 1.)), |el, t| el.opacity(t)))
                     }
                 })
+                .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<ExternalPaths>, _, cx| this.files_over(&springs, &spring_to, e.bounds.contains(&e.event.position), cx)))
                 .when(opens_files, |d| {
                     d.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(color::row_picked()).rounded(px(this_size * 0.22)))
                         .on_drop(move |paths: &ExternalPaths, _, _| apps::open_with_id(&opening, paths.paths().to_vec()))

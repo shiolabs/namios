@@ -71,6 +71,10 @@ Three window modes: scrolling, tiling and floating.
   <img src="docs/readme/floating.webp" width="32.5%" alt="The same three windows floating over each other.">
 </p>
 
+## How it is built
+
+A small core, a standard set that comes with it, and packages. Every part is a line in a file. See the [design principles](https://namios.dev/namios/design-principles).
+
 ## Installation
 
 1. Download the USB Writer or the ISO from [namios.dev/welcome](https://namios.dev/welcome).

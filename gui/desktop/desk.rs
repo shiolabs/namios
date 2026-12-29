@@ -418,7 +418,7 @@ const INFO: i32 = 102;
 const RENAME: i32 = 103;
 const COPY: i32 = 104;
 const TRASH: i32 = 105;
-const SHARE_NEARBY: i32 = 106;
+const SHARE: i32 = 106;
 const NEW_FOLDER: i32 = 110;
 const PASTE: i32 = 111;
 const CLEAN_UP: i32 = 112;
@@ -889,7 +889,7 @@ impl Desk {
                 }
             }
             COPY => self.copy_picked(),
-            SHARE_NEARBY => crate::share_sheet::show(self.picked_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect(), cx),
+            SHARE => crate::share_sheet::show(self.picked_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect(), crate::share_apps::Gets::Them, cx),
             TRASH => self.trash_picked(cx),
             NEW_FOLDER => self.new_folder(at, cx),
             PASTE => self.paste(at, cx),
@@ -918,7 +918,7 @@ impl Desk {
                 Entry::new(RENAME, "Rename").enabled(n == 1).keys(keys(mac, "Return", "F2")),
                 Entry::line(),
                 Entry::new(COPY, if n > 1 { format!("Copy {n} Items") } else { "Copy".to_string() }).keys(keys(mac, "Super+C", "Ctrl+C")),
-                Entry::new(0, "Share").more(vec![Entry::new(SHARE_NEARBY, "Nearby\u{2026}")]),
+                Entry::new(SHARE, "Share\u{2026}"),
                 Entry::line(),
                 Entry::new(SHOW, "Show in Files"),
             ]

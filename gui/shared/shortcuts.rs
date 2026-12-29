@@ -17,6 +17,7 @@ pub const ALL: &[Shortcut] = &[
     s("launcher", "Search", "Mod+Space", "Mod+Space", r#"spawn "/run/current-system/sw/bin/nami-desktop" "launcher";"#),
     s("all-apps", "All Apps", "Mod+Shift+A", "Mod+Alt+Space", r#"spawn "/run/current-system/sw/bin/nami-desktop" "all-apps";"#),
     s("clipboard", "Clipboard History", "Mod+V", "Mod+Alt+V", r#"spawn "/run/current-system/sw/bin/nami-desktop" "clipboard";"#),
+    s("share", "Share Selection or Clipboard", "Mod+S", "Mod+Alt+S", r#"spawn "/run/current-system/sw/bin/nami-desktop" "share";"#),
     s("notifications", "Notifications", "Mod+N", "Mod+Alt+N", r#"spawn "/run/current-system/sw/bin/nami-desktop" "notifications";"#),
     s("focus", "Turn Do Not Disturb On or Off", "Mod+Shift+N", "Mod+Alt+Shift+N", r#"spawn "/run/current-system/sw/bin/nami-desktop" "focus";"#),
     s("settings", "Settings", "Mod+Comma", "Mod+Alt+Comma", r#"spawn "/run/current-system/sw/bin/nami-desktop" "settings";"#),
@@ -38,6 +39,7 @@ pub const ALL: &[Shortcut] = &[
     s("screenshot-screen", "Screenshot of Entire Screen", "Mod+Shift+3", "Mod+Shift+3", "screenshot-screen show-pointer=false;"),
     s("screenshot-window", "Screenshot of Window", "Mod+Shift+W", "Alt+Print", "screenshot-window;"),
     s("capture", "Screenshot and Recording Options", "Mod+Shift+5", "Mod+Shift+5", r#"spawn "/run/current-system/sw/bin/nami-desktop" "capture";"#),
+    s("text", "Extract Text", "Mod+Shift+O", "Mod+Alt+O", r#"spawn "/run/current-system/sw/bin/nami-desktop" "text";"#),
     s("record", "Start or Stop Screen Recording", "Mod+Shift+R", "Mod+Alt+R", r#"spawn "/run/current-system/sw/bin/nami-desktop" "record";"#),
 ];
 

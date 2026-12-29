@@ -23,6 +23,9 @@ pub(super) fn normalize(path: &str) -> String {
     format!("/{}", out.join("/"))
 }
 
+/// See `put_over`.
+const OVER: &str = "share/namios/over";
+
 impl Writer<'_> {
     /// Real folders with links to the packages' files.
     pub(super) fn sw(&self) -> Result<()> {
@@ -31,6 +34,7 @@ impl Writer<'_> {
         for p in self.all() {
             self.merge(p, &sw, 0)?;
         }
+        self.put_over(&sw)?;
         // Flatpak reads fonts from share/X11/fonts and shows its apps' store paths through it.
         if sw.join("bin/flatpak").symlink_metadata().is_ok() {
             self.real_folder(&sw.join("share/X11"), 2)?;
@@ -45,6 +49,33 @@ impl Writer<'_> {
             }
         }
         self.mime_cache(&sw.join("share/applications"))
+    }
+
+    /// A package's files in [`OVER`] take the place of another package's at the same path (Image
+    /// Viewer: nixpkgs' Loupe with namiOS's build of its program). Without the other, they're left out.
+    fn put_over(&self, sw: &Path) -> Result<()> {
+        for p in self.all() {
+            let from = format!("{p}/{OVER}");
+            let mut folders = vec![String::new()];
+            while let Some(folder) = folders.pop() {
+                let Ok(entries) = std::fs::read_dir(self.phys(&format!("{from}{folder}"))) else { continue };
+                for e in entries.flatten() {
+                    let rel = format!("{folder}/{}", e.file_name().to_string_lossy());
+                    let to = sw.join(&rel[1..]);
+                    if to.symlink_metadata().is_err() {
+                        continue;
+                    }
+                    if e.file_type()?.is_dir() {
+                        self.real_folder(&to, rel.matches('/').count())?;
+                        folders.push(rel);
+                    } else {
+                        std::fs::remove_file(&to)?;
+                        symlink(format!("{from}{rel}"), &to)?;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// For GLib apps; a package's own (stale) mimeinfo.cache is left out.

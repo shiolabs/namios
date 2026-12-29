@@ -714,6 +714,18 @@ pub fn start(entry: &Entry) {
     start_with(entry, &[]);
 }
 
+impl Entry {
+    /// Whether one run takes a file, or with `several` all of them.
+    pub fn takes(&self, several: bool) -> bool {
+        if several { ["%F", "%U"].iter().any(|code| self.exec.contains(code)) } else { takes_files(&self.exec) }
+    }
+
+    #[cfg(test)]
+    pub fn set_exec(&mut self, exec: &str) {
+        self.exec = exec.into();
+    }
+}
+
 fn takes_files(exec: &str) -> bool {
     ["%f", "%F", "%u", "%U"].iter().any(|code| exec.contains(code))
 }

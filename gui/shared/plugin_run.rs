@@ -214,10 +214,17 @@ fn helper() -> Option<PathBuf> {
 }
 
 /// Starts it; what it says goes to `tell`, from another thread, never faster than its limits.
-pub fn start(plugin: &Plugin, place: Place, trial: Option<Trial>, tell: Tell) -> Result<Running, String> {
+/// `given`: values of lines in data, instead of those kept (what's shared with it).
+pub fn start(plugin: &Plugin, place: Place, trial: Option<Trial>, given: &[(String, String)], tell: Tell) -> Result<Running, String> {
     let Some(program) = plugin.program.clone() else { return Err("it has no view".into()) };
     let data = trial.as_ref().map_or_else(|| data_folder(&plugin.id), |t| t.data.clone());
-    let state: Value = std::fs::read_to_string(data.join("state.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut state: Value = std::fs::read_to_string(data.join("state.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    if !given.is_empty() && !state.is_object() {
+        state = json!({});
+    }
+    for (name, value) in given {
+        state[name] = value.as_str().into();
+    }
     let mut c = Command::new(helper().ok_or("nami-plugin isn't installed, and plugins run only in it")?);
     c.env_clear();
     if trial.as_ref().is_some_and(|t| t.at.is_some()) {

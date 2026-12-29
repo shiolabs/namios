@@ -78,19 +78,21 @@ pub struct PluginView {
     pub still: bool,
     /// Pressed before the plugin had started for it.
     waiting: Vec<(String, Value)>,
+    /// What's shared with it, and into which lines, until it has started with it.
+    given: Vec<(String, String)>,
     used: u64,
 }
 
 impl PluginView {
-    pub fn new(plugin: Plugin, place: Place, trial: Option<Trial>, cx: &mut Context<Self>) -> Self {
-        let mut v = PluginView { asked: None, plugin, place, trial, running: None, state: State::Loading, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, waiting: Vec::new(), used: 0 };
+    pub fn new(plugin: Plugin, place: Place, trial: Option<Trial>, given: Vec<(String, String)>, cx: &mut Context<Self>) -> Self {
+        let mut v = PluginView { given, asked: None, plugin, place, trial, running: None, state: State::Loading, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, waiting: Vec::new(), used: 0 };
         v.start(cx);
         v
     }
 
     /// On the desktop: nothing runs until it's pressed, what it shows comes from `fed`.
     pub fn on_desktop(plugin: Plugin) -> Self {
-        PluginView { asked: None, plugin, place: Place::Widget, trial: None, running: None, state: State::Loading, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, waiting: Vec::new(), used: 0 }
+        PluginView { given: Vec::new(), asked: None, plugin, place: Place::Widget, trial: None, running: None, state: State::Loading, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, waiting: Vec::new(), used: 0 }
     }
 
     /// What a run said while nobody used the widget.
@@ -150,7 +152,7 @@ impl PluginView {
     /// A view with nothing behind it: a sample tree, drawn.
     #[cfg(feature = "plugin-preview")]
     pub fn sample(plugin: Plugin, nodes: Vec<Node>, cx: &mut Context<Self>) -> Self {
-        let mut v = PluginView { asked: None, plugin, place: Place::Panel, trial: None, running: None, state: State::Shown, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, waiting: Vec::new(), used: 0 };
+        let mut v = PluginView { given: Vec::new(), asked: None, plugin, place: Place::Panel, trial: None, running: None, state: State::Shown, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, waiting: Vec::new(), used: 0 };
         v.follow_fields(&nodes, cx);
         v.nodes = nodes;
         v
@@ -171,8 +173,12 @@ impl PluginView {
         let tell = Arc::new(move |h: Heard| {
             let _ = say.unbounded_send(h);
         });
-        match plugin_run::start(&self.plugin, self.place, self.trial.clone(), tell) {
-            Ok(r) => self.running = Some(r),
+        match plugin_run::start(&self.plugin, self.place, self.trial.clone(), &self.given, tell) {
+            Ok(r) => {
+                self.running = Some(r);
+                // (Started again later, it has what the person has made of it since.)
+                self.given.clear();
+            }
             Err(why) => {
                 self.state = State::Wrong(why);
                 return;
@@ -790,7 +796,14 @@ pub fn open(plugin: Plugin, place: Place, cx: &mut App) -> Entity<PluginView> {
             return had;
         }
     }
-    cx.new(|cx| PluginView::new(plugin, place, None, cx))
+    cx.new(|cx| PluginView::new(plugin, place, None, Vec::new(), cx))
+}
+
+/// The same with something shared with it: started anew.
+pub fn open_with(plugin: Plugin, place: Place, given: Vec<(String, String)>, cx: &mut App) -> Entity<PluginView> {
+    tell_open(&plugin.id, true, cx);
+    cx.default_global::<Resting>().0.retain(|r| r.0 != plugin.id || r.1 != place);
+    cx.new(|cx| PluginView::new(plugin, place, None, given, cx))
 }
 
 /// No longer shown: the last of it is dropped after STAYS, which stops the plugin.

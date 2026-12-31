@@ -381,7 +381,7 @@ fn a_view_thats_shown_sends_its_answer_at_a_press() {
 /// Each of namios-bar's reads, asks for nothing, and shows something in the real sandbox.
 #[test]
 fn the_components_that_ship_with_the_bar_run() {
-    if helper().is_none() {
+    if helper().is_none() || which("bwrap").is_none() {
         return;
     }
     let all = PathBuf::from(env!("CARGO_MANIFEST_DIR")).ancestors().map(|d| d.join("namios/packages/namios-bar/components")).find(|d| d.is_dir()).unwrap();
@@ -391,8 +391,7 @@ fn the_components_that_ship_with_the_bar_run() {
         let Some(component) = crate::component_files::read_saying(dir.clone(), crate::component_files::From::Bundled, &mut wrong) else { panic!("{dir:?}: {wrong:?}") };
         let p = component.program.as_ref().unwrap_or_else(|| panic!("{dir:?}: {wrong:?}"));
         assert!(p.access.is_empty(), "{dir:?} asks for {:?}", p.access.said());
-        // (Free Space reads the disk the store is on, which another Linux needn't have.)
-        if component.is_item() || component.id == "free-space" && !std::path::Path::new("/nix/store").is_dir() {
+        if component.is_item() {
             continue;
         }
         let place = if p.widget.is_some() { Place::Widget } else { Place::Bar };
@@ -400,18 +399,20 @@ fn the_components_that_ship_with_the_bar_run() {
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
         let _running = start(&component, place, None, &[], Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
+        let mut said = Vec::new();
         loop {
-            match rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("{dir:?} says nothing")) {
+            match rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("{dir:?} says only {said:?}")) {
                 Heard::Wrong(why) => panic!("{dir:?}: {why}"),
                 Heard::Bar(line) if line.text.contains('B') => break,
                 // (How long the computer has been on: minutes, hours or days.)
                 Heard::View(nodes, _) if [" min", " hour", " hr", " day"].iter().any(|unit| format!("{nodes:?}").contains(unit)) => break,
+                Heard::View(nodes, _) => said.push(format!("{nodes:?}")),
                 _ => {}
             }
         }
         seen += 1;
     }
-    assert_eq!(seen, if std::path::Path::new("/nix/store").is_dir() { 2 } else { 1 });
+    assert_eq!(seen, 2);
 }
 
 /// Laid out by the component, and its controls still answer.

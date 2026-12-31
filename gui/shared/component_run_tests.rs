@@ -391,7 +391,8 @@ fn the_components_that_ship_with_the_bar_run() {
         let Some(component) = crate::component_files::read_saying(dir.clone(), crate::component_files::From::Bundled, &mut wrong) else { panic!("{dir:?}: {wrong:?}") };
         let p = component.program.as_ref().unwrap_or_else(|| panic!("{dir:?}: {wrong:?}"));
         assert!(p.access.is_empty(), "{dir:?} asks for {:?}", p.access.said());
-        if component.is_item() {
+        // (Free Space reads the disk the store is on, which another Linux needn't have.)
+        if component.is_item() || component.id == "free-space" && !std::path::Path::new("/nix/store").is_dir() {
             continue;
         }
         let place = if p.widget.is_some() { Place::Widget } else { Place::Bar };
@@ -410,7 +411,7 @@ fn the_components_that_ship_with_the_bar_run() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 2);
+    assert_eq!(seen, if std::path::Path::new("/nix/store").is_dir() { 2 } else { 1 });
 }
 
 /// Laid out by the component, and its controls still answer.

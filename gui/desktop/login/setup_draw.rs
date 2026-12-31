@@ -72,7 +72,7 @@ pub fn label(text: &'static str) -> Div {
 }
 
 pub fn key_cap(text: &'static str) -> Div {
-    div().h(px(20.)).min_w(px(20.)).px(px(5.)).flex().items_center().justify_center().rounded(px(5.)).bg(soft()).border_1().border_color(line()).text_size(px(text::CAPTION)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(muted())).child(text)
+    div().h(px(20.)).min_w(px(20.)).px(px(5.)).flex().items_center().justify_center().rounded(crate::look::round(5.)).bg(soft()).border_1().border_color(line()).text_size(px(text::CAPTION)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(muted())).child(text)
 }
 
 pub fn boxed(input: &Entity<TextInput>, wrong: bool, window: &Window, cx: &gpui::App) -> Div {
@@ -85,7 +85,7 @@ pub fn boxed(input: &Entity<TextInput>, wrong: bool, window: &Window, cx: &gpui:
         .flex()
         .items_center()
         .gap(px(8.))
-        .rounded(px(crate::look::shape::CONTROL - 2.))
+        .rounded(crate::look::round(crate::look::shape::CONTROL - 2.))
         .bg(field())
         .border_1()
         .border_color(if wrong { rgb(bad()).into() } else if focused { strong() } else { line() })
@@ -103,7 +103,7 @@ pub fn button(id: &'static str, label: &'static str, primary: bool, cx: &gpui::A
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(crate::look::shape::CONTROL - 2.))
+        .rounded(crate::look::round(crate::look::shape::CONTROL - 2.))
         .cursor_pointer()
         .press()
         .text_size(px(text::BODY))
@@ -124,7 +124,7 @@ pub fn quiet(id: &'static str, icon: &'static str, label: &'static str, cx: &gpu
         .flex()
         .items_center()
         .gap(px(7.))
-        .rounded(px(crate::look::shape::CONTROL - 2.))
+        .rounded(crate::look::round(crate::look::shape::CONTROL - 2.))
         .cursor_pointer()
         .press()
         .text_size(px(text::CALLOUT))
@@ -152,7 +152,7 @@ pub fn switch(on: bool) -> Div {
 }
 
 pub fn row(id: impl Into<ElementId>, here: bool) -> gpui::Stateful<Div> {
-    div().id(id).h(px(32.)).px(px(10.)).flex().items_center().gap(px(10.)).rounded(px(6.)).cursor_pointer().when(here, |d| d.bg(lit()))
+    div().id(id).h(px(32.)).px(px(10.)).flex().items_center().gap(px(10.)).rounded(crate::look::round(6.)).cursor_pointer().when(here, |d| d.bg(lit()))
 }
 
 /// `shown` is 0..1.
@@ -161,12 +161,12 @@ pub fn progress_bar(width: f32, shown: f32) -> Div {
     let t = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) % 1600) as f32 / 1600.;
     let light = -70. + (width + 70.) * t;
     let half = |from: u32, to: u32| linear_gradient(90., linear_color_stop(rgba(from), 0.), linear_color_stop(rgba(to), 1.));
-    div().w(px(width)).h(px(6.)).rounded(px(3.)).bg(line()).child(
+    div().w(px(width)).h(px(6.)).rounded(crate::look::round(3.)).bg(line()).child(
         div()
             .relative()
             .w(px(filled))
             .h_full()
-            .rounded(px(3.))
+            .rounded(crate::look::round(3.))
             .bg(rgb(fill()))
             .overflow_hidden()
             .child(div().absolute().top_0().left(px(light)).w(px(35.)).h_full().bg(half(0xffffff00, 0xffffff99)))
@@ -187,7 +187,7 @@ pub fn picture_tile(id: impl Into<ElementId>, name: &'static str, on: bool, pict
         .role(gpui::Role::RadioButton)
         .aria_label(name)
         .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
-        .child(div().w_full().h(px(78.)).p(px(3.)).rounded(px(11.)).border_2().border_color(if on { rgb(fill()).into() } else { rgba(0) }).child(div().size_full().rounded(px(8.)).overflow_hidden().border_1().border_color(line()).child(picture)))
+        .child(div().w_full().h(px(78.)).p(px(3.)).rounded(crate::look::round(11.)).border_2().border_color(if on { rgb(fill()).into() } else { rgba(0) }).child(div().size_full().rounded(crate::look::round(8.)).overflow_hidden().border_1().border_color(line()).child(picture)))
         .child(div().text_size(px(text::CALLOUT)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(rgb(if on { ink() } else { muted() })).child(name))
 }
 
@@ -201,10 +201,10 @@ pub fn appearance_picture(id: &str) -> Div {
             .relative()
             .overflow_hidden()
             .bg(linear_gradient(160., linear_color_stop(rgb(0x5d6f91), 0.), linear_color_stop(rgb(0x2a3650), 1.)))
-            .child(div().absolute().left(px(8.)).right(px(8.)).top(px(6.)).h(px(7.)).rounded(px(3.)).bg(bar))
+            .child(div().absolute().left(px(8.)).right(px(8.)).top(px(6.)).h(px(7.)).rounded(crate::look::round(3.)).bg(bar))
             .child(
-                div().absolute().left(px(22.)).right(px(22.)).top(px(20.)).bottom(px(0.)).rounded_t(px(4.)).bg(rgb(page)).p(px(8.)).flex().flex_col().gap(px(5.)).children(
-                    [0.45f32, 0.7, 0.35].map(|f| div().h(px(4.)).w(gpui::relative(f)).rounded(px(2.)).bg(rgb(lines))),
+                div().absolute().left(px(22.)).right(px(22.)).top(px(20.)).bottom(px(0.)).rounded_t(crate::look::round(4.)).bg(rgb(page)).p(px(8.)).flex().flex_col().gap(px(5.)).children(
+                    [0.45f32, 0.7, 0.35].map(|f| div().h(px(4.)).w(gpui::relative(f)).rounded(crate::look::round(2.)).bg(rgb(lines))),
                 ),
             )
     };
@@ -224,7 +224,7 @@ pub fn windows_picture(id: &str) -> Div {
             .top(px(t))
             .w(px(w))
             .h(px(h))
-            .rounded(px(4.))
+            .rounded(crate::look::round(4.))
             .bg(rgb(if dark() { 0x2a3040 } else { 0xffffff }))
             .border_1()
             .border_color(if front { rgba(0xffffffcc) } else { rgba(0xffffff40) })
@@ -237,7 +237,7 @@ pub fn windows_picture(id: &str) -> Div {
         _ => ground
             .child(window(10., 6., 66., 44., false))
             .child(window(48., 18., 70., 44., true))
-            .child(div().absolute().bottom(px(4.)).left(px(40.)).right(px(40.)).h(px(9.)).rounded(px(3.)).bg(rgba(0xffffff59)).border_1().border_color(rgba(0xffffff40))),
+            .child(div().absolute().bottom(px(4.)).left(px(40.)).right(px(40.)).h(px(9.)).rounded(crate::look::round(3.)).bg(rgba(0xffffff59)).border_1().border_color(rgba(0xffffff40))),
     }
 }
 

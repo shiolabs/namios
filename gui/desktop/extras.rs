@@ -1,7 +1,6 @@
-//! External data fetched on a background thread: weather from Open-Meteo (only when shown) and user plugins.
+//! External data fetched on a background thread: weather from Open-Meteo (only when shown) and user components.
 
 use std::collections::HashMap;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -10,7 +9,7 @@ use futures::channel::mpsc;
 use gpui::prelude::*;
 use gpui::{App, Entity};
 
-use crate::plugin_files::{self, Job};
+use crate::component_files;
 use crate::settings::Settings;
 
 #[derive(Clone, PartialEq, Default)]
@@ -34,16 +33,12 @@ pub struct BarLine {
     pub id: String,
     pub icon: String,
     pub text: String,
-    pub click: String,
-    /// A press opens the plugin's panel.
+    /// The component's, for the tooltip and the screen reader.
+    pub name: String,
+    /// A press opens the component's panel.
     pub panel: bool,
-}
-
-#[derive(Clone, PartialEq)]
-pub struct Card {
-    pub id: String,
-    pub title: String,
-    pub text: String,
+    /// Or is one the component that's running takes; "" for neither.
+    pub press: String,
 }
 
 #[derive(Default)]
@@ -52,7 +47,6 @@ pub struct Extras {
     /// Offline and no usable cache.
     pub weather_failed: bool,
     pub bar: Vec<BarLine>,
-    pub cards: Vec<Card>,
 }
 
 pub struct Shared(pub Entity<Extras>);
@@ -61,20 +55,22 @@ impl gpui::Global for Shared {}
 enum Heard {
     Weather(Option<Weather>, bool),
     Bar(Vec<BarLine>),
-    Cards(Vec<Card>),
-    /// The plugin's name, a title and a text.
+    /// The component's name, a title and a text.
     Notify(String, String, String),
-    /// The plugins that are on have changed.
-    Plugins(Vec<plugin_files::Plugin>),
-    /// What a plugin's widget shows.
-    Widget(String, crate::plugin_desk::Said),
+    /// The components that are on have changed.
+    Components(Vec<component_files::Component>),
+    /// What a component's widget shows.
+    Widget(String, crate::component_desk::Said),
 }
 
-/// Weather as (fahrenheit, place) when wanted, and enabled plugin ids.
+/// Weather as (fahrenheit, place) when wanted, and enabled component ids.
 #[derive(Clone, Default, PartialEq)]
 pub struct Wanted {
     pub weather: Option<(bool, String)>,
-    pub plugins: Vec<String>,
+    pub components: Vec<String>,
+    /// What the bar's lists name, and whether they have the components they don't name.
+    pub in_bar: Vec<String>,
+    pub others: bool,
     /// The ones with a widget on the desktop, while the desktop is seen.
     pub widgets: Vec<String>,
 }
@@ -82,14 +78,24 @@ pub struct Wanted {
 pub struct Asked(pub Arc<Mutex<Wanted>>);
 impl gpui::Global for Asked {}
 
-/// The bar's lines of plugins with `run`: what each last said, and when it's asked again. Each
+impl Wanted {
+    /// One of the bar's own items is there only by its name.
+    fn shows(&self, component: &component_files::Component) -> bool {
+        self.in_bar.contains(&component.id) || self.others && !component.is_item()
+    }
+}
+
+/// The bar's lines of components with `run`: what each last said, and when it's asked again. Each
 /// time is a short run; between them nothing runs, a countdown is drawn here.
 #[derive(Default)]
 struct Line {
-    said: Option<crate::plugin_tree::BarLine>,
+    said: Option<crate::component_tree::BarLine>,
     /// None: at once.
     due: Option<Instant>,
-    running: Option<crate::plugin_run::Running>,
+    running: Option<crate::component_run::Running>,
+    /// Its run goes on: something it asked watches for changes.
+    stays: bool,
+    since: Option<Instant>,
     counted: Option<i64>,
     /// When its line last had all it shows.
     good: Option<Instant>,
@@ -105,6 +111,16 @@ struct Line {
 
 static LINES: Mutex<Option<HashMap<String, Line>>> = Mutex::new(None);
 
+/// A line has changed: whether, and what tells the thread that draws them.
+static NEWS: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
+
+fn news() {
+    if let Ok(mut new) = NEWS.0.lock() {
+        *new = true;
+    }
+    NEWS.1.notify_all();
+}
+
 fn line_of(id: &str, change: impl FnOnce(&mut Line)) {
     if let Ok(mut lines) = LINES.lock() {
         change(lines.get_or_insert_default().entry(id.to_string()).or_default());
@@ -112,7 +128,7 @@ fn line_of(id: &str, change: impl FnOnce(&mut Line)) {
 }
 
 /// What a run says of the widget; none when the last good one stays, as the bar's line does.
-fn widget_said(id: &str, nodes: Vec<crate::plugin_tree::Node>, is: crate::plugin_run::Is) -> Option<crate::plugin_desk::Said> {
+fn widget_said(id: &str, nodes: Vec<crate::component_tree::Node>, is: crate::component_run::Is) -> Option<crate::component_desk::Said> {
     let mut out = None;
     line_of(id, |l| {
         l.widget = Some(Instant::now());
@@ -121,12 +137,12 @@ fn widget_said(id: &str, nodes: Vec<crate::plugin_tree::Node>, is: crate::plugin
             return;
         }
         l.widget_good = if is.failed { None } else { l.widget };
-        out = Some(crate::plugin_desk::Said::View(nodes));
+        out = Some(crate::component_desk::Said::View(nodes));
     });
     out
 }
 
-/// When a plugin is run next: at its `every`, at once when its widget is seen again and is older
+/// When a component is run next: at its `every`, at once when its widget is seen again and is older
 /// than that, and at the end of what it waits for.
 fn is_due(line: &Line, widget: bool, every: u64, ended: bool) -> bool {
     let old = |at: Option<Instant>| at.is_none_or(|at| at.elapsed() >= Duration::from_secs(every));
@@ -135,15 +151,55 @@ fn is_due(line: &Line, widget: bool, every: u64, ended: bool) -> bool {
 
 /// Its panel or Settings page is open; or has closed, and its state may have changed. (Held for a
 /// day at most, if Settings never says so.)
-pub fn plugin_open(id: &str, open: bool) {
+pub fn component_open(id: &str, open: bool) {
     line_of(id, |l| {
         l.held = open.then(|| Instant::now() + Duration::from_secs(86400));
         l.due = None;
     });
 }
 
-/// What a plugin's open panel says for the bar, so nothing is started for it.
-pub fn bar_said(id: &str, said: crate::plugin_tree::BarLine) {
+/// Where the last press on an item was: a panel it opens is under it.
+static PRESSED: Mutex<Option<(f32, bool)>> = Mutex::new(None);
+
+/// What components have of the desktop's (`component_desktop`). Processor and memory come with the bar's tick.
+pub fn share_desktop(state: &Entity<crate::state::State>, settings: &Entity<Settings>, cx: &mut App) {
+    fn layout(state: &Entity<crate::state::State>, settings: &Entity<Settings>, cx: &App) {
+        let (state, picked) = (state.read(cx), &settings.read(cx).layouts);
+        let now = if state.layouts.len() > 1 { crate::bar::layout_name(picked, &state.layouts, state.layout) } else { String::new() };
+        crate::component_desktop::set("keyboard.layout", now);
+    }
+    layout(state, settings, cx);
+    let with = settings.clone();
+    cx.observe(state, move |state, cx| layout(&state, &with, cx)).detach();
+    let with = state.clone();
+    cx.observe(settings, move |settings, cx| layout(&with, &settings, cx)).detach();
+    crate::component_values::start(state, settings, cx);
+    let (ask, mut asked) = mpsc::unbounded::<(String, Vec<String>)>();
+    crate::component_desktop::acts(move |what, args| drop(ask.unbounded_send((what.to_string(), args.to_vec()))));
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        while let Some((what, args)) = asked.next().await {
+            let at = PRESSED.lock().ok().and_then(|p| *p).map_or((None, false), |(x, mouse)| (Some(x), mouse));
+            let _ = cx.update(|cx| crate::component_values::act(&what, &args, at, &state, cx));
+        }
+    })
+    .detach();
+}
+
+/// A press on an item that does something itself.
+pub fn pressed(id: &str, press: &str, x: f32, mouse: bool) {
+    if let Ok(mut at) = PRESSED.lock() {
+        *at = Some((x, mouse));
+    }
+    line_of(id, |l| {
+        if let Some(r) = l.running.as_mut() {
+            r.event(press, &serde_json::Value::Bool(true));
+        }
+    });
+}
+
+/// What a component's open panel says for the bar, so nothing is started for it.
+pub fn bar_said(id: &str, said: crate::component_tree::BarLine) {
     line_of(id, |l| {
         l.due = Some(Instant::now() + Duration::from_secs(said.every));
         // A failed answer leaves the last good line up for ten minutes.
@@ -156,16 +212,17 @@ pub fn bar_said(id: &str, said: crate::plugin_tree::BarLine) {
         l.said = Some(said);
         l.counted = None;
     });
+    news();
 }
 
-/// One run says both the bar's line and the widget, when the plugin has both and the widget is seen.
-fn program_line(plugin: &plugin_files::Plugin, widget: bool, say: &mpsc::UnboundedSender<Heard>) -> Option<BarLine> {
-    let program = plugin.program.as_ref()?;
-    let (access, every) = (&program.access, program.program.every.max(crate::plugin_tree::SOONEST));
+/// One run says both the bar's line and the widget, when the component has both and the widget is seen.
+fn program_line(component: &component_files::Component, widget: bool, say: &mpsc::UnboundedSender<Heard>) -> Option<BarLine> {
+    let program = component.program.as_ref()?;
+    let (access, every) = (&program.access, program.program.every.max(crate::component_tree::SOONEST));
     let mut out = None;
     // Two at a time: ten at once, as at login, each with a request, leave their memory behind.
-    let busy = LINES.lock().ok().and_then(|l| Some(l.as_ref()?.iter().filter(|(id, l)| **id != plugin.id && l.running.as_ref().is_some_and(|r| !r.ended())).count())).unwrap_or(0) >= 2;
-    line_of(&plugin.id, |line| {
+    let busy = LINES.lock().ok().and_then(|l| Some(l.as_ref()?.iter().filter(|(id, l)| **id != component.id && !l.stays && l.running.as_ref().is_some_and(|r| !r.ended())).count())).unwrap_or(0) >= 2;
+    line_of(&component.id, |line| {
         let now = seconds_now();
         if line.running.as_ref().is_some_and(|r| r.ended()) {
             line.running = None;
@@ -173,12 +230,16 @@ fn program_line(plugin: &plugin_files::Plugin, widget: bool, say: &mpsc::Unbound
             // SAFETY: glibc's own, from any thread.
             unsafe { libc::malloc_trim(0) };
         }
+        // One that stays starts afresh twice a day, within what a run may use of the processor.
+        if line.stays && line.since.is_some_and(|at| at.elapsed() >= Duration::from_secs(12 * 3600)) {
+            (line.running, line.due) = (None, None);
+        }
         // An update that asks for more isn't run: its name is shown, and its panel asks.
-        let allowed = plugin_files::is_allowed(&plugin.id, access);
+        let allowed = component_files::is_allowed(&component.id, access);
         if !allowed {
             (line.running, line.said, line.due, line.widget) = (None, None, None, None);
             if widget && !line.asks {
-                let _ = say.unbounded_send(Heard::Widget(plugin.id.clone(), crate::plugin_desk::Said::Asks));
+                let _ = say.unbounded_send(Heard::Widget(component.id.clone(), crate::component_desk::Said::Asks));
             }
         }
         line.asks = !allowed && widget;
@@ -187,41 +248,49 @@ fn program_line(plugin: &plugin_files::Plugin, widget: bool, say: &mpsc::Unbound
         if line.running.is_none() && !busy && line.held.is_none_or(|t| t <= Instant::now()) && is_due(line, widget, every, ended.is_some()) && allowed {
             line.counted = ended.or(line.counted);
             line.due = Some(Instant::now() + Duration::from_secs(line.said.as_ref().map_or(every, |s| s.every)));
-            let (id, name, say) = (plugin.id.clone(), plugin.name.clone(), say.clone());
-            let heard = Arc::new(move |h: crate::plugin_run::Heard| match h {
+            let (id, name, say, item) = (component.id.clone(), component.name.clone(), say.clone(), component.is_item());
+            let heard = Arc::new(move |h: crate::component_run::Heard| match h {
                 // From its own thread, after this lock is let go.
-                crate::plugin_run::Heard::Bar(said) => bar_said(&id, said),
-                crate::plugin_run::Heard::View(nodes, is) => {
+                crate::component_run::Heard::Bar(said) => bar_said(&id, said),
+                crate::component_run::Heard::View(nodes, is) => {
                     if let Some(said) = widget_said(&id, nodes, is) {
                         let _ = say.unbounded_send(Heard::Widget(id.clone(), said));
                     }
                 }
-                crate::plugin_run::Heard::Notify(title, text) => drop(say.unbounded_send(Heard::Notify(name.clone(), title, text))),
-                crate::plugin_run::Heard::Wrong(why) => {
-                    eprintln!("nami-desktop: the plugin {id}: {why}");
+                crate::component_run::Heard::Notify(title, text) => drop(say.unbounded_send(Heard::Notify(name.clone(), title, text))),
+                crate::component_run::Heard::Wrong(why) => {
+                    eprintln!("nami-desktop: the component {id}: {why}");
                     line_of(&id, |l| {
                         // (Asked again as rarely as the bar is after a mistake.)
                         l.widget = Some(Instant::now());
                         l.widget_good = None;
                         l.due = Some(Instant::now() + Duration::from_secs(300));
-                        l.said = Some(crate::plugin_tree::BarLine { text: "—".into(), icon: "plug".into(), every: 300, until: None, failed: false });
+                        // (An item of namiOS's stays as it was: it may well have been hidden.)
+                        if item {
+                            return;
+                        }
+                        l.said = Some(crate::component_tree::BarLine { click: String::new(), text: "—".into(), icon: "plug".into(), every: 300, until: None, failed: false });
                     });
-                    let _ = say.unbounded_send(Heard::Widget(id.clone(), crate::plugin_desk::Said::Wrong(why)));
+                    let _ = say.unbounded_send(Heard::Widget(id.clone(), crate::component_desk::Said::Wrong(why)));
                 }
                 _ => {}
             });
-            match crate::plugin_run::start(plugin, if widget { crate::plugin_run::Place::WidgetOnce } else { crate::plugin_run::Place::Bar }, None, &[], heard) {
-                Ok(r) => line.running = Some(r),
-                Err(why) => eprintln!("nami-desktop: the plugin {}: {why}", plugin.id),
+            match crate::component_run::start(component, if widget { crate::component_run::Place::WidgetOnce } else { crate::component_run::Place::Bar }, None, &[], heard) {
+                Ok(r) => (line.running, line.stays, line.since) = (Some(r), !widget && program.program.watches(), Some(Instant::now())),
+                Err(why) => eprintln!("nami-desktop: the component {}: {why}", component.id),
             }
         }
         if !program.bar || line.said.as_ref().is_some_and(|s| s.is_hidden()) {
             return;
         }
+        // An item of namiOS's is there once it says something.
+        if line.said.is_none() && component.is_item() {
+            return;
+        }
         // Until it has said something, or while it isn't allowed: its name, to open it by.
         out = Some(match &line.said {
-            Some(said) => BarLine { id: plugin.id.clone(), icon: said.icon.clone(), text: said.shown(now), click: String::new(), panel: true },
-            None => BarLine { id: plugin.id.clone(), icon: "plug".into(), text: plugin.name.chars().take(40).collect(), click: String::new(), panel: true },
+            Some(said) => BarLine { id: component.id.clone(), name: component.name.clone(), icon: said.icon.clone(), text: said.shown(now), panel: said.click.is_empty(), press: said.click.clone() },
+            None => BarLine { id: component.id.clone(), name: component.name.clone(), icon: "plug".into(), text: component.name.chars().take(40).collect(), panel: true, press: String::new() },
         });
     });
     out
@@ -261,7 +330,7 @@ fn weather_file() -> Option<std::path::PathBuf> {
     Some(std::path::Path::new(&std::env::var_os("HOME")?).join(".cache/nami/weather.json"))
 }
 
-fn seconds_now() -> i64 {
+pub fn seconds_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -318,26 +387,12 @@ fn weather(fahrenheit: bool, place: &str) -> Option<Weather> {
     }
 }
 
-/// Trimmed stdout; runs in the plugin's folder with a 10 s timeout.
-fn run(job: &Job, dir: &std::path::Path) -> String {
-    let out = Command::new("timeout").args(["10", "sh", "-c", &job.run]).current_dir(dir).output();
-    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
-}
-
-/// A click's shell line, run from the plugin's folder as `run` is.
-fn click_in(click: &str, dir: &std::path::Path) -> String {
-    if click.is_empty() {
-        return String::new();
-    }
-    format!("cd '{}' && {click}", dir.to_string_lossy().replace('\'', "'\\''"))
-}
-
 pub fn start(cx: &mut App) {
     let wanted = Arc::new(Mutex::new(Wanted::default()));
     cx.set_global(Asked(wanted.clone()));
     let extras = cx.new(|_| Extras::default());
     cx.set_global(Shared(extras.clone()));
-    cx.set_global(crate::plugin_view::Outside { notify: |p, title, text, cx| crate::notifications::post(&p.name, title, text, None, cx), bar: |p, line, _| bar_said(&p.id, line), open: |id, open, _| plugin_open(id, open) });
+    cx.set_global(crate::component_view::Outside { notify: |p, title, text, cx| crate::notifications::post(&p.name, title, text, None, cx), bar: |p, line, _| bar_said(&p.id, line), open: |id, open, _| component_open(id, open) });
     let state = cx.global::<crate::state::Shared>().0.clone();
     cx.observe(&state, |_, cx| look_at_desktop(cx)).detach();
     let (say, mut heard) = mpsc::unbounded();
@@ -345,11 +400,11 @@ pub fn start(cx: &mut App) {
         let mut weather_at: Option<(Instant, Option<(bool, String)>)> = None;
         let mut due: HashMap<(String, bool), Instant> = HashMap::new();
         let mut bar: HashMap<String, BarLine> = HashMap::new();
-        let mut cards: HashMap<String, Card> = HashMap::new();
-        // The files, read again every 5 seconds or when others are on, not each second.
-        let mut read: (Option<Instant>, Vec<String>, Vec<plugin_files::Plugin>) = Default::default();
+        // The files, read again every 5 seconds or when others are on; each second while one is
+        // linked, as its file is being written.
+        let mut read: (Option<Instant>, Vec<String>, Vec<component_files::Component>) = Default::default();
         let mut gone = HashMap::new();
-        let mut told: Vec<plugin_files::Plugin> = Vec::new();
+        let mut told: Vec<component_files::Component> = Vec::new();
         loop {
             let now = wanted.lock().map(|w| w.clone()).unwrap_or_default();
             // Every 30 min or on a new request; retry a failure after 5 min.
@@ -363,12 +418,16 @@ pub fn start(cx: &mut App) {
                     return;
                 }
             }
-            if read.1 != now.plugins || read.0.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
-                read = (Some(Instant::now()), now.plugins.clone(), plugin_files::all().into_iter().filter(|p| p.on(&now.plugins)).collect());
-                plugin_files::forget_removed(&mut gone);
+            if read.1 != now.components || read.0.is_none_or(|at| at.elapsed() >= Duration::from_secs(if read.2.iter().any(|p| matches!(p.from, component_files::From::Linked)) { 1 } else { 5 })) {
+                read = (Some(Instant::now()), now.components.clone(), component_files::all().into_iter().filter(|p| p.on(&now.components)).collect());
+                component_files::forget_removed(&mut gone);
                 if told != read.2 {
+                    // An edited one runs at once: its new widget has nothing to show yet.
+                    if let Some(lines) = LINES.lock().ok().as_mut().and_then(|l| l.as_mut()) {
+                        lines.retain(|id, _| told.iter().find(|p| p.id == *id) == read.2.iter().find(|p| p.id == *id));
+                    }
                     told = read.2.clone();
-                    if say.unbounded_send(Heard::Plugins(told.clone())).is_err() {
+                    if say.unbounded_send(Heard::Components(told.clone())).is_err() {
                         return;
                     }
                 }
@@ -377,43 +436,32 @@ pub fn start(cx: &mut App) {
             if let Some(lines) = LINES.lock().ok().as_mut().and_then(|l| l.as_mut()) {
                 lines.retain(|id, _| on.iter().any(|p| p.id == *id));
             }
-            let before = (bar.len(), cards.len());
-            bar.retain(|id, _| on.iter().any(|p| p.id == *id && (p.bar.is_some() || p.program.as_ref().is_some_and(|p| p.bar))));
-            cards.retain(|id, _| on.iter().any(|p| p.id == *id && p.widget.is_some()));
-            let mut changed = before != (bar.len(), cards.len());
-            for plugin in on {
-                let widget = now.widgets.contains(&plugin.id) && plugin.program.as_ref().is_some_and(|p| p.widget.is_some());
-                if (widget || plugin.program.as_ref().is_some_and(|p| p.bar)) && let Some(line) = program_line(plugin, widget, &say) {
-                    changed |= bar.insert(plugin.id.clone(), line.clone()).as_ref() != Some(&line);
+            let before = bar.len();
+            bar.retain(|id, _| on.iter().any(|p| p.id == *id && now.shows(p) && p.program.as_ref().is_some_and(|p| p.bar)));
+            let mut changed = before != bar.len();
+            for component in on {
+                let widget = now.widgets.contains(&component.id) && component.program.as_ref().is_some_and(|p| p.widget.is_some());
+                let shown = now.shows(component);
+                if !shown {
+                    line_of(&component.id, |l| if l.stays { (l.running, l.stays, l.due) = (None, false, None) });
                 }
-                if let Some(job) = &plugin.bar {
-                    let key = (plugin.id.clone(), true);
-                    if due.get(&key).is_none_or(|at| Instant::now() >= *at) {
-                        due.insert(key, Instant::now() + Duration::from_secs(job.every));
-                        let text: String = run(job, &plugin.dir).lines().next().unwrap_or("").chars().take(40).collect();
-                        let line = BarLine { id: plugin.id.clone(), icon: job.icon.clone(), text, click: click_in(&job.click, &plugin.dir), panel: false };
-                        changed |= bar.insert(plugin.id.clone(), line.clone()).as_ref() != Some(&line);
-                    }
-                }
-                if let Some(job) = &plugin.widget {
-                    let key = (plugin.id.clone(), false);
-                    if due.get(&key).is_none_or(|at| Instant::now() >= *at) {
-                        due.insert(key, Instant::now() + Duration::from_secs(job.every));
-                        let card = Card { id: plugin.id.clone(), title: plugin.name.clone(), text: run(job, &plugin.dir).lines().take(12).collect::<Vec<_>>().join("\n") };
-                        changed |= cards.insert(plugin.id.clone(), card.clone()).as_ref() != Some(&card);
-                    }
+                if (widget || shown && component.program.as_ref().is_some_and(|p| p.bar)) && let Some(line) = program_line(component, widget, &say) {
+                    changed |= bar.insert(component.id.clone(), line.clone()).as_ref() != Some(&line);
                 }
             }
             if changed {
                 let mut lines: Vec<BarLine> = bar.values().cloned().collect();
                 lines.sort_by(|a, b| a.id.cmp(&b.id));
-                let mut shown: Vec<Card> = cards.values().cloned().collect();
-                shown.sort_by(|a, b| a.id.cmp(&b.id));
-                if say.unbounded_send(Heard::Bar(lines)).is_err() || say.unbounded_send(Heard::Cards(shown)).is_err() {
+                if say.unbounded_send(Heard::Bar(lines)).is_err() {
                     return;
                 }
             }
-            std::thread::sleep(Duration::from_secs(1));
+            // A second, for what counts time; sooner for news.
+            if let Ok(new) = NEWS.0.lock() {
+                if let Ok((mut new, _)) = NEWS.1.wait_timeout_while(new, Duration::from_secs(1), |new| !*new) {
+                    *new = false;
+                }
+            }
         }
     });
     cx.spawn(async move |cx| {
@@ -423,28 +471,28 @@ pub fn start(cx: &mut App) {
                     let _ = cx.update(|cx| crate::notifications::post(&app, title, text, None, cx));
                     continue;
                 }
-                Heard::Plugins(all) => {
+                Heard::Components(all) => {
                     let _ = cx.update(|cx| {
                         crate::widget_layout::know(&all);
-                        crate::plugin_desk::are(all, cx);
+                        crate::component_screen::are(&all, cx);
+                        crate::component_desk::are(all, cx);
                     });
                     continue;
                 }
                 Heard::Widget(id, said) => {
-                    let _ = cx.update(|cx| crate::plugin_desk::said(&id, said, cx));
+                    let _ = cx.update(|cx| crate::component_desk::said(&id, said, cx));
                     continue;
                 }
                 said => said,
             };
             extras.update(cx, |e, cx| {
                 match said {
-                    Heard::Notify(..) | Heard::Plugins(_) | Heard::Widget(..) => {}
+                    Heard::Notify(..) | Heard::Components(_) | Heard::Widget(..) => {}
                     Heard::Weather(w, asked) => {
                         e.weather_failed = asked && w.is_none();
                         e.weather = w;
                     }
                     Heard::Bar(b) => e.bar = b,
-                    Heard::Cards(c) => e.cards = c,
                 }
                 cx.notify();
             });
@@ -456,14 +504,14 @@ pub fn start(cx: &mut App) {
 pub fn follow(s: &Settings, cx: &App) {
     if let Ok(mut wanted) = cx.global::<Asked>().0.lock() {
         let shown = s.weather || s.widgets.layout.items.iter().any(|i| i.kind == crate::widget_layout::Kind::Weather);
-        *wanted = Wanted { weather: shown.then(|| (s.weather_fahrenheit, s.weather_place.clone())), plugins: s.plugins.clone(), widgets: std::mem::take(&mut wanted.widgets) };
+        *wanted = Wanted { weather: shown.then(|| (s.weather_fahrenheit, s.weather_place.clone())), components: s.components.clone(), in_bar: s.bar.sides.concat(), others: s.bar.names(crate::bar_items::COMPONENTS), widgets: std::mem::take(&mut wanted.widgets) };
     }
     look_at_desktop(cx);
 }
 
-/// A plugin's widget runs only while it's on the desktop and the desktop is seen.
+/// A component's widget runs only while it's on the desktop and the desktop is seen.
 fn look_at_desktop(cx: &App) {
-    let widgets = if crate::widgets::seen(cx) { crate::widgets::plugins_placed(cx) } else { Vec::new() };
+    let widgets = if crate::widgets::seen(cx) { crate::widgets::components_placed(cx) } else { Vec::new() };
     if let Ok(mut wanted) = cx.global::<Asked>().0.lock() {
         wanted.widgets = widgets;
     }
@@ -472,16 +520,6 @@ fn look_at_desktop(cx: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_click_runs_from_the_plugins_folder() {
-        let dir = std::env::temp_dir().join(format!("nami plugin's {}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let out = std::process::Command::new("sh").args(["-c", &click_in("pwd -P", &dir)]).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), dir.canonicalize().unwrap().to_string_lossy());
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(click_in("", &dir), "");
-    }
 
     #[test]
     fn a_widget_runs_at_its_every_and_shares_the_bars_run() {
@@ -500,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_widget_keeps_what_it_had_for_ten_minutes() {
-        let is = |failed| crate::plugin_run::Is { failed, ..Default::default() };
+        let is = |failed| crate::component_run::Is { failed, ..Default::default() };
         let id = "test-keeps";
         assert!(widget_said(id, Vec::new(), is(true)).is_some(), "nothing before it: the failure is shown");
         assert!(widget_said(id, Vec::new(), is(false)).is_some());

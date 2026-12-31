@@ -40,22 +40,35 @@ mod yaml_text;
 #[path = "../../../nami/gui/src/nami.rs"]
 #[allow(dead_code)]
 mod nami;
-#[path = "../shared/plugin_files.rs"]
+#[path = "../shared/component_files.rs"]
 #[allow(dead_code)]
-mod plugin_files;
-#[path = "../shared/plugin_box.rs"]
-mod plugin_box;
-#[path = "../shared/plugin_tree.rs"]
+mod component_files;
+#[path = "../shared/app_icon.rs"]
+mod app_icon;
+#[path = "../shared/component_box.rs"]
+mod component_box;
+#[path = "../shared/component_image.rs"]
 #[allow(dead_code)]
-mod plugin_tree;
-#[path = "../shared/plugin_run.rs"]
+mod component_image;
+#[path = "../shared/component_tree.rs"]
 #[allow(dead_code)]
-mod plugin_run;
-#[path = "../shared/plugin_view.rs"]
+mod component_tree;
+#[path = "../shared/component_desktop.rs"]
+mod component_desktop;
+mod component_values;
+mod component_windows;
+#[path = "../shared/component_run.rs"]
 #[allow(dead_code)]
-mod plugin_view;
-mod plugin_panel;
-mod plugin_desk;
+mod component_run;
+#[path = "../shared/component_view.rs"]
+#[allow(dead_code)]
+mod component_view;
+mod component_panel;
+mod component_desk;
+mod component_screen;
+#[path = "../../../nami/gui/src/designs.rs"]
+#[allow(dead_code)]
+mod designs;
 #[path = "../../../nami/gui/src/themes.rs"]
 #[allow(dead_code)]
 mod themes;
@@ -93,6 +106,8 @@ mod settings_index;
 mod levels;
 #[path = "../shared/screen_light.rs"]
 mod screen_light;
+#[path = "../../../nami/src/bar_items.rs"]
+mod bar_items;
 #[path = "../shared/control_modules.rs"]
 mod control_modules;
 #[path = "../shared/pods_art.rs"]
@@ -137,6 +152,7 @@ mod dock;
 mod eds;
 mod emoji;
 mod energy;
+mod draft;
 mod extras;
 mod file_index;
 mod focus;
@@ -161,6 +177,9 @@ mod polkit;
 mod power;
 mod phones;
 mod running;
+#[path = "../shared/roles.rs"]
+mod roles;
+mod session;
 mod restack;
 mod screen;
 mod screens_ask;
@@ -169,7 +188,7 @@ mod settings;
 mod share_actions;
 mod share_apps;
 mod share_from;
-mod share_plugins;
+mod share_components;
 mod share_sheet;
 mod sounds;
 mod start;
@@ -279,6 +298,23 @@ fn main() {
         login::greeter::run();
         return;
     }
+    if said.first().is_some_and(|w| w == "session") {
+        std::process::exit(session::command(&said[1..]));
+    }
+    // Keys of namios-niri's, with no nami-desktop running to do them.
+    if roles::others_shell().is_some() && (said == ["browser"] || said == ["settings"]) {
+        niri::AT_ONCE.store(true, std::sync::atomic::Ordering::Relaxed);
+        match said[0].as_str() {
+            "browser" => apps::open_browser_now(),
+            _ => niri::open_settings_now(""),
+        }
+        return;
+    }
+    // Another package's lock screen.
+    if said == ["lock"] && roles::others_lock().is_some() {
+        power::lock();
+        return;
+    }
     if said == ["receive"] {
         std::process::exit(localsend::service::run());
     }
@@ -337,8 +373,8 @@ fn main() {
         mark("gpui");
         // niri holds the boot logo until the desktop is fully up.
         start::watch(cx);
-        let fonts = [&include_bytes!("../../../nami/gui/fonts/Geist-Regular.ttf")[..], include_bytes!("../../../nami/gui/fonts/Geist-Medium.ttf"), include_bytes!("../../../nami/gui/fonts/Geist-SemiBold.ttf")];
-        cx.text_system().add_fonts(fonts.into_iter().map(std::borrow::Cow::Borrowed).collect()).ok();
+        let fonts = [&include_bytes!("../../../nami/gui/fonts/Geist-Regular.ttf")[..], include_bytes!("../../../nami/gui/fonts/Geist-Medium.ttf"), include_bytes!("../../../nami/gui/fonts/Geist-Light.ttf"), include_bytes!("../../../nami/gui/fonts/Geist-SemiBold.ttf")];
+        cx.text_system().add_fonts(fonts.into_iter().map(std::borrow::Cow::Borrowed).chain(crate::designs::fonts()).collect()).ok();
 
         input::bind_keys(cx);
 
@@ -362,7 +398,7 @@ fn main() {
         })
         .detach();
         apps::look_again();
-        // Before extras: its plugins' widgets follow the windows.
+        // Before extras: its components' widgets follow the windows.
         let state = cx.new(|_| State::default());
         cx.set_global(state::Shared(state.clone()));
         extras::start(cx);
@@ -435,6 +471,7 @@ fn main() {
                         "clipboard" => clipboard::toggle(None, false, cx),
                         "processes" => monitor::open(cx),
                         "calendar" => calendar::toggle(cx, false),
+                        "build" => niri::open_settings("appearance"),
                         "widgets edit" => widgets::edit(true, cx),
                         "widgets done" => widgets::edit(false, cx),
                         "keys" => keys::toggle(None, cx),
@@ -463,10 +500,10 @@ fn main() {
                         "record area" => capture::record(true, cx),
                         "record stop" => capture::stop(cx),
                         "shot dismiss" => capture::dismiss(cx),
-                        other if other.starts_with("plugin-panel ") => plugin_panel::toggle(&other["plugin-panel ".len()..], None, false, cx),
-                        // From Settings, whose page of a plugin is open or has closed.
-                        other if other.starts_with("plugin-open ") => extras::plugin_open(&other["plugin-open ".len()..], true),
-                        other if other.starts_with("plugin-closed ") => extras::plugin_open(&other["plugin-closed ".len()..], false),
+                        other if other.starts_with("component-panel ") => component_panel::toggle(&other["component-panel ".len()..], None, false, cx),
+                        // From Settings, whose page of a component is open or has closed.
+                        other if other.starts_with("component-open ") => extras::component_open(&other["component-open ".len()..], true),
+                        other if other.starts_with("component-closed ") => extras::component_open(&other["component-closed ".len()..], false),
                         other if other.starts_with("timer ") => island::told(&other["timer ".len()..], cx),
                         other if other.starts_with("island ") => island::told_island(&other["island ".len()..], cx),
                         other if other.starts_with("airpods ") => airpods::told(&other["airpods ".len()..], cx),
@@ -530,6 +567,7 @@ fn main() {
         let ticking = state.clone();
         let watching = cx.new(|_| settings::read());
         cx.set_global(settings::Now(watching.clone()));
+        extras::share_desktop(&state, &watching, cx);
         apply(&watching, settings::read(), true, cx);
         // The main loop also checks every second in case the watch fails.
         sounds::warm();
@@ -570,7 +608,8 @@ fn main() {
                 alive.fetch_add(1, Ordering::Relaxed);
                 // On a parse error the previous settings stay.
                 let changed = settings::modified();
-                if changed != read_at {
+                let _ = cx.update(design_edited);
+                if settings::asked_again() || changed != read_at {
                     read_at = changed;
                     match settings::try_read() {
                         Ok(now) => {
@@ -591,11 +630,13 @@ fn main() {
                             let _ = window.update(cx, |_, window, _| window.remove_window());
                         }
                     }
+                    bar_at(&watching, &mut bars, &mut docks, cx);
                     let files = watching.read(cx).desktop_files;
                     walls_on(&mut walls, files, cx);
                     mark("wallpapers opened");
                     widgets_on(&ticking, &watching, &mut cards, cx);
-                    screens(&ticking, &mut bars, cx);
+                    let listed = watching.read(cx).components.clone();
+                    screens(&ticking, &listed, &mut bars, cx);
                     islands_on(&watching, &bars, &mut islands, cx);
                     mark("bars opened");
                     corners::follow(&mut corners, &bars, cx);
@@ -620,6 +661,11 @@ fn main() {
                     (s.bar.clone(), s.bar.processor || s.bar.memory || s.widgets.layout.items.iter().any(|i| i.kind == widget_layout::Kind::System))
                 });
                 let sample = sampled.lock().map(|s| s.clone()).unwrap_or_default();
+                component_desktop::set("processor.now", sample.processor.to_string());
+                component_desktop::set("memory.now", sample.memory.to_string());
+                let (processor, memory) = meters::remembered();
+                component_desktop::set("processor.history", processor);
+                component_desktop::set("memory.history", memory);
                 let plugged = ticking.update(cx, |state, cx| {
                     let was = state.battery;
                     if state.tick(&sample, &bar_settings, meters) {
@@ -661,6 +707,23 @@ pub fn give_back(cx: &mut App) {
             }
         })
         .detach();
+}
+
+/// The person's own design or theme, its file changed: the setting still says the same name.
+fn design_edited(cx: &mut App) {
+    type Stamps = [Option<std::time::SystemTime>; 2];
+    static SEEN: std::sync::Mutex<Stamps> = std::sync::Mutex::new([None; 2]);
+    let Some((design, theme, accent)) = cx.try_global::<settings::Now>().map(|n| n.0.read(cx)).map(|s| (s.design.clone(), s.theme.clone(), s.accent.clone())) else { return };
+    let stamps = [design.as_deref().and_then(designs::changed), theme.as_deref().and_then(themes::changed)];
+    let Ok(mut seen) = SEEN.lock() else { return };
+    if stamps == *seen {
+        return;
+    }
+    *seen = stamps;
+    themes::apply(theme.as_deref(), accent.as_deref(), design.as_deref());
+    designs::apply(design.as_deref());
+    settings::read_again();
+    cx.refresh_windows();
 }
 
 /// niri restarts the desktop. Sleeps pause during suspend, so sleep doesn't trigger it.
@@ -740,7 +803,7 @@ fn first_in_session() -> bool {
 
 fn widgets_on(state: &Entity<State>, settings_now: &Entity<settings::Settings>, cards: &mut HashMap<DisplayId, WindowHandle<widgets::Widgets>>, cx: &mut App) {
     let wanted = settings_now.read(cx).widgets.clone();
-    let any = !wanted.layout.items.is_empty() || widgets::editing(cx) || cx.global::<extras::Shared>().0.read(cx).cards.iter().any(|c| !c.text.is_empty());
+    let any = !wanted.layout.items.is_empty() || widgets::editing(cx);
     let displays = cx.displays();
     cards.retain(|id, window| {
         let keep = any && displays.iter().any(|d| d.id() == *id) && alive(*window, cx);
@@ -790,11 +853,27 @@ pub(crate) fn alive<V: 'static>(window: WindowHandle<V>, cx: &mut App) -> bool {
     window.update(cx, |_, _, _| ()).is_ok()
 }
 
-fn screens(state: &Entity<State>, bars: &mut HashMap<DisplayId, WindowHandle<bar::Bar>>, cx: &mut App) {
-    let displays = cx.displays();
+/// The bar's edge as it's set. At another, the bars are opened again, and what else keeps room after them.
+fn bar_at(settings_now: &Entity<settings::Settings>, bars: &mut HashMap<DisplayId, WindowHandle<bar::Bar>>, docks: &mut HashMap<(DisplayId, settings::Position), WindowHandle<dock::Dock>>, cx: &mut App) {
+    if !bar::put_at_bottom(settings_now.read(cx).bar.bottom) || bars.is_empty() {
+        return;
+    }
+    for (_, window) in bars.drain() {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    for (_, window) in docks.drain() {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    component_screen::after_the_bar(cx);
+    cx.refresh_windows();
+}
+
+fn screens(state: &Entity<State>, listed: &[String], bars: &mut HashMap<DisplayId, WindowHandle<bar::Bar>>, cx: &mut App) {
+    // (None while a component stands in the bar's place.)
+    let displays = if component_screen::in_place_of_the_bar(listed, cx) { Vec::new() } else { cx.displays() };
     // Not at startup: `controls::preload` does it then.
     let had = bars.len();
-    if had > 0 && (displays.len() != had || displays.iter().any(|d| !bars.contains_key(&d.id()))) {
+    if had > 0 && !displays.is_empty() && (displays.len() != had || displays.iter().any(|d| !bars.contains_key(&d.id()))) {
         controls::screens_changed();
     }
     bars.retain(|id, window| {
@@ -840,15 +919,17 @@ fn islands_on(settings_now: &Entity<settings::Settings>, bars: &HashMap<DisplayI
 /// A position change recreates it.
 fn docks_on(state: &Entity<State>, settings_now: &Entity<settings::Settings>, docks: &mut HashMap<(DisplayId, settings::Position), WindowHandle<dock::Dock>>, cx: &mut App) {
     let s = settings_now.read(cx).dock.clone();
+    let listed = settings_now.read(cx).components.clone();
+    let own = !component_screen::on(s.position, &listed, cx) && s.on;
     let displays = cx.displays();
     docks.retain(|(id, position), window| {
-        let keep = s.on && *position == s.position && displays.iter().any(|d| d.id() == *id) && alive(*window, cx);
+        let keep = own && *position == s.position && displays.iter().any(|d| d.id() == *id) && alive(*window, cx);
         if !keep {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
         keep
     });
-    if s.on {
+    if own {
         for display in displays {
             let key = (display.id(), s.position);
             if !docks.contains_key(&key) {
@@ -860,9 +941,13 @@ fn docks_on(state: &Entity<State>, settings_now: &Entity<settings::Settings>, do
     }
 }
 
-fn apply(settings_now: &Entity<settings::Settings>, now: settings::Settings, first: bool, cx: &mut App) {
-    let had = settings_now.read(cx).clone();
-    running::follow(&now);
+/// What the settings change beyond this program's own windows: niri, sound, the theme for apps, what
+/// starts at login. For `nami-desktop session` too, where the shell is another package's. `had`: the
+/// settings before, or none at the start.
+fn settle(had: Option<&settings::Settings>, now: &settings::Settings) {
+    let first = had.is_none();
+    let had = had.unwrap_or(now);
+    running::follow(now);
     // Kept applied as the volume changes later.
     sound::want(now.balance);
     sound::amplify(now.over_amplification);
@@ -879,23 +964,10 @@ fn apply(settings_now: &Entity<settings::Settings>, now: settings::Settings, fir
     if first || had.niri != now.niri {
         settings::tell_niri(&now.niri);
     }
-    if first || had.scale != now.scale {
-        look::set_scale(now.scale);
-        cx.refresh_windows();
+    if first || had.theme != now.theme || had.design != now.design || had.accent != now.accent || had.glass != now.glass || had.apps_glass != now.apps_glass || had.lens != now.lens {
+        themes::apply(now.theme.as_deref(), now.accent.as_deref(), now.design.as_deref());
+        settings::tell_look(now.theme.as_deref(), now.accent.as_deref(), now.design.as_deref(), now.glass, now.apps_glass, !first);
     }
-    cx.set_reduce_motion(now.still);
-    crate::motion::set_reduced(now.reduce_motion);
-    if first || had.theme != now.theme || had.accent != now.accent || had.glass != now.glass || had.apps_glass != now.apps_glass || had.lens != now.lens {
-        themes::apply(now.theme.as_deref(), now.accent.as_deref());
-        // Every surface reads its transparency here; apps follow "Frosted glass in apps".
-        look::set_glass(now.material());
-        look::set_lens(now.lens);
-        settings::tell_look(now.theme.as_deref(), now.accent.as_deref(), now.glass, now.apps_glass, !first);
-        cx.refresh_windows();
-    }
-    extras::follow(&now, cx);
-    phones::follow(now.phone, cx);
-    widget_data::follow(&now.widgets.layout, cx);
     if first || had.default_apps != now.default_apps {
         settings::tell_default_apps(&now.default_apps);
     }
@@ -923,6 +995,31 @@ fn apply(settings_now: &Entity<settings::Settings>, now: settings::Settings, fir
     if (first || had.look != now.look) && matches!(now.look.as_deref(), Some("dark") | Some("light")) {
         controls::set_dark(now.look.as_deref() == Some("dark"));
     }
+}
+
+fn apply(settings_now: &Entity<settings::Settings>, now: settings::Settings, first: bool, cx: &mut App) {
+    let had = settings_now.read(cx).clone();
+    settle((!first).then_some(&had), &now);
+    if first || had.scale != now.scale {
+        look::set_scale(now.scale);
+        cx.refresh_windows();
+    }
+    if first || had.design != now.design {
+        designs::apply(now.design.as_deref());
+        cx.refresh_windows();
+    }
+    crate::component_run::follow_clock(Some(&now.bar.clock));
+    cx.set_reduce_motion(designs::still(now.design.as_deref(), now.still));
+    crate::motion::set_reduced(now.reduce_motion);
+    if first || had.theme != now.theme || had.design != now.design || had.accent != now.accent || had.glass != now.glass || had.apps_glass != now.apps_glass || had.lens != now.lens {
+        // Every surface reads its transparency here; apps follow "Frosted glass in apps".
+        look::set_glass(now.material());
+        look::set_lens(now.lens);
+        cx.refresh_windows();
+    }
+    extras::follow(&now, cx);
+    phones::follow(now.phone, cx);
+    widget_data::follow(&now.widgets.layout, cx);
     settings_now.update(cx, |s, cx| {
         *s = now;
         cx.notify();

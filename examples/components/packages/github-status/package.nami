@@ -1,0 +1,8 @@
+// Whether GitHub's services work.
+package github-status {
+	files {
+		~/.local/share/nami/components/github-status {
+			source ./component
+		}
+	}
+}

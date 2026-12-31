@@ -196,7 +196,7 @@ fn tile(label: &str, value: String, lines: Vec<String>) -> Div {
         .flex_col()
         .gap(px(4.))
         .p(px(14.))
-        .rounded(px(crate::look::shape::CARD))
+        .rounded(crate::look::round(crate::look::shape::CARD))
         .border_1()
         .border_color(color::hairline())
         .bg(rgb(color::tile()))

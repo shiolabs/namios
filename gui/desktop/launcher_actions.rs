@@ -75,6 +75,8 @@ pub fn enter_said(row: &Row, f: &Facts) -> Option<String> {
         Row::Sum(value, _) => format!("Copy {value}"),
         Row::Timer(_) => "Start Timer".into(),
         Row::Suggestion(_) | Row::Web(..) => "Search the Web".into(),
+        Row::Component(r) if r.row.id.is_none() => return None,
+        Row::Component(_) => "Select".into(),
         Row::Page(..) | Row::Setting(_) => "Open in Settings".into(),
         Row::Action(..) | Row::Toggle(_) | Row::Command(_) => f.name.clone(),
         Row::More(..) => "Show in Apps".into(),
@@ -120,6 +122,13 @@ pub fn actions_of(row: &Row, f: &Facts) -> Vec<Act> {
         Row::Sum(..) => vec![act("Copy", enter, Does::Main), act("Copy Expression", None, Does::CopyText(f.typed.clone()))],
         Row::Timer(_) => vec![act("Start Timer", enter, Does::Main)],
         Row::Suggestion(_) | Row::Web(..) => vec![act("Open in Browser", enter, Does::Main), act("Copy", Some("Ctrl C"), Does::Copy)],
+        Row::Component(r) => {
+            let mut out = vec![act("Copy", Some("Ctrl C"), Does::Copy)];
+            if r.row.id.is_some() {
+                out.insert(0, act("Select", enter, Does::Main));
+            }
+            out
+        }
         Row::Page(..) => vec![act("Open in Settings", enter, Does::Main)],
         Row::Setting(_) => {
             let mut out = vec![act("Open in Settings", enter, Does::Main)];

@@ -63,6 +63,9 @@ pub fn set_now(g: &mut Shell, path: Value, value: Value, cx: &mut Context<Shell>
     let op = edit_of(&path, &value);
     if let Some(keys) = path.as_array() {
         put(&mut g.user, keys, value);
+        if op.is_array() {
+            put(&mut g.user, &[json!("namios"), json!("plugins")], Value::Null);
+        }
     }
     cx.notify();
     let written = write_in_turn(file, op);
@@ -79,11 +82,12 @@ pub fn set_now(g: &mut Shell, path: Value, value: Value, cx: &mut Context<Shell>
 /// `Null` and a key's absent default (`settings_index::without`) unset the key.
 pub fn edit_of(path: &Value, value: &Value) -> Value {
     let keys: Vec<&str> = path.as_array().map(|p| p.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    match value {
+    let op = match value {
         Value::Null => json!({ "unset": { "path": path } }),
         _ if crate::settings_index::without(&keys, value) => json!({ "unset": { "path": path } }),
         _ => json!({ "set": { "path": path, "value": value } }),
-    }
+    };
+    crate::settings_index::renamed(&keys, op)
 }
 
 static WRITING: AtomicUsize = AtomicUsize::new(0);

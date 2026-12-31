@@ -1,0 +1,97 @@
+from std import {
+	list
+	time
+}
+from ./functions import log
+
+component "Time tracking" {
+	about "Hours on each project, kept on this computer."
+	places {
+		bar
+		widget
+		settings
+	}
+	state {
+		project "Design"
+		since none
+	}
+	data {
+		worked time.since since
+		days log.days
+		projects log.projects
+		entries log.entries
+		recent list.first entries 20
+	}
+	view {
+		section "Now" {
+			text-field "Project" project
+			if since {
+				row "Started" since
+				button "Stop" {
+					click {
+						log.add project since
+						set since none
+					}
+				}
+			}
+			else {
+				button "Start" {
+					click {
+						set since time.now
+					}
+				}
+			}
+		}
+		section "This week" {
+			chart "Hours" days {
+				x day
+				y hours
+				unit "h"
+			}
+			for p in projects {
+				row p.name "{p.hours} h"
+			}
+		}
+		section "Entries" {
+			for e in recent {
+				button "Remove" {
+					title "{e.project}, {e.hours} h"
+					detail e.started
+					click {
+						log.remove e.id
+					}
+				}
+				empty "No entries yet."
+			}
+		}
+	}
+	widget {
+		size small
+		text project
+		if since {
+			text worked {
+				headline true
+			}
+			button "Stop" {
+				click {
+					log.add project since
+					set since none
+				}
+			}
+		}
+		else {
+			text "Not started" {
+				headline true
+			}
+			button "Start" {
+				click {
+					set since time.now
+				}
+			}
+		}
+	}
+	bar {
+		icon "clock"
+		text project
+	}
+}

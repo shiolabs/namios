@@ -1,0 +1,5 @@
+#!/bin/sh
+listening=false transcribing=false
+case $(dictate state) in listening) listening=true ;; transcribing) transcribing=true ;; esac
+since=$(stat -c %Y "$XDG_RUNTIME_DIR/nami-dictation/state" 2> /dev/null || echo 0)
+echo "{\"listening\": $listening, \"transcribing\": $transcribing, \"since\": $since}"

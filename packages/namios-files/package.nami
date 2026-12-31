@@ -203,27 +203,6 @@ package namios-files {
 			font/woff2=org.gnome.font-viewer.desktop
 			application/x-font-ttf=org.gnome.font-viewer.desktop
 			`
-		// Share…: opens nami-desktop's Share sheet with the selection (apps, LocalSend devices).
-		/etc/nami-os/share/nautilus-python/extensions/nami-share.py `
-			import shutil
-			from gi.repository import Nautilus, GObject, Gio
-
-
-			def send(_item, paths):
-			    program = shutil.which("nami-desktop") or "/run/current-system/sw/bin/nami-desktop"
-			    Gio.Subprocess.new([program, "share", *paths], Gio.SubprocessFlags.NONE)
-
-
-			class NamiShare(GObject.GObject, Nautilus.MenuProvider):
-			    def get_file_items(self, files):
-			        paths = [f.get_location().get_path() for f in files if f.get_location() is not None]
-			        # Local files only, not network shares or Trash.
-			        if not paths or None in paths or any(f.get_uri_scheme() != "file" for f in files):
-			            return []
-			        share = Nautilus.MenuItem(name="NamiShare::share", label="Share\u2026")
-			        share.connect("activate", send, paths)
-			        return [share]
-			`
 		// Open in Terminal. Named ghostty.py to shadow Ghostty's own "Open in Ghostty" extension.
 		/etc/nami-os/share/nautilus-python/extensions/ghostty.py `
 			import shutil

@@ -1,0 +1,51 @@
+from std import list
+from net import fetch
+
+component "Dictionary" {
+	about "Definitions of an English word. Look up shared text."
+	places {
+		bar
+	}
+	share {
+		text word
+	}
+	every "24h"
+	state {
+		word ""
+	}
+	data {
+		found fetch.json "https://api.dictionaryapi.dev/api/v2/entries/en/{word}" list {
+			word text
+			phonetic text optional
+			meanings list {
+				partOfSpeech text
+				definitions list {
+					definition text
+				}
+			}
+		}
+		first list.item found 1
+	}
+	view {
+		section {
+			text-field "Word" word {
+				placeholder "harbour"
+			}
+		}
+		for m in first.meanings {
+			data {
+				most list.first m.definitions 3
+			}
+			section m.partOfSpeech {
+				for d in most {
+					text d.definition
+				}
+			}
+			empty "No definitions."
+		}
+	}
+	bar {
+		icon "search"
+		text "Dictionary"
+	}
+}

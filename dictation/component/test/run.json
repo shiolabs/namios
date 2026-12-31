@@ -1,0 +1,7 @@
+{
+	"dictation.state": "{\"listening\": true, \"transcribing\": false, \"since\": 1798577100}",
+	"dictation.model": "{\"there\": false, \"downloading\": true, \"done\": 312000000, \"size\": 739612345, \"failed\": \"\"}",
+	"dictation.download-model": "",
+	"dictation.stop-model": "",
+	"dictation.remove-model": ""
+}

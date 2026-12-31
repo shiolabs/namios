@@ -1,0 +1,61 @@
+from std import {
+	list
+	time
+}
+from net import fetch
+
+component "Next departures" {
+	about "Departures from one stop."
+	places {
+		bar
+		settings
+	}
+	every "60s"
+	state {
+		stop "9001"
+	}
+	data {
+		reply fetch.json "https://api.example.com/v1/sites/{stop}/departures" {
+			departures list {
+				destination text
+				scheduled time
+				expected time optional
+				line {
+					designation text
+				}
+			}
+		}
+		now time.now
+		timed list.fill reply.departures expected scheduled
+		ahead list.from timed expected now
+		sorted list.sort ahead expected
+		soon list.first sorted 8
+		next list.item soon 1
+		wait time.until next.expected
+	}
+	view {
+		section {
+			for d in soon {
+				data {
+					left time.until d.expected
+				}
+				row d.line.designation left {
+					detail d.destination
+				}
+				empty "No departures in the next hour."
+			}
+		}
+		section {
+			choice "Stop" stop {
+				options {
+					"9001" "Central"
+					"9002" "Harbour"
+				}
+			}
+		}
+	}
+	bar {
+		icon "clock"
+		text "{next.line.designation} {wait}"
+	}
+}

@@ -249,7 +249,7 @@ struct Ghost {
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let from = self.from;
-        div().font_family("Geist").opacity(0.7).children(self.faces.iter().map(move |(face, x, y)| div().absolute().left(px(*x - from.0)).top(px(*y - from.1)).child(face_of(face, Look::Plain))))
+        div().font_family(crate::look::font()).opacity(0.7).children(self.faces.iter().map(move |(face, x, y)| div().absolute().left(px(*x - from.0)).top(px(*y - from.1)).child(face_of(face, Look::Plain))))
     }
 }
 
@@ -271,7 +271,7 @@ fn face_of(face: &Face, look: Look) -> gpui::Div {
                 .h(px(ph.max(8.) + 4.))
                 .p(px(2.))
                 .bg(rgb(0xffffff))
-                .rounded(px(2.))
+                .rounded(crate::look::round(2.))
                 .shadow(crate::look::soft_shadow())
                 .child(img(thumb.clone()).size_full())
                 .into_any_element()
@@ -285,7 +285,7 @@ fn face_of(face: &Face, look: Look) -> gpui::Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(crate::look::shape::CONTROL))
+        .rounded(crate::look::round(crate::look::shape::CONTROL))
         .when(lit, |d| d.bg(rgba(0x0000003d)).border_1().border_color(rgba(0xffffff3d)))
         .child(picture);
     // Not the accent colour: selection isn't an "on" state.
@@ -298,7 +298,7 @@ fn face_of(face: &Face, look: Look) -> gpui::Div {
         .flex()
         .flex_col()
         .items_center()
-        .children(face.lines.iter().map(move |line| div().px(px(5.)).h(px(layout::LINE)).rounded(px(4.)).bg(ground).text_color(rgb(words)).whitespace_nowrap().child(SharedString::from(line.clone()))));
+        .children(face.lines.iter().map(move |line| div().px(px(5.)).h(px(layout::LINE)).rounded(crate::look::round(4.)).bg(ground).text_color(rgb(words)).whitespace_nowrap().child(SharedString::from(line.clone()))));
     div()
         .w(px(face.width))
         .flex()
@@ -349,7 +349,7 @@ impl Render for RenameBox {
         let (x, y) = self.at;
         div()
             .size_full()
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| match e.keystroke.key.as_str() {
                 "enter" | "kp_enter" => this.finish(true, window, cx),
                 "escape" => this.finish(false, window, cx),
@@ -364,7 +364,7 @@ impl Render for RenameBox {
                     .top(px(y))
                     .w(px(RENAME_W))
                     .px(px(3.))
-                    .rounded(px(4.))
+                    .rounded(crate::look::round(4.))
                     .bg(rgb(color::panel()))
                     .text_color(rgb(color::text()))
                     .border_1()
@@ -381,7 +381,7 @@ const RENAME_W: f32 = layout::CELL_W - 4.;
 
 fn rename_at(area: Area, cell: Cell) -> (f32, f32) {
     let (x, y) = layout::origin(area, cell);
-    (x + (layout::CELL_W - RENAME_W) / 2., y + layout::ICON_TOP + layout::ICON + layout::LABEL_GAP - 2. - crate::bar::HEIGHT)
+    (x + (layout::CELL_W - RENAME_W) / 2., y + layout::ICON_TOP + layout::ICON + layout::LABEL_GAP - 2. - crate::bar::top_room())
 }
 
 pub struct Desk {
@@ -552,13 +552,13 @@ impl Desk {
     fn area_of(window: &Window, cx: &App) -> Area {
         let (width, height) = points(gpui::point(window.viewport_size().width, window.viewport_size().height));
         let dock = &cx.global::<Now>().0.read(cx).dock;
-        let room = if dock.on { crate::dock::reserved(dock) } else { 0. };
+        let room = crate::component_screen::reserved(cx).unwrap_or_else(|| if dock.on { crate::dock::reserved(dock) } else { 0. });
         let (left, right, bottom) = match dock.position {
             crate::settings::Position::Left => (room, 0., 0.),
             crate::settings::Position::Right => (0., room, 0.),
             crate::settings::Position::Bottom => (0., 0., room),
         };
-        Area { left: left + 8., top: crate::bar::HEIGHT + 6., right: width - right - 8., bottom: height - bottom - 6. }
+        Area { left: left + 8., top: crate::bar::top_room() + 6., right: width - right - 8., bottom: height - bottom - (crate::bar::HEIGHT - crate::bar::top_room()) - 6. }
     }
 
     /// Widgets are drawn above the icons on their own surface.
@@ -567,7 +567,7 @@ impl Desk {
         let (width, height) = points(gpui::point(window.viewport_size().width, window.viewport_size().height));
         let settings = cx.global::<Now>().0.read(cx);
         let dock = &settings.dock;
-        let room = if dock.on { crate::dock::reserved(dock) } else { 0. };
+        let room = crate::component_screen::reserved(cx).unwrap_or_else(|| if dock.on { crate::dock::reserved(dock) } else { 0. });
         let (left, wide, tall) = match dock.position {
             crate::settings::Position::Left => (room, width - room, height - crate::bar::HEIGHT),
             crate::settings::Position::Right => (0., width - room, height - crate::bar::HEIGHT),
@@ -582,7 +582,7 @@ impl Desk {
             .filter_map(|(at, item)| {
                 let (c, r, cw, ch) = item.rect((*at)?);
                 let (x, y) = w::origin((c, r));
-                let (x, y) = (x + pad + left, y + crate::bar::HEIGHT);
+                let (x, y) = (x + pad + left, y + crate::bar::top_room());
                 Some((x, y, x + w::span(cw), y + w::span(ch)))
             })
             .collect()
@@ -631,7 +631,7 @@ impl Desk {
         if let Some(lines) = self.lines.borrow().get(&key) {
             return lines.clone();
         }
-        let font = gpui::Font { family: "Geist".into(), weight: FontWeight::MEDIUM, ..gpui::font("Geist") };
+        let font = gpui::Font { weight: FontWeight::MEDIUM, ..gpui::font(crate::look::font()) };
         let measure = |t: &str| {
             let run = TextRun { len: t.len(), font: font.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
             f32::from(window.text_system().shape_line(SharedString::from(t.to_string()), px(text::META), &[run], None).width) / size
@@ -1292,8 +1292,8 @@ impl Render for Desk {
                 })
                 .external_drag_payload(|d: &Dragged, _, _| Some(ExternalDragPayload::Files(FileDragPaths::new(d.paths.iter().cloned()))))
                 .when(folder && !picked, |d| {
-                    d.drag_over::<Dragged>(|s, _, _, _| s.bg(rgba(0xffffff33)).rounded(px(crate::look::shape::CONTROL)))
-                        .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgba(0xffffff33)).rounded(px(crate::look::shape::CONTROL)))
+                    d.drag_over::<Dragged>(|s, _, _, _| s.bg(rgba(0xffffff33)).rounded(crate::look::round(crate::look::shape::CONTROL)))
+                        .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgba(0xffffff33)).rounded(crate::look::round(crate::look::shape::CONTROL)))
                         .on_drop(cx.listener(move |this, d: &Dragged, _, cx| {
                             cx.stop_propagation();
                             let paths = d.paths.iter().map(|(p, _)| p.clone()).collect();
@@ -1315,7 +1315,7 @@ impl Render for Desk {
                 .top(px(a.1.min(z.1)))
                 .w(px((a.0 - z.0).abs()))
                 .h(px((a.1 - z.1).abs()))
-                .rounded(px(3.))
+                .rounded(crate::look::round(3.))
                 // Not the accent colour: selecting isn't an "on" state.
                 .bg(rgba(0x7d828c4d))
                 .border_1()
@@ -1327,7 +1327,7 @@ impl Render for Desk {
             .top_0()
             .left_0()
             .size_full()
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| this.key(e, window, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| this.press_desktop(e, window, cx)))

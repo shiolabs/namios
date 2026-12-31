@@ -1,0 +1,171 @@
+A picture of one window, for previews of it.
+
+`PictureWindow { id, size, path }` draws a window alone, at most `size` pixels on its longest
+side, and writes it as a PNG. A screenshot goes in the clipboard and shows a notification; this
+doesn't. Components show it with window:<id> as an image (gui/desktop/component_values.rs).
+
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -140,6 +140,12 @@
+         Option<String>,
+     ),
+     #[knuffel(skip)]
++    PictureWindow {
++        id: u64,
++        size: u16,
++        path: String,
++    },
++    #[knuffel(skip)]
+     ScreenshotWindowById {
+         id: u64,
+         write_to_disk: bool,
+@@ -457,6 +463,9 @@
+                 show_pointer,
+                 path,
+             },
++            niri_ipc::Action::PictureWindow { id, size, path } => {
++                Self::PictureWindow { id, size, path }
++            }
+             niri_ipc::Action::ToggleKeyboardShortcutsInhibit {} => {
+                 Self::ToggleKeyboardShortcutsInhibit
+             }
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -287,6 +287,20 @@
+         #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set))]
+         path: Option<String>,
+     },
++    /// Write a picture of a window to a file, for a preview of it.
++    ///
++    /// Unlike a screenshot it doesn't go in the clipboard, and no notification is shown.
++    PictureWindow {
++        /// Id of the window.
++        #[cfg_attr(feature = "clap", arg(long))]
++        id: u64,
++        /// Its longest side at most, in pixels.
++        #[cfg_attr(feature = "clap", arg(long))]
++        size: u16,
++        /// Path of the PNG, absolute. The file is replaced at once.
++        #[cfg_attr(feature = "clap", arg(long))]
++        path: String,
++    },
+     /// Screenshot a window.
+     #[cfg_attr(feature = "clap", clap(about = "Screenshot the focused window"))]
+     ScreenshotWindow {
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -972,6 +972,20 @@
+                     });
+                 }
+             }
++            Action::PictureWindow { id, size, path } => {
++                let mut windows = self.niri.layout.windows();
++                let window = windows.find(|(_, m)| m.id().get() == id);
++                if let Some((Some(monitor), mapped)) = window {
++                    let output = monitor.output();
++                    self.backend.with_primary_renderer(|renderer| {
++                        if let Err(err) =
++                            self.niri.picture_window(renderer, output, mapped, size, path)
++                        {
++                            warn!("error taking a window's picture: {err:?}");
++                        }
++                    });
++                }
++            }
+             Action::ScreenshotWindowById {
+                 id,
+                 write_to_disk,
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -511,6 +511,12 @@
+         }
+     }
+ 
++    if let Action::PictureWindow { path, .. } = action {
++        if !Path::new(path).is_absolute() {
++            return Err(format!("path must be absolute: {path}"));
++        }
++    }
++
+     if let Action::LoadConfigFile { path: Some(path) } = action {
+         let p = Path::new(path);
+         if !p.is_file() {
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -5897,6 +5897,76 @@
+             .context("error saving screenshot")
+     }
+ 
++    /// The window alone, `side` pixels at most on its longest side, as a PNG at `path`: for
++    /// previews. Not in the clipboard, and without a notification.
++    pub fn picture_window(
++        &self,
++        renderer: &mut GlesRenderer,
++        output: &Output,
++        mapped: &Mapped,
++        side: u16,
++        path: String,
++    ) -> anyhow::Result<()> {
++        let _span = tracy_client::span!("Niri::picture_window");
++
++        let scale = Scale::from(output.current_scale().fractional_scale());
++        let mut elements: Vec<WindowScreenshotRenderElement<GlesRenderer>> = Vec::new();
++        let ctx = RenderCtx {
++            renderer,
++            target: RenderTarget::ScreenCapture,
++            xray: None,
++        };
++        mapped.render(
++            ctx,
++            mapped.window.geometry().loc.to_f64(),
++            scale,
++            1.,
++            XrayPos::default(),
++            &mut |elem| elements.push(elem.into()),
++        );
++
++        let geo = encompassing_geo(scale, elements.iter());
++        let longest = geo.size.w.max(geo.size.h);
++        anyhow::ensure!(longest > 0, "the window has nothing to show");
++        let smaller = (f64::from(side.max(1)) / f64::from(longest)).min(1.);
++        let size = Size::<i32, Physical>::from((
++            ((f64::from(geo.size.w) * smaller).round() as i32).max(1),
++            ((f64::from(geo.size.h) * smaller).round() as i32).max(1),
++        ));
++        let elements = elements.iter().rev().map(|elem| {
++            let elem = RelocateRenderElement::from_element(
++                elem,
++                geo.loc.upscale(-1),
++                Relocate::Relative,
++            );
++            RescaleRenderElement::from_element(elem, Point::from((0, 0)), smaller)
++        });
++        let pixels = render_to_vec(
++            renderer,
++            size,
++            scale,
++            Transform::Normal,
++            Fourcc::Abgr8888,
++            elements,
++        )?;
++
++        // Encoding is slow, so not here. Written beside it and moved over it, so whoever reads it
++        // never sees half of one.
++        thread::spawn(move || {
++            let mut buf = vec![];
++            let w = std::io::Cursor::new(&mut buf);
++            if let Err(err) = write_png_rgba8(w, size.w as u32, size.h as u32, &pixels) {
++                warn!("error encoding a window's picture: {err:?}");
++                return;
++            }
++            let new = format!("{path}.new");
++            if let Err(err) = std::fs::write(&new, buf).and_then(|()| std::fs::rename(&new, &path)) {
++                warn!("error writing a window's picture: {err:?}");
++            }
++        });
++        Ok(())
++    }
++
+     pub fn save_screenshot(
+         &self,
+         size: Size<i32, Physical>,

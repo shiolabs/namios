@@ -1,0 +1,124 @@
+from std import time
+from desktop import {
+	memory
+	processor
+	sound
+	workspaces
+}
+from ui import {
+	layout
+	shape
+}
+
+component "Side Rail" {
+	about "The time, the workspaces and what is in use, at the left in place of the bar."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		clock time.now
+		all workspaces.all
+		load processor.now
+		used memory.now
+		level sound.level
+	}
+	screen {
+		at left
+		x 12
+		layer top
+		reserve true
+		replaces bar
+		shape.box {
+			width 60
+			padding 10
+			gap 20
+			radius 30
+			align center
+			fill surface
+			shape.text "{clock}" {
+				size 12
+				weight semibold
+			}
+			shape.box {
+				align center
+				for w in all {
+					if w.shown {
+						shape.box {
+							height 32
+							width 24
+							align center
+							justify center
+							shape.box {
+								height 24
+								width 8
+								radius 4
+								fill text
+							}
+						}
+					}
+					else {
+						shape.box {
+							width 24
+							height 24
+							align center
+							justify center
+							about "Workspace {w.number}"
+							shape.box {
+								width 8
+								height 8
+								radius 4
+								fill muted
+							}
+							click {
+								workspaces.show w.id
+							}
+						}
+					}
+				}
+			}
+			shape.box {
+				align center
+				gap 10
+				layout.layers {
+					shape.ring load {
+						size 36
+						thickness 3
+						color text
+						ground line
+						about "Processor {load} %"
+					}
+					shape.icon "cpu" {
+						size 15
+					}
+				}
+				layout.layers {
+					shape.ring used {
+						size 36
+						thickness 3
+						color text
+						ground line
+						about "Memory {used} %"
+					}
+					shape.icon "memory" {
+						size 15
+					}
+				}
+				if level {
+					layout.layers {
+						shape.ring level {
+							size 36
+							thickness 3
+							color text
+							ground line
+							about "Sound {level} %"
+						}
+						shape.icon "volume" {
+							size 15
+						}
+					}
+				}
+			}
+		}
+	}
+}

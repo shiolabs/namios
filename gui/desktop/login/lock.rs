@@ -11,6 +11,7 @@ use gpui::{Context, Entity, Focusable, FontWeight, KeyDownEvent, MouseMoveEvent,
 
 use super::face::{self, Status, Tone};
 use super::pam::{self, Checked};
+use crate::component_view::ComponentView;
 use crate::input::TextInput;
 use crate::look::px;
 use crate::look::text;
@@ -46,6 +47,22 @@ pub fn run() {
     }
     super::application(|cx| {
         let lock = cx.new(Lock::new);
+        // (After the first frame: reading it holds up no lock.)
+        let with = lock.clone();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(Duration::from_millis(1)).await;
+            with.update(cx, |l, cx| {
+                l.component = super::lock_component::open(cx);
+                if let Some(c) = &l.component {
+                    cx.observe(c, |_, _, cx| cx.notify()).detach();
+                    super::lock_component::status(&l.status);
+                    super::lock_component::notes(&l.notes, &l.note_mode);
+                }
+                l.looked = true;
+                cx.notify();
+            });
+        })
+        .detach();
         let opening = lock.clone();
         cx.spawn(async move |cx| {
             let mut open: Vec<(gpui::DisplayId, gpui::WindowHandle<Screen>)> = Vec::new();
@@ -118,6 +135,9 @@ pub fn run() {
                     } else {
                         was
                     };
+                    if all || awake {
+                        super::lock_component::sound();
+                    }
                     (status, notes_due.then(|| notes_since(since)))
                 })
                 .await
@@ -125,10 +145,12 @@ pub fn run() {
                 let _ = watching.update(cx, |l, cx| {
                     if l.status != status {
                         l.status = status;
+                        super::lock_component::status(&l.status);
                         cx.notify();
                     }
                     if let Some(notes) = notes.filter(|n| *n != l.notes) {
                         l.notes = notes;
+                        super::lock_component::notes(&l.notes, &l.note_mode);
                         cx.notify();
                     }
                 });
@@ -141,9 +163,10 @@ pub fn run() {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    app: String,
-    summary: String,
-    body: String,
+    pub app: String,
+    pub summary: String,
+    pub body: String,
+    pub at: i64,
 }
 
 fn notes_file() -> Option<PathBuf> {
@@ -158,7 +181,7 @@ fn notes_since(since: i64) -> Vec<Note> {
         .into_iter()
         .flatten()
         .filter(|n| n["at"].as_i64().unwrap_or(0) >= since)
-        .map(|n| Note { app: n["app"].as_str().unwrap_or("").into(), summary: n["summary"].as_str().unwrap_or("").into(), body: n["body"].as_str().unwrap_or("").into() })
+        .map(|n| Note { app: n["app"].as_str().unwrap_or("").into(), summary: n["summary"].as_str().unwrap_or("").into(), body: n["body"].as_str().unwrap_or("").into(), at: n["at"].as_i64().unwrap_or(0) })
         .collect()
 }
 
@@ -170,6 +193,7 @@ pub struct Lock {
     wall: PathBuf,
     tone: Tone,
     still: bool,
+    hours: String,
     /// `NAMI_LOCK_NOTIFICATIONS`: "show", "app" (default) or "hide".
     note_mode: String,
     locked_at: i64,
@@ -189,7 +213,13 @@ pub struct Lock {
     typed_at: Instant,
     leaving: Option<Instant>,
     fields: Vec<Entity<TextInput>>,
+    /// Drawn in place of the clock and the notifications, while it stands.
+    component: Option<Entity<ComponentView>>,
+    looked: bool,
 }
+
+/// How long the wallpaper is alone for a component's first view, before namiOS's own clock.
+const WAIT: Duration = Duration::from_millis(1500);
 
 impl Lock {
     fn new(cx: &mut Context<Self>) -> Self {
@@ -278,6 +308,7 @@ impl Lock {
             wall,
             tone: Tone { light: env("NAMI_LOOK") == "light" },
             still: env("NAMI_STILL") == "1",
+            hours: env("NAMI_CLOCK"),
             note_mode: std::env::var("NAMI_LOCK_NOTIFICATIONS").ok().filter(|m| !m.is_empty()).unwrap_or_else(|| "app".into()),
             locked_at: env("NAMI_LOCKED_AT").parse().unwrap_or(0),
             notes: Vec::new(),
@@ -293,6 +324,8 @@ impl Lock {
             typed_at: Instant::now(),
             leaving: None,
             fields: Vec::new(),
+            component: None,
+            looked: false,
         }
     }
 
@@ -564,7 +597,7 @@ impl Render for Screen {
                         .w_full()
                         .px(px(14.))
                         .py(px(10.))
-                        .rounded(px(crate::look::shape::CARD))
+                        .rounded(crate::look::round(crate::look::shape::CARD))
                         .bg(tone.field())
                         .border_1()
                         .border_color(tone.line())
@@ -579,6 +612,18 @@ impl Render for Screen {
                 .when(more > 0, |d| d.child(div().w_full().text_center().text_size(px(text::META)).text_color(rgb(tone.muted())).child(format!("{more} more"))))
         });
 
+        // What a component draws, where its `screen` block says; else the clock, once it's known there's none.
+        let drawn = l.component.as_ref().filter(|c| c.read(cx).stands()).cloned();
+        let at = drawn.as_ref().and_then(|c| c.read(cx).program_at()).unwrap_or_default();
+        let coming = self.came.elapsed() < WAIT && (!l.looked || l.component.as_ref().is_some_and(|c| c.read(cx).loading()));
+        let place = |at: &str| {
+            let has = |side: &str| at.split('-').any(|w| w == side);
+            div().absolute().top_0().left_0().size_full().flex()
+                .map(|d| if has("left") { d.justify_start() } else if has("right") { d.justify_end() } else { d.justify_center() })
+                .map(|d| if has("top") { d.items_start() } else if has("bottom") { d.items_end() } else { d.items_center() })
+        };
+        let field_at = if at.password.is_empty() { "bottom" } else { &at.password };
+
         let lock = self.lock.clone();
         let lock_for_moves = self.lock.clone();
         let ui = div()
@@ -587,25 +632,24 @@ impl Render for Screen {
             .left_0()
             .size_full()
             .opacity(1. - went)
-            .child(
-                div()
-                    .absolute()
-                    .top(px((height * 0.08).round()))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(face::clock(tone))
-                    .when_some(notes, |d, notes| d.child(div().h(px(28.))).child(notes)),
-            )
-            .when(self.asks || focused, |d| {
+            .when(drawn.is_none() && !coming, |d| {
                 d.child(
                     div()
                         .absolute()
+                        .top(px((height * 0.08).round()))
                         .left_0()
                         .right_0()
-                        .bottom(px((height * 0.1).round()))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(face::clock(tone, &l.hours))
+                        .when_some(notes, |d, notes| d.child(div().h(px(28.))).child(notes)),
+                )
+            })
+            .when_some(drawn, |d, c| d.child(place(&at.at).child(div().relative().flex_none().left(px(at.x as f32)).top(px(at.y as f32)).text_size(px(text::BODY)).child(c))))
+            .when(self.asks || focused, |d| {
+                d.child(
+                    place(field_at).px(px((height * 0.1).round())).py(px((height * 0.1).round())).child(div()
                         .flex()
                         .flex_col()
                         .items_center()
@@ -615,7 +659,7 @@ impl Render for Screen {
                         .child(div().h(px(14.)))
                         .child(div().opacity(field).child(pill))
                         .child(div().h(px(12.)))
-                        .child(face::under(&said, l.failed, hint, tone)),
+                        .child(face::under(&said, l.failed, hint, tone))),
                 )
             })
             .child(face::corner(&l.status, tone, |_, _| crate::niri::next_layout()));
@@ -624,7 +668,7 @@ impl Render for Screen {
             .id("lock")
             .size_full()
             .relative()
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .text_color(rgb(tone.text()))
             .bg(rgb(face::SLATE))
             .on_key_down(cx.listener(Self::key))

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::setup;
 use crate::look::{Stop, px, text};
-use crate::ui::color;
+use crate::ui::{self, color};
 use crate::Shell;
 
 /// -1 (left) to 1 (right).
@@ -36,7 +36,7 @@ fn set_balance(value: f32) {
 }
 
 fn at(bounds: Bounds<Pixels>, x: Pixels) -> f32 {
-    let b = (((x - bounds.left()) / bounds.size.width).clamp(0., 1.) * 2. - 1.) as f32;
+    let b = ui::percent_in(bounds, x, 0.) as f32 / 50. - 1.;
     if b.abs() < 0.06 { 0. } else { (b * 100.).round() / 100. }
 }
 
@@ -65,16 +65,19 @@ pub fn balance_control(g: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             keep(this, cx);
             cx.stop_propagation();
         }))
-        .w(px(200.))
-        .h(px(22.))
+        // (As long as the volume's line over it.)
+        .w(px(ui::TRACK_LONG - ui::GLYPH_ROOM))
+        .h(px(ui::TRACK))
         .relative()
-        .flex()
-        .items_center()
         .cursor_pointer()
+        .touch_drags()
         // A position, not an amount, so no fill.
-        .child(div().w_full().h(px(4.)).rounded_full().bg(color::level_track()))
-        .child(div().absolute().left(relative(0.5)).top(px(5.)).ml(px(-1.)).w(px(2.)).h(px(12.)).rounded_full().bg(color::switch_off()))
-        .child(div().absolute().top(px(1.)).left(relative(where_)).ml(px(-10.)).size(px(20.)).rounded_full().bg(rgb(color::level_knob())).shadow(crate::look::knob_shadow()))
+        .child(ui::slider_line(0., color::accent_fill()).left_0().right_0())
+        .child(
+            div().absolute().top_0().h_full().left(px(ui::KNOB / 2.)).right(px(ui::KNOB / 2.))
+                .child(div().absolute().top_0().left(relative(0.5)).child(ui::level_mark(0.)))
+                .child(div().absolute().top_0().left(relative(where_)).child(ui::slider_knob(0.))),
+        )
         .child(canvas(|_, _, _| {}, move |bounds, _, window, _| {
             let down = shell.clone();
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
@@ -117,7 +120,7 @@ pub fn level_meter(g: &Shell) -> AnyElement {
     div()
         .flex()
         .gap(px(3.))
-        .children((0..steps).map(|i| div().w(px(9.)).h(px(12.)).rounded(px(2.)).bg(if i < lit { rgb(if i >= steps - 2 { color::deep() } else { color::accent_fill() }) } else { color::level_track() })))
+        .children((0..steps).map(|i| div().w(px(9.)).h(px(12.)).rounded(crate::look::round(2.)).bg(if i < lit { rgb(if i >= steps - 2 { color::deep() } else { color::accent_fill() }) } else { color::level_track() })))
         .into_any_element()
 }
 

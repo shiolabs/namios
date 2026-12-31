@@ -24,6 +24,10 @@ use crate::settings_index::{ACCENTS, GLASS, GLASS_IN_APPS};
 
 /// Battery & Power is "Power" without a battery.
 pub fn label_of(part: Part) -> &'static str {
+    // What's left of it with another package's shell.
+    if part == Part::Dock && crate::namios::shared::roles::others_shell().is_some() {
+        return "Windows";
+    }
     if part == Part::Power && !has_battery() {
         return "Power";
     }
@@ -32,6 +36,8 @@ pub fn label_of(part: Part) -> &'static str {
 
 /// A word from Settings, or kelvin from Control Center's slider.
 const WARMTH: &[&str] = &["namios", "night", "warmth"];
+
+const EFFECT: &[&str] = &["namios", "appearance", "wallpaper-effect"];
 
 fn warmth_word(said: &str) -> &str {
     match said.parse::<u32>() {
@@ -288,7 +294,7 @@ fn airpods_header(p: &crate::pods::Pods) -> Div {
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(div().text_size(px(text::DIALOG)).font_weight(FontWeight::BOLD).child(p.name.clone()))
+                .child(div().text_size(px(text::DIALOG)).font_family(crate::look::headings()).font_weight(FontWeight::BOLD).child(p.name.clone()))
                 .child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(if p.connected { kind.name.to_string() } else { format!("{} · Not Connected", kind.name) })),
         )
 }
@@ -426,6 +432,11 @@ fn control(g: &Shell, s: &'static Setting, cx: &mut Context<Shell>) -> AnyElemen
             let current = if s.path == GLASS { crate::look::Glass::chosen(now.as_str(), at(&g.user, &["namios", "appearance", "blur"]).as_str()).word().to_string() } else { current };
             let current = if s.path == WARMTH { warmth_word(&current).to_string() } else { current };
             let current = if s.path == DOCK_SIZE { dock_size_word(&current).to_string() } else { current };
+            if s.path == EFFECT {
+                let wall = overview_wallpaper();
+                let picture = |value: &str| g.os.settings.previews.get(&crate::wall::with_effect(&wall, Some(value))).cloned();
+                return super::choice_art::pictured(&name, s.label, choices, &current, picture, move |this, value, cx| set(this, s, json!(value), cx), cx).into_any_element();
+            }
             if let Some(art) = super::choice_art::art_for(s.path) {
                 return super::choice_art::tiles(&name, s.label, art, choices, &current, move |this, value, cx| set(this, s, json!(value), cx), cx).into_any_element();
             }
@@ -480,24 +491,25 @@ fn control(g: &Shell, s: &'static Setting, cx: &mut Context<Shell>) -> AnyElemen
 
 /// The knob is square: its centre travels from half a knob in to half a knob short of the end.
 fn stop_at(bounds: Bounds<Pixels>, x: Pixels, n: usize) -> usize {
-    let (left, width, knob) = (f32::from(bounds.left()), f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let (left, width, knob) = (f32::from(bounds.left()), f32::from(bounds.size.width), f32::from(px(crate::ui::KNOB)));
     let along = ((f32::from(x) - left - knob / 2.) / (width - knob).max(1.)).clamp(0., 1.);
     (along * (n - 1) as f32).round() as usize
 }
 
 /// Click, drag and arrow keys snap to stops.
 fn stops_slider(g: &Shell, s: &'static Setting, name: &str, stops: &'static [&'static str], current: &str, (low, high): (&'static str, &'static str), cx: &mut Context<Shell>) -> AnyElement {
-    use crate::ui::{TRACK, TRACK_LONG};
+    use crate::ui::{KNOB, LINE, TRACK, TRACK_LONG};
     let n = stops.len();
     let at_now = stops.iter().position(|v| *v == current).unwrap_or(n / 2);
-    let travel = TRACK_LONG - TRACK;
-    let knob = TRACK / 2. + at_now as f32 / (n - 1) as f32 * travel;
+    let travel = TRACK_LONG - KNOB;
+    let knob = KNOB / 2. + at_now as f32 / (n - 1) as f32 * travel;
     let shell = cx.entity();
     let sliding = format!("stops-{name}");
     let dimmed = dimmed(&g.user, s);
-    let dots = (0..n).map(|i| {
-        let x = TRACK / 2. + i as f32 / (n - 1) as f32 * travel;
-        div().absolute().top(px(TRACK / 2. - 2.)).left(px(x - 2.)).size(px(4.)).rounded_full().bg(crate::ui::ink(if i <= at_now { 0 } else { 70 }))
+    // The stops ahead are marked on the line.
+    let dots = (at_now + 1..n).map(|i| {
+        let x = KNOB / 2. + i as f32 / (n - 1) as f32 * travel;
+        div().absolute().top(px((TRACK - LINE) / 2.)).left(px(x - LINE / 2.)).size(px(LINE)).rounded_full().bg(gpui::rgba(0x8080_80a0))
     });
     let bar = div()
         .id(ElementId::Name(sliding.clone().into()))
@@ -507,6 +519,7 @@ fn stops_slider(g: &Shell, s: &'static Setting, name: &str, stops: &'static [&'s
         .h(px(TRACK))
         .rounded_full()
         .cursor_pointer()
+        .touch_drags()
         .role(gpui::Role::Slider)
         .aria_label(s.label)
         .aria_numeric_value(at_now as f64)
@@ -522,9 +535,9 @@ fn stops_slider(g: &Shell, s: &'static Setting, name: &str, stops: &'static [&'s
             }
             cx.stop_propagation();
         }))
-        .child(div().absolute().top_0().left_0().size_full().rounded_full().overflow_hidden().bg(color::level_track()).child(div().h_full().w(px(knob + TRACK / 2.)).rounded_full().bg(rgb(color::accent_fill()))))
+        .child(crate::ui::slider_line(knob, color::accent_fill()).left_0().right_0())
         .children(dots)
-        .child(div().absolute().top_0().left(px(knob - TRACK / 2.)).size(px(TRACK)).rounded_full().bg(rgb(color::level_knob())).shadow(crate::look::knob_shadow()))
+        .child(crate::ui::slider_knob(knob))
         .child(canvas(|_, _, _| {}, move |bounds, _, window, _| {
             let (down, held) = (shell.clone(), sliding.clone());
             window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
@@ -601,7 +614,7 @@ pub enum Group {
 fn group_of(part: Part) -> Group {
     match part {
         Part::Network | Part::Bluetooth | Part::Phone | Part::Displays | Part::Sound | Part::Power | Part::Keyboard | Part::Printers => Group::Devices,
-        Part::Appearance | Part::Notifications | Part::Dock | Part::MenuBar | Part::Plugins | Part::Accessibility => Group::Desktop,
+        Part::Appearance | Part::Notifications | Part::Dock | Part::MenuBar | Part::Components | Part::Accessibility => Group::Desktop,
         Part::Computer | Part::Privacy | Part::Accounts => Group::Computer,
         Part::DateTime | Part::Storage | Part::Startup | Part::DefaultApps | Part::Sharing => Group::General,
         Part::Terminal => Group::Developer,
@@ -643,6 +656,7 @@ pub fn under(g: &Shell, cx: &gpui::App) -> Option<Back> {
         Page::Os(OsPage::Settings) if g.os.settings.search.read(cx).content.is_empty() => match group_of(g.os.settings_part) {
             Group::General => Some(Back::Part(Part::Computer)),
             Group::Keyboard => Some(Back::Part(Part::Keyboard)),
+            _ if g.os.settings_part == Part::Components && g.os.component.is_none() && g.os.gallery.about.is_some() => Some(Back::Part(Part::Components)),
             _ => None,
         },
         _ => None,
@@ -680,13 +694,47 @@ pub fn parts_in(_g: &Shell, group: Group) -> Vec<Part> {
 }
 
 pub fn parts_of(group: Group, desktop: bool) -> Vec<Part> {
-    PARTS.iter().filter(|(part, _, _, of_desktop)| (!of_desktop || desktop) && group_of(*part) == group).map(|p| p.0).collect()
+    parts_with(group, desktop, crate::namios::shared::roles::others_shell().is_some())
+}
+
+/// `others`: the shell is another package's, and so are the pages of what it draws.
+fn parts_with(group: Group, desktop: bool, others: bool) -> Vec<Part> {
+    PARTS.iter().filter(|(part, _, _, of_desktop)| (!of_desktop || desktop || others && of_any_desktop(*part)) && group_of(*part) == group && !(others && of_our_shell(*part))).map(|p| p.0).collect()
+}
+
+/// Pages about the computer's hardware, by system services: they work in any desktop on namiOS.
+fn of_any_desktop(part: Part) -> bool {
+    matches!(part, Part::Network | Part::Bluetooth | Part::Sound | Part::Printers)
+}
+
+/// Pages that set up namiOS's own shell and nothing else.
+fn of_our_shell(part: Part) -> bool {
+    matches!(part, Part::MenuBar | Part::Components | Part::Notifications | Part::Phone)
+}
+
+/// A setting only namiOS's own shell reads. The rest are niri's, the apps' and the computer's.
+fn shells_own(s: &Setting) -> bool {
+    of_our_shell(s.part)
+        || s.path == crate::settings_index::GLASS
+        || s.path == crate::settings_index::ACCENTS
+        || matches!(s.path, ["namios", "dock" | "desktop" | "hot-corners" | "bar" | "launcher" | "notifications" | "clipboard" | "weather" | "airpods" | "screenshots", ..])
+        || matches!(s.path, ["namios", "appearance", "lens" | "wallpaper-effect"] | ["namios", "sound", "effects" | "play-effects" | "volume-feedback"])
+}
+
+/// What search finds on a page that stays, but only our shell has.
+fn of_our_shell_too(label: &str) -> bool {
+    matches!(label, "Wallpaper" | "Desktop widgets" | "Add widgets" | "World clocks" | "Menu bar clock")
+}
+
+/// Which package has the settings that aren't here.
+fn others_shell_line(package: &str) -> Div {
+    crate::look::footnote(format!("The bar, launcher and wallpaper are provided by the package {package}."))
 }
 
 pub fn part_row(g: &Shell, part: Part, cx: &mut Context<Shell>) -> Stateful<Div> {
     let here = g.page == Page::Os(OsPage::Settings) && g.os.settings.search.read(cx).content.is_empty();
     let (label, icon) = (label_of(part), PARTS.iter().find(|p| p.0 == part).map_or("settings", |p| p.2));
-    let on = (here && g.os.settings_part == part && g.os.plugin.is_none() && under(g, cx).is_none()) || under(g, cx).is_some_and(|b| b.line() == part);
+    let on = (here && g.os.settings_part == part && g.os.component.is_none() && under(g, cx).is_none()) || under(g, cx).is_some_and(|b| b.line() == part);
     let waiting = if part == Part::Computer { g.updates.count() } else { 0 };
     let value = side_value(g, part).filter(|v| fits_beside(label, v));
     crate::ui::side_row(ElementId::Name(format!("part-{label}").into()), on)
@@ -737,11 +785,15 @@ fn side_value(g: &Shell, part: Part) -> Option<String> {
 
 /// Terminal only in Developer mode, as in the sidebar.
 fn shown(g: &Shell, part: Part, desktop: bool) -> bool {
-    (g.dev.on || part != Part::Terminal) && (!desktop || setup::windows_switch().is_some())
+    if crate::namios::shared::roles::others_shell().is_some() && of_our_shell(part) {
+        return false;
+    }
+    let anywhere = of_any_desktop(part) && crate::namios::shared::roles::others_shell().is_some();
+    (g.dev.on || part != Part::Terminal) && (!desktop || anywhere || setup::windows_switch().is_some())
 }
 
 pub fn go(g: &mut Shell, part: Part, cx: &mut Context<Shell>) {
-    super::plugin::leave(g, cx);
+    super::component::leave(g, cx);
     g.os.settings_part = part;
     g.os.settings.search.update(cx, |s, cx| s.set(cx, ""));
     g.os.settings.asking = None;
@@ -828,7 +880,11 @@ pub(crate) const PREVIEW: (u32, u32) = (256, 144);
 
 /// Cached ones all at once so they appear together; the rest four at a time (~200 ms, ~100 MB each).
 fn previews(g: &Shell, cx: &mut Context<Shell>) {
-    let missing: Vec<String> = g.os.settings.live.walls.iter().filter(|w| !g.os.settings.previews.contains_key(*w)).cloned().collect();
+    // And the chosen one's in each effect.
+    let chosen = overview_wallpaper();
+    let effects = crate::wall::EFFECTS.iter().map(|e| crate::wall::with_effect(&chosen, Some(e)));
+    let all: Vec<String> = g.os.settings.live.walls.iter().cloned().chain(std::iter::once(chosen.clone())).chain(effects).collect();
+    let missing: Vec<String> = all.iter().filter(|w| !g.os.settings.previews.contains_key(*w)).cloned().collect();
     if missing.is_empty() {
         return;
     }
@@ -871,14 +927,30 @@ fn previews(g: &Shell, cx: &mut Context<Shell>) {
     .detach();
 }
 
-type Previews = Vec<(std::sync::Arc<gpui::RenderImage>, String)>;
+/// With whether they were read as a dark desktop's: some wallpapers are two pictures.
+type Previews = (bool, Vec<(std::sync::Arc<gpui::RenderImage>, String)>);
 
 /// Loaded at startup; only reads cached ones, generates none.
 static PREVIEWS: crate::early::Early<Previews> = crate::early::Early::new();
 static FIRST: crate::early::Early<(Part, Live)> = crate::early::Early::new();
 
+fn is_dark() -> bool {
+    color::DARK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Those read before the look was known, or for the other look, are read again.
+fn previews_follow_look(g: &mut Shell, cx: &mut Context<Shell>) {
+    let dark = is_dark();
+    if g.os.settings.previews_dark.replace(dark).is_none_or(|was| was == dark) {
+        return;
+    }
+    let one = |w: &str| { let w = crate::wall::plain(w).0; crate::wall::shown_for(w, true) == crate::wall::shown_for(w, false) };
+    g.os.settings.previews.retain(|w, _| one(w));
+    previews(g, cx);
+}
+
 fn previews_kept() -> Previews {
-    crate::page_times::took("previews early", || wallpapers(&chosen_wall()).into_iter().filter(|w| crate::wall::preview_kept(std::path::Path::new(w), PREVIEW.0, PREVIEW.1)).filter_map(|w| Some((crate::wall::preview(std::path::Path::new(&w), PREVIEW.0, PREVIEW.1)?, w))).collect())
+    (is_dark(), crate::page_times::took("previews early", || wallpapers(&chosen_wall()).into_iter().filter(|w| crate::wall::preview_kept(std::path::Path::new(w), PREVIEW.0, PREVIEW.1)).filter_map(|w| Some((crate::wall::preview(std::path::Path::new(&w), PREVIEW.0, PREVIEW.1)?, w))).collect()))
 }
 
 /// `asked` is the startup page (`--page`, or the desktop's request).
@@ -905,7 +977,8 @@ pub fn first_look(g: &mut Shell, cx: &mut Context<Shell>) {
     }
 }
 
-fn kept_previews(g: &mut Shell, kept: Previews) {
+fn kept_previews(g: &mut Shell, (dark, kept): Previews) {
+    g.os.settings.previews_dark.get_or_insert(dark);
     for (picture, wall) in kept {
         g.os.settings.previews.entry(wall).or_insert(picture);
     }
@@ -974,7 +1047,7 @@ fn choose_theme(cx: &mut Context<Shell>) {
 }
 
 pub fn refresh(g: &Shell) -> Option<Part> {
-    (g.page == Page::Os(OsPage::Settings) && matches!(g.os.settings_part, Part::Network | Part::Bluetooth | Part::Phone | Part::Power | Part::Privacy | Part::Sound | Part::Displays | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts | Part::Printers | Part::Startup | Part::DefaultApps | Part::Keyboard | Part::Plugins)).then_some(g.os.settings_part)
+    (g.page == Page::Os(OsPage::Settings) && matches!(g.os.settings_part, Part::Network | Part::Bluetooth | Part::Phone | Part::Power | Part::Privacy | Part::Sound | Part::Displays | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts | Part::Printers | Part::Startup | Part::DefaultApps | Part::Keyboard | Part::Components)).then_some(g.os.settings_part)
 }
 
 /// Used by tests/vm-quick.sh via `nami-gui-status`.
@@ -1055,8 +1128,8 @@ pub fn page_named(name: &str) -> Option<Page> {
 /// Unknown names open the first category; store mode has no Settings pages, so Discover.
 pub fn go_asked(g: &mut Shell, name: &str, cx: &mut Context<Shell>) {
     // From the launcher ("search:dock:Show Dock"): search too, so the row is shown.
-    if let Some(id) = name.strip_prefix("plugin:").filter(|_| !super::store_mode()) {
-        return super::plugin::open(g, id, cx);
+    if let Some(id) = name.strip_prefix("component:").or_else(|| name.strip_prefix("plugin:")).filter(|_| !super::store_mode()) {
+        return super::component::open(g, id, cx);
     }
     if let Some((part, words)) = name.strip_prefix("search:").and_then(|r| r.split_once(':'))
         && !super::store_mode()
@@ -1138,8 +1211,11 @@ pub struct Live {
     nearby: super::nearby::Listed,
     airpods: Vec<crate::pods::Pods>,
     all_apps: Vec<(String, String)>,
-    themes: Vec<crate::themes::Theme>,
-    pub plugins: Vec<crate::plugin_files::Plugin>,
+    /// By desktop id.
+    app_icons: std::collections::HashMap<String, std::path::PathBuf>,
+    pub themes: Vec<crate::themes::Theme>,
+    pub designs: Vec<crate::designs::Design>,
+    pub components: Vec<crate::component_files::Component>,
     /// (name, description); None if printing isn't installed.
     printers: Option<Vec<(String, String)>>,
     layout_names: Vec<(String, String)>,
@@ -1446,7 +1522,7 @@ fn nudge(g: &mut Shell, target: &str, by: i32, cx: &mut Context<Shell>) {
 }
 
 fn slide_to(g: &mut Shell, target: &str, bounds: Bounds<Pixels>, x: Pixels, cx: &mut Context<Shell>) {
-    let percent = crate::sound::percent_along(crate::ui::percent_in(bounds, x) as f32, most_of(target));
+    let percent = crate::sound::percent_along(crate::ui::percent_in(bounds, x, crate::ui::GLYPH_ROOM) as f32, most_of(target));
     show_level(g, target, |p, m| (*p, *m) = (percent, false));
     set_level(target, percent);
     cx.notify();
@@ -1457,11 +1533,11 @@ fn level_control(target: &str, icon: (&'static str, &'static str), percent: u32,
     use crate::ui::{GLYPH_ROOM, TRACK};
     let most = most_of(target);
     let shown = if muted { 0. } else { crate::sound::along(percent, most) };
-    let mark = (most > 100).then(|| crate::ui::knob_at(100. * 100. / most as f32)).filter(|m| (m - crate::ui::knob_at(shown)).abs() > TRACK / 2. + 2.);
+    let mark = (most > 100).then(|| crate::ui::knob_at(100. * 100. / most as f32, GLYPH_ROOM)).filter(|m| (m - crate::ui::knob_at(shown, GLYPH_ROOM)).abs() > crate::ui::KNOB / 2. + 2.);
     let shell = cx.entity();
     let (hooked, mute) = (target.to_string(), target.to_string());
     let (left, right) = (target.to_string(), target.to_string());
-    let bar = crate::ui::level(ElementId::Name(format!("level-{target}").into()), shown)
+    let bar = crate::ui::level(ElementId::Name(format!("level-{target}").into()), shown, GLYPH_ROOM)
         .stop(cx)
         .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
             let by = match e.keystroke.key.as_str() {
@@ -1518,7 +1594,7 @@ fn level_control(target: &str, icon: (&'static str, &'static str), percent: u32,
             std::thread::spawn(move || run("wpctl", &["set-mute", &target, "toggle"]));
             cx.notify();
         }))
-        .child(glyph(if muted || percent == 0 { icon.1 } else { icon.0 }, 14., color::on_accent()));
+        .child(glyph(if muted || percent == 0 { icon.1 } else { icon.0 }, 14., color::muted()));
     div()
         .flex()
         .items_center()
@@ -1627,6 +1703,7 @@ fn waiting(g: &Shell, s: &Setting) -> bool {
 fn applies(s: &Setting) -> bool {
     (has_battery() || !(matches!(s.card, "On Battery" | "Lid" | "Low Battery") || s.label == "Battery percentage" || (s.card == "Live Updates" && s.label == "Charging")))
         && (!s.card.starts_with("Trackpad") || has_trackpad())
+        && !(crate::namios::shared::roles::others_shell().is_some() && shells_own(s))
 }
 
 use crate::wifi::fields;
@@ -1802,15 +1879,36 @@ fn entries_for(mime: &str) -> Vec<(String, String)> {
 
 struct Entry {
     id: String,
+    icon: Option<String>,
     name: Option<String>,
     mimes: Option<String>,
     hidden: bool,
 }
 
-/// For duplicate ids, the first in search order wins.
-fn desktop_entries() -> Vec<Entry> {
+/// An app's second, hidden entry (com.google.Chrome beside google-chrome) as the one that's listed.
+fn listed_as(all: &[Entry], can: &[(String, String)], id: String) -> String {
+    if can.iter().any(|c| c.0 == id) {
+        return id;
+    }
+    let name = all.iter().find(|e| e.id == id).and_then(|e| e.name.as_ref());
+    can.iter().find(|c| Some(&c.1) == name).map_or(id, |c| c.0.clone())
+}
+
+/// By desktop id, for those of `all` that have one.
+fn icons_of(all: &[Entry]) -> std::collections::HashMap<String, std::path::PathBuf> {
+    let dirs = data_dirs();
+    all.iter().filter(|e| !e.hidden).filter_map(|e| Some((e.id.clone(), crate::app_icon::of(&dirs, e.icon.as_deref()?)?))).collect()
+}
+
+fn data_dirs() -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> = std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/share")).into_iter().collect();
     dirs.extend(std::env::var("XDG_DATA_DIRS").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(std::path::PathBuf::from));
+    dirs
+}
+
+/// For duplicate ids, the first in search order wins.
+fn desktop_entries() -> Vec<Entry> {
+    let dirs = data_dirs();
     let mut found: Vec<Entry> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for dir in dirs {
@@ -1826,7 +1924,7 @@ fn desktop_entries() -> Vec<Entry> {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            found.push(Entry { id, name: field("Name"), mimes: field("MimeType"), hidden: field("NoDisplay").as_deref() == Some("true") });
+            found.push(Entry { id, icon: field("Icon"), name: field("Name"), mimes: field("MimeType"), hidden: field("NoDisplay").as_deref() == Some("true") });
         }
     }
     found
@@ -1881,8 +1979,10 @@ impl Live {
             Part::Appearance => {
                 live.walls = wallpapers(&chosen_wall());
                 live.themes = crate::themes::all();
+                live.designs = crate::designs::all();
+                live.components = crate::component_files::all();
             }
-            Part::Plugins => live.plugins = crate::plugin_files::all(),
+            Part::Components => live.components = crate::component_files::all(),
             Part::Power => {
                 let limit = std::thread::spawn(|| run("/etc/namios/cpu-limit", &["status"]).trim().parse().ok());
                 live.battery_now = now_battery();
@@ -1956,7 +2056,10 @@ impl Live {
                     live.nearby = super::nearby::arrange(near, &paired_models);
                 }
             }
-            Part::Startup => live.all_apps = entries_for(""),
+            Part::Startup => {
+                let all = desktop_entries();
+                (live.all_apps, live.app_icons) = (entries_in(&all, ""), icons_of(&all));
+            }
             Part::Shortcuts => live.binds = crate::shortcuts::bound(),
             Part::Keyboard => {
                 live.layout_names = super::settings::keyboards_and_variants();
@@ -1970,13 +2073,18 @@ impl Live {
             Part::DefaultApps => {
                 // xdg-mime takes ~100 ms, over a second for a type no app opens, so those are skipped.
                 let all = desktop_entries();
+                live.app_icons = icons_of(&all);
                 live.apps = std::thread::scope(|s| {
                     let asked: Vec<_> = KINDS.iter().map(|(key, label, mime)| {
                         let can = entries_in(&all, mime);
                         let now = (!can.is_empty()).then(|| s.spawn(move || run("xdg-mime", &["query", "default", mime]).trim().to_string()));
                         (*key, *label, can, now)
                     }).collect();
-                    asked.into_iter().map(|(key, label, can, now)| (key, label, can, now.and_then(|n| n.join().ok()).unwrap_or_default())).collect()
+                    asked.into_iter().map(|(key, label, can, now)| {
+                        let now = now.and_then(|n| n.join().ok()).unwrap_or_default();
+                        let now = listed_as(&all, &can, now);
+                        (key, label, can, now)
+                    }).collect()
                 });
             }
             _ => {}
@@ -2004,6 +2112,9 @@ fn plain_rows_led(g: &Shell, part: Part, mut lead: Option<(&str, &str, &str, Any
         }
     }
     cards.into_iter().map(|title| {
+        if title == "Hot Corners" {
+            return card(title, vec![hot_corners(g, cx)]);
+        }
         let list: Vec<&'static Setting> = SETTINGS.iter().filter(|s| s.part == part && s.card == title && applies(s) && !waiting(g, s)).collect();
         let n = list.len();
         let after = title == "Sound Effects";
@@ -2015,20 +2126,51 @@ fn plain_rows_led(g: &Shell, part: Part, mut lead: Option<(&str, &str, &str, Any
     }).collect()
 }
 
+fn app_row(icon: AnyElement, name: &str, control: AnyElement, last: bool) -> Div {
+    crate::look::group_row(last)
+        .child(div().flex().items_center().gap(px(10.)).flex_1().min_w_0().child(icon).child(div().flex_1().min_w_0().text_size(px(text::BODY)).child(crate::tip::cut(name.to_string()))))
+        .child(div().flex_none().child(control))
+}
+
+/// A screen, with what each corner does beside it.
+fn hot_corners(g: &Shell, cx: &mut Context<Shell>) -> Div {
+    let mut corner = |word: &str| SETTINGS.iter().find(|s| s.path == ["namios", "hot-corners", word]).map(|s| control(g, s, cx));
+    let [tl, tr, bl, br] = ["top-left", "top-right", "bottom-left", "bottom-right"].map(&mut corner);
+    let used = |word: &str| at(&g.user, &["namios", "hot-corners", word]).as_str().is_some_and(|v| v != "off");
+    let wall = g.os.settings.previews.get(&overview_wallpaper()).cloned();
+    let side = |top: Option<AnyElement>, bottom: Option<AnyElement>, right: bool| {
+        div().flex_1().min_w_0().h(px(124.)).flex().flex_col().justify_between().when(right, |d| d.items_start()).when(!right, |d| d.items_end()).children(top).children(bottom)
+    };
+    let screen = super::choice_art::corners(wall, [used("top-left"), used("top-right"), used("bottom-left"), used("bottom-right")]);
+    div().flex().items_center().gap(px(14.)).p(px(crate::look::shape::MODULE_INSET)).py(px(16.)).child(side(tl, bl, false)).child(screen).child(side(tr, br, true))
+}
+
 fn section(title: &'static str) -> Div {
     div().pt(px(8.)).px(px(crate::look::shape::MODULE_INSET)).type_size(text::SECTION).font_weight(FontWeight::SEMIBOLD).child(title)
 }
 
 fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
     let part = g.os.settings_part;
-    if let Some(view) = g.os.plugin.clone().filter(|_| part == Part::Plugins) {
+    if let Some(view) = g.os.component.clone().filter(|_| part == Part::Components) {
         return div().child(view);
     }
     let body = div().flex().flex_col().gap(px(18.));
+    let others = crate::namios::shared::roles::others_shell();
+    // Asked for by name, as `nami desktop settings dock` does.
+    if let Some(package) = others.filter(|_| of_our_shell(part)) {
+        return body.child(others_shell_line(package));
+    }
     // Until read, show Loading rather than "none".
-    let reads = matches!(part, Part::Appearance | Part::Network | Part::Bluetooth | Part::Phone | Part::Sound | Part::Power | Part::Privacy | Part::Displays | Part::Startup | Part::DefaultApps | Part::Printers | Part::Plugins | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts);
+    let reads = matches!(part, Part::Appearance | Part::Network | Part::Bluetooth | Part::Phone | Part::Sound | Part::Power | Part::Privacy | Part::Displays | Part::Startup | Part::DefaultApps | Part::Printers | Part::Components | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts);
     if reads && !g.os.settings.live.loaded {
         return body.child(crate::motion::looking("looking", "Loading…"));
+    }
+    if part == Part::Components {
+        super::component_gallery::prepare(g, cx);
+    }
+    if part == Part::Appearance && others.is_none() {
+        previews_follow_look(g, cx);
+        super::studio::prepare(g, cx);
     }
     match part {
         Part::Terminal => body.child(setup::terminal(g, cx)),
@@ -2054,18 +2196,21 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                     .aria_label(format!("Wallpaper: {name}"))
                     .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                     .stop(cx).on_click(cx.listener(move |this, _, _, cx| setup::set_now(this, json!(["namios", "appearance", "wallpaper"]), json!(value.clone()), cx)))
-                    .child(super::choice_art::ringed(on, div().w(px(136.)).h(px(85.)).rounded(px(crate::look::shape::ROW)).bg(color::push()).when_some(preview, |d, picture| d.child(gpui::img(picture).size_full().rounded(px(crate::look::shape::ROW)).object_fit(gpui::ObjectFit::Cover)))))
+                    .child(super::choice_art::ringed(on, div().w(px(136.)).h(px(85.)).rounded(crate::look::round(crate::look::shape::ROW)).bg(color::push()).when_some(preview, |d, picture| d.child(gpui::img(picture).size_full().rounded(crate::look::round(crate::look::shape::ROW)).object_fit(gpui::ObjectFit::Cover)))))
                     .child(super::choice_art::caption(name, on))
             });
             let more = pill("wall-choose".into(), "Choose Picture…", false).stop(cx).on_click(cx.listener(|_, _, _, cx| choose_wallpaper(cx)));
             let mut walls = vec![div().flex().flex_col().gap(px(10.)).p(px(crate::look::shape::MODULE_INSET)).child(div().flex().flex_wrap().gap(px(12.)).children(tiles)).child(div().flex().child(more)).border_b_1().border_color(color::hairline())];
-            walls.extend(SETTINGS.iter().filter(|s| s.part == part && s.card == "Wallpaper").map(|s| setting_row(g, s, s.hint, true, cx)));
+            walls.extend(SETTINGS.iter().filter(|s| s.part == part && s.card == "Wallpaper").map(|s| setting_row(g, s, "", true, cx)));
             let wallpaper = card("Wallpaper", walls);
             let now_accent = crate::themes::accent_or_default(at(&g.user, &["namios", "appearance", "accent"]).as_str()).to_string();
             let dark = color::DARK.load(std::sync::atomic::Ordering::Relaxed);
-            let now_theme = at(&g.user, &["namios", "appearance", "theme"]).as_str().unwrap_or("nami").to_string();
+            // A design with colors of its own has them first, and they're in use while no theme is picked.
+            let design = crate::designs::of(at(&g.user, &["namios", "appearance", "design"]).as_str());
+            let brought = design.colors.map(|c| crate::themes::Theme { id: String::new(), name: design.name.clone(), light: c.light, dark: c.dark, own: false });
+            let now_theme = at(&g.user, &["namios", "appearance", "theme"]).as_str().unwrap_or(if brought.is_some() { "" } else { "nami" }).to_string();
             // The slate swatch shows the current theme's own accent.
-            let own = g.os.settings.live.themes.iter().find(|t| t.id == now_theme).map(|t| (t.light[6], t.dark[6]));
+            let own = brought.iter().chain(&g.os.settings.live.themes).find(|t| t.id == now_theme).map(|t| (t.light[6], t.dark[6]));
             let accents = div().flex().flex_wrap().gap(px(8.)).children(crate::themes::ACCENTS.iter().map(|(id, _, light, on_dark)| {
                 let id = *id;
                 let on = id == now_accent;
@@ -2084,9 +2229,10 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                     .bg(rgb(if dark { on_dark } else { light }))
                                         .stop(cx).on_click(cx.listener(move |this, _, _, cx| setup::set_now(this, json!(["namios", "appearance", "accent"]), json!(id), cx)))
             }));
-            let accent = card("", vec![row("Accent colour", "Used for selections and highlights.", accents.into_any_element(), true)]);
+            let accent = row("Accent", "", accents.into_any_element(), true);
             // High Contrast is an Accessibility switch, not a theme.
-            let theme_tiles = g.os.settings.live.themes.iter().filter(|t| t.id != crate::themes::HIGH_CONTRAST).map(|theme| {
+            let brings = brought.is_some();
+            let theme_tiles = brought.iter().chain(&g.os.settings.live.themes).filter(|t| t.id != crate::themes::HIGH_CONTRAST).map(|theme| {
                 let id = theme.id.clone();
                 let on = theme.id == now_theme;
                 let c = if dark { theme.dark } else { theme.light };
@@ -2108,14 +2254,16 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                         if at(&this.user, &["namios", "appearance", "accent"]).as_str().is_some_and(|a| a != crate::themes::DEFAULT_ACCENT) {
                             setup::set_now(this, json!(["namios", "appearance", "accent"]), Value::Null, cx);
                         }
-                        setup::set_now(this, json!(["namios", "appearance", "theme"]), json!(id.clone()), cx)
+                        setup::set_now(this, json!(["namios", "appearance", "theme"]), if id.is_empty() || id == "nami" && !brings { Value::Null } else { json!(id.clone()) }, cx)
                     }))
-                    .child(super::choice_art::ringed(on, div().w(px(116.)).h(px(40.)).flex().child(swatch(c[1]).rounded_l(px(crate::look::shape::ROW))).child(swatch(c[0])).child(swatch(c[2])).child(swatch(c[4])).child(swatch(c[6]).rounded_r(px(crate::look::shape::ROW)))))
+                    .child(super::choice_art::ringed(on, div().w(px(116.)).h(px(40.)).flex().child(swatch(c[1]).rounded_l(crate::look::round(crate::look::shape::ROW))).child(swatch(c[0])).child(swatch(c[2])).child(swatch(c[4])).child(swatch(c[6]).rounded_r(crate::look::round(crate::look::shape::ROW)))))
                     .child(super::choice_art::caption(theme.name.clone(), on))
             }).collect::<Vec<_>>();
             let add_theme = pill("theme-add".into(), "Add Theme File…", false).stop(cx).on_click(cx.listener(|_, _, _, cx| choose_theme(cx)));
-            let themes = card("Themes", vec![div().flex().flex_col().gap(px(10.)).p(px(crate::look::shape::MODULE_INSET)).child(div().flex().flex_wrap().gap(px(12.)).children(theme_tiles)).child(div().flex().child(add_theme))]);
-            body.child(wallpaper).child(accent).child(themes).children(plain_rows(g, part, cx))
+            let themes = card("Colors", vec![div().flex().flex_col().gap(px(10.)).p(px(crate::look::shape::MODULE_INSET)).child(div().flex().flex_wrap().gap(px(12.)).children(theme_tiles)).child(div().flex().child(add_theme)).border_b_1().border_color(color::hairline()), accent]);
+            // (Its designs are of namiOS's shell.)
+            let studio = others.is_none().then(|| super::studio::render(g, cx));
+            body.children(studio.into_iter().flatten()).child(themes).children(others.is_none().then_some(wallpaper)).children(plain_rows(g, part, cx)).children(others.map(others_shell_line))
         }
         Part::Power => {
             let (mut modes, mode) = (g.os.settings.live.modes.clone(), g.os.settings.live.mode.clone());
@@ -2366,16 +2514,18 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 }).filter(|rows| !rows.is_empty()).map(|rows| card("Nearby", rows));
                 let none = (on && yours.is_none() && near.is_none()).then(|| card("", vec![quiet_row(if looking { "Searching for devices…" } else { "No devices found. Put a device in pairing mode, then search." })]));
                 let said = g.os.settings.bluetooth_said.clone().map(|said| div().px(px(crate::look::shape::MODULE_INSET)).text_size(px(text::CALLOUT)).text_color(rgb(color::bad())).child(said));
-                let airpods: Vec<Div> = if on { g.os.settings.live.airpods.clone().iter().map(|p| airpods_card(g, p, cx)).collect() } else { Vec::new() };
+                let airpods: Vec<Div> = if on && others.is_none() { g.os.settings.live.airpods.clone().iter().map(|p| airpods_card(g, p, cx)).collect() } else { Vec::new() };
                 body.child(power).children(asks).children(said).children(airpods).children(yours).children(near).children(none)
             }
         },
         Part::Shortcuts => {
             let capturing = g.os.settings.capturing;
             let capture = g.os.settings.capture.clone();
-            let n = crate::shortcuts::ALL.len();
+            // (What starts something of our shell's; the lock is whichever the desktop has.)
+            let offered: Vec<_> = crate::shortcuts::ALL.iter().filter(|s| others.is_none() || s.with_any_shell()).collect();
+            let n = offered.len();
             let mac = mac_keys(g);
-            let rows = crate::shortcuts::ALL.iter().enumerate().map(|(i, s)| {
+            let rows = offered.into_iter().enumerate().map(|(i, s)| {
                 let usual = s.usual(mac);
                 let now = at(&g.user, &["namios", "shortcuts", s.key]).as_str().unwrap_or(usual).to_string();
                 let waiting = capturing == Some(s.key);
@@ -2416,7 +2566,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             });
             let keys = live_binds.and_then(|(b, _)| crate::shortcuts::key_for(b, |a| a.contains("nami-desktop\", \"keys\"]"))).unwrap_or("Super+Shift+/").to_string();
             let all = row("All keyboard shortcuts", &format!("Press {keys} to show them anywhere. They're also listed below."), show.into_any_element(), true);
-            body.track_focus(&capture).on_key_down(cx.listener(|this, event, _, cx| capture_key(this, event, cx))).child(card("", vec![all])).child(card("Your Shortcuts", rows)).child(crate::look::footnote("Shortcuts that are already in use can't be chosen.")).children(plain_rows(g, part, cx))
+            body.track_focus(&capture).on_key_down(cx.listener(|this, event, _, cx| capture_key(this, event, cx))).children(others.is_none().then(|| card("", vec![all]))).child(card("Your Shortcuts", rows)).child(crate::look::footnote("Shortcuts that are already in use can't be chosen.")).children(plain_rows(g, part, cx))
                 .child(section("Window Keys"))
                 .children(window_cards)
                 .child(window_about)
@@ -2430,6 +2580,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             apps.sort_by_key(|(id, _)| !chosen.iter().any(|c| c == id.trim_end_matches(".desktop")));
             let n = apps.len();
             let rows = apps.into_iter().enumerate().map(|(i, (id, name))| {
+                let icon = crate::ui::icon(g.os.settings.live.app_icons.get(&id).map(|p| p.as_path()), &name, 26.);
                 let id = id.trim_end_matches(".desktop").to_string();
                 let on = chosen.contains(&id);
                 let list = chosen.clone();
@@ -2438,7 +2589,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                     if on { list.retain(|a| *a != id); } else { list.push(id.clone()); }
                     setup::set_now(this, json!(["namios", "startup"]), json!(list), cx);
                 }));
-                row(&name, "", toggle.into_any_element(), i + 1 == n)
+                app_row(icon, &name, toggle.into_any_element(), i + 1 == n)
             }).collect();
             let rows: Vec<Div> = rows;
             body.child(card("Open at Login", if rows.is_empty() { vec![quiet_row("No apps to choose from.")] } else { rows }))
@@ -2466,9 +2617,12 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 setup::set_now(this, json!(["namios", "weather", "place"]), json!(place), cx);
             }));
             let place = card("", vec![row("Weather location", "Leave empty to use your time zone.", div().flex().items_center().gap(px(8.)).child(div().w(px(200.)).child(field)).child(keep).into_any_element(), true)]);
-            body.children(plain).child(place).child(control_center(g, cx))
+            // How it looks, drawn, before the lists of what's in it.
+            let mut plain = plain.into_iter();
+            let looks = plain.next();
+            body.children(looks).children(super::bar_places::cards(g, cx)).children(plain).child(place).child(control_center(g, cx))
         }
-        Part::Plugins => super::plugin::list(g, body, cx),
+        Part::Components => super::component::list(g, body, cx),
         Part::Dock => {
             let now = setup::windows_mode();
             let windows = setup::windows_switch().map(|script| {
@@ -2484,6 +2638,9 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 ("Windows", "Arrange windows", about, choices.into_any_element())
             });
             let body = body.children(plain_rows_led(g, part, windows, cx));
+            if let Some(package) = others {
+                return body.child(others_shell_line(package));
+            }
             super::widgets::page(g, body.child(section("Widgets")), cx)
         }
         Part::Sound => {
@@ -2545,8 +2702,10 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             }
             body.child(card("Open With", apps.into_iter().enumerate().map(|(i, (key, label, can, now))| {
                 let current = at(&g.user, &["namios", "default-apps", key]).as_str().map(str::to_string).unwrap_or(now);
-                let choices = choice_popup(format!("{key}-choice"), label, can, &current, move |this, value, cx| setup::set_now(this, json!(["namios", "default-apps", key]), json!(value), cx), cx);
-                row(label, "", choices.into_any_element(), i + 1 == n)
+                let name = can.iter().find(|(id, _)| *id == current).map_or(label, |(_, n)| n.as_str());
+                let icon = crate::ui::icon(g.os.settings.live.app_icons.get(&current).map(|p| p.as_path()), name, 26.);
+                let choices = choice_popup(format!("{key}-choice"), label, can.clone(), &current, move |this, value, cx| setup::set_now(this, json!(["namios", "default-apps", key]), json!(value), cx), cx);
+                app_row(icon, label, choices.into_any_element(), i + 1 == n)
             }).collect()))
         }
         Part::Keyboard => {
@@ -2649,8 +2808,9 @@ fn name_of(part: Part) -> &'static str {
 /// Each sorted best first.
 fn found(g: &Shell, query: &str) -> (Vec<(u32, Target, &'static str, &'static str)>, Vec<(u32, &'static Setting)>) {
     let mut places: Vec<(u32, Target, &'static str, &'static str)> = Vec::new();
+    let others = crate::namios::shared::roles::others_shell().is_some();
     places.extend(PARTS.iter().filter(|p| shown(g, p.0, p.3)).filter_map(|p| Some((fit(query, label_of(p.0), &[])?, Target::Part(p.0), label_of(p.0), ""))));
-    places.extend(ELSEWHERE.iter().filter(|(part, label, _)| shown(g, *part, !matches!(part, Part::Terminal | Part::Computer)) && *label != name_of(*part)).filter_map(|(part, label, words)| Some((fit(query, label, &[words])?, Target::Part(*part), *label, name_of(*part)))));
+    places.extend(ELSEWHERE.iter().filter(|(part, label, _)| shown(g, *part, !matches!(part, Part::Terminal | Part::Computer)) && *label != name_of(*part) && !(others && of_our_shell_too(label))).filter_map(|(part, label, words)| Some((fit(query, label, &[words])?, Target::Part(*part), *label, name_of(*part)))));
     places.extend(PAGES.iter().filter_map(|(page, label, words)| Some((fit(query, label, &[words])?, Target::Page(*page), *label, ""))));
     places.sort_by_key(|p| std::cmp::Reverse(p.0));
     let mut settings: Vec<(u32, &'static Setting)> = SETTINGS.iter().filter(|s| shown(g, s.part, true) && applies(s)).filter_map(|s| Some((fit(query, s.label, &[s.card, s.hint, s.words])?, s))).collect();
@@ -2749,8 +2909,11 @@ fn results(g: &mut Shell, query: &str, cx: &mut Context<Shell>) -> Div {
 
 pub fn title(g: &Shell, cx: &gpui::App) -> String {
     let query = g.os.settings.search.read(cx).content.trim().to_string();
-    if query.is_empty() && let Some(view) = &g.os.plugin {
-        return view.read(cx).plugin.name.clone();
+    if query.is_empty() && let Some(view) = &g.os.component {
+        return view.read(cx).component.name.clone();
+    }
+    if query.is_empty() && g.os.settings_part == Part::Components && let Some(c) = super::component::detailed(g) {
+        return c.name.clone();
     }
     if query.is_empty() { label_of(g.os.settings_part).to_string() } else { format!("Results for “{query}”") }
 }
@@ -2767,6 +2930,25 @@ mod written;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With another package's shell, only the pages of what it draws go; every page of the
+    /// computer's stays, and of what's left no setting is one only our shell reads.
+    #[test]
+    fn another_shells_pages() {
+        let all: Vec<Part> = PARTS.iter().map(|p| p.0).collect();
+        let shown = |others| all.iter().copied().filter(|p| parts_with(group_of(*p), true, others).contains(p)).collect::<Vec<_>>();
+        assert_eq!(shown(false), all);
+        let gone: Vec<Part> = all.iter().copied().filter(|p| !shown(true).contains(p)).collect();
+        assert_eq!(gone, [Part::Phone, Part::Notifications, Part::MenuBar, Part::Components]);
+        // In another compositor's desktop, what's by system services, and what isn't namiOS's.
+        let there: Vec<Part> = all.iter().copied().filter(|p| parts_with(group_of(*p), false, true).contains(p)).collect();
+        assert_eq!(there, [Part::Network, Part::Bluetooth, Part::Sound, Part::Printers, Part::Storage, Part::Computer, Part::Terminal]);
+        let left = |part| SETTINGS.iter().filter(|s| s.part == part && !shells_own(s)).map(|s| s.label).collect::<Vec<_>>();
+        assert_eq!(left(Part::Dock), ["Space between windows", "Minimize windows using"]);
+        assert_eq!(ELSEWHERE.iter().filter(|(p, l, _)| !of_our_shell(*p) && of_our_shell_too(l)).count(), 5, "each is there to leave out");
+        assert!(left(Part::Appearance).contains(&"Appearance") && !left(Part::Appearance).contains(&"Glass"));
+        assert!([Part::Power, Part::Accessibility].iter().all(|p| left(*p).len() == SETTINGS.iter().filter(|s| s.part == *p).count()));
+    }
 
     #[test]
     fn the_trackpads_swipes_for_the_way_windows_go() {
@@ -2896,6 +3078,15 @@ mod tests {
         for (file, text) in files {
             std::fs::write(dir.join(file), format!("{text}\n")).unwrap();
         }
+    }
+
+    #[test]
+    fn an_apps_hidden_entry_is_the_one_listed() {
+        let e = |id: &str, hidden| Entry { id: id.into(), icon: None, name: Some("Google Chrome".into()), mimes: None, hidden };
+        let all = [e("google-chrome.desktop", false), e("com.google.Chrome.desktop", true)];
+        let can = entries_in(&all, "");
+        assert_eq!(listed_as(&all, &can, "com.google.Chrome.desktop".into()), "google-chrome.desktop");
+        assert_eq!(listed_as(&all, &can, "other.desktop".into()), "other.desktop");
     }
 
     #[test]

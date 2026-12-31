@@ -1,0 +1,8 @@
+// A map of the workspaces at the top edge, with their windows live. Drag a window to another one.
+package spaces {
+	files {
+		~/.local/share/nami/components/spaces {
+			source ./component
+		}
+	}
+}

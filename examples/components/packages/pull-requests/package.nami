@@ -1,0 +1,8 @@
+// Open pull requests in a public GitHub repository.
+package pull-requests {
+	files {
+		~/.local/share/nami/components/pull-requests {
+			source ./component
+		}
+	}
+}

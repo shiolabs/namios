@@ -1,0 +1,140 @@
+from std import time
+from desktop import {
+	media
+	memory
+	processor
+	workspaces
+}
+from ui import shape
+
+component "Pills" {
+	about "Separate glass pills in place of the bar: workspaces, the time, what plays and what is in use."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		clock time.now
+		day time.day clock
+		all workspaces.all
+		song media.now
+		load processor.now
+		used memory.now
+	}
+	screen {
+		at top
+		y 8
+		layer top
+		reserve true
+		replaces bar
+		shape.box {
+			direction row
+			gap 8
+			align center
+			shape.box {
+				direction row
+				height 36
+				padding 6
+				radius 18
+				align center
+				fill surface
+				for w in all {
+					if w.shown {
+						shape.box {
+							width 32
+							height 24
+							align center
+							justify center
+							shape.box {
+								width 24
+								height 8
+								radius 4
+								fill text
+							}
+						}
+					}
+					else {
+						shape.box {
+							width 24
+							height 24
+							align center
+							justify center
+							about "Workspace {w.number}"
+							shape.box {
+								width 8
+								height 8
+								radius 4
+								fill muted
+							}
+							click {
+								workspaces.show w.id
+							}
+						}
+					}
+				}
+			}
+			shape.box {
+				direction row
+				height 36
+				padding 12
+				gap 8
+				radius 18
+				align center
+				fill surface
+				shape.text day {
+					size 13
+					color muted
+				}
+				shape.text "{clock}" {
+					size 13
+					weight semibold
+				}
+			}
+			if song {
+				shape.box {
+					direction row
+					height 36
+					padding 12
+					gap 8
+					radius 18
+					align center
+					fill surface
+					about "Play or pause"
+					shape.icon "music" {
+						size 15
+					}
+					shape.text song.title {
+						size 13
+						weight medium
+					}
+					click {
+						media.toggle
+					}
+				}
+			}
+			shape.box {
+				direction row
+				height 36
+				padding 12
+				gap 8
+				radius 18
+				align center
+				fill surface
+				shape.icon "cpu" {
+					size 15
+					color muted
+				}
+				shape.text "{load} %" {
+					size 13
+				}
+				shape.icon "memory" {
+					size 15
+					color muted
+				}
+				shape.text "{used} %" {
+					size 13
+				}
+			}
+		}
+	}
+}

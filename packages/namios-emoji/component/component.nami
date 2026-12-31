@@ -1,0 +1,26 @@
+from desktop import clipboard
+from ./functions import emoji
+
+component "Emoji" {
+	about "Find an emoji or a symbol by name in Search, and copy it."
+	places {
+		launcher
+	}
+	state {
+		phrase ""
+	}
+	data {
+		found emoji.search phrase
+	}
+	launcher {
+		query phrase
+		for e in found {
+			row "{e.symbol}  {e.name}" {
+				icon "smile"
+				click {
+					clipboard.copy e.symbol
+				}
+			}
+		}
+	}
+}

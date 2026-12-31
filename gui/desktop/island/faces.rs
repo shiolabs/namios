@@ -40,8 +40,8 @@ fn bar_art(file: Option<&PathBuf>, size: f32, round: f32) -> gpui::Div {
 }
 
 fn cover(file: Option<&PathBuf>, size: f32, round: f32, ground: u32, note: u32) -> gpui::Div {
-    div().size(px(size)).flex_none().rounded(px(round)).overflow_hidden().bg(rgb(ground)).flex().items_center().justify_center().child(match file {
-        Some(file) => img(file.clone()).size_full().rounded(px(round)).object_fit(ObjectFit::Cover).into_any_element(),
+    div().size(px(size)).flex_none().rounded(crate::look::round(round)).overflow_hidden().bg(rgb(ground)).flex().items_center().justify_center().child(match file {
+        Some(file) => img(file.clone()).size_full().rounded(crate::look::round(round)).object_fit(ObjectFit::Cover).into_any_element(),
         None => glyph("music", size * 0.6, note).into_any_element(),
     })
 }
@@ -67,7 +67,7 @@ fn picture(p: &crate::notifications::Picture, size: f32) -> AnyElement {
         Picture::File(path) => img(crate::pictures::sharp(path, size)).size_full().into_any_element(),
         Picture::Pixels(image) => img(image.clone()).size_full().into_any_element(),
     };
-    div().size(px(size)).flex_none().rounded(px(4.)).overflow_hidden().child(el).into_any_element()
+    div().size(px(size)).flex_none().rounded(crate::look::round(4.)).overflow_hidden().child(el).into_any_element()
 }
 
 /// Minutes rounded up.
@@ -121,6 +121,20 @@ pub fn sides(face: &Face, levels: &[f32; BANDS]) -> (Option<AnyElement>, Option<
             Some(recording_dot()),
             Some(div().flex().flex_none().items_center().gap(px(8.)).child(number(super::clock_of(*s), ink)).child(stop_mark(ink)).into_any_element()),
         ),
+        Face::Component { run, name, line } => {
+            let time = line.time(crate::extras::seconds_now());
+            let text = if line.text.is_empty() { name } else { &line.text };
+            // With a time, the text is what the pointer brings.
+            let said = match time {
+                Some(time) => number(time, ink),
+                None => div().max_w(px(220.)).truncate().text_color(rgb(ink)).child(text.clone()).into_any_element(),
+            };
+            let buttons = line.buttons.iter().enumerate().map(|(i, b)| component_button(*run, i, b, ink));
+            (
+                Some(icon(if line.icon.is_empty() { "plug" } else { icon_of(&line.icon) }, ink)),
+                Some(div().flex().flex_none().items_center().gap(px(8.)).child(said).children(buttons).into_any_element()),
+            )
+        }
         Face::Timer { left, paused: false } => (Some(icon("clock", ink)), Some(number(super::clock_of(*left), ink))),
         Face::Timer { left, paused: true } => (Some(icon("pause", color::muted())), Some(number(super::clock_of(*left), color::muted()))),
         Face::Soon { what, minutes, link, .. } => (
@@ -150,8 +164,29 @@ pub fn sides(face: &Face, levels: &[f32; BANDS]) -> (Option<AnyElement>, Option<
     }
 }
 
+/// One of `ICONS`, which are all it can name.
+fn icon_of(name: &str) -> &'static str {
+    crate::component_tree::ICONS.iter().find(|i| **i == name).copied().unwrap_or("plug")
+}
+
+fn component_button(run: u32, i: usize, b: &crate::component_tree::IslandButton, ink: u32) -> AnyElement {
+    let (id, at) = (b.id.clone(), ["island-button-1", "island-button-2"][i.min(1)]);
+    let button = div().id(at).flex_none().flex().items_center().justify_center().role(gpui::Role::Button).aria_label(b.title.clone()).child(crate::look::placed(at));
+    let button = if b.icon.is_empty() {
+        button.h(px(18.)).px(px(8.)).rounded_full().bg(rgb(color::default_fill())).text_size(px(text::META)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color::on_default())).child(b.title.clone())
+    } else {
+        button.size(px(ICON)).child(glyph(icon_of(&b.icon), ICON - 2., ink))
+    };
+    button
+        .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+            cx.stop_propagation();
+            super::components::pressed(run, Some(&id), cx);
+        })
+        .into_any_element()
+}
+
 fn stop_mark(ink: u32) -> AnyElement {
-    div().size(px(ICON)).flex_none().rounded_full().border_1().border_color(rgb(ink)).flex().items_center().justify_center().child(div().size(px(5.)).rounded(px(1.)).bg(rgb(ink))).into_any_element()
+    div().size(px(ICON)).flex_none().rounded_full().border_1().border_color(rgb(ink)).flex().items_center().justify_center().child(div().size(px(5.)).rounded(crate::look::round(1.)).bg(rgb(ink))).into_any_element()
 }
 
 pub fn peek(face: &Face) -> Option<AnyElement> {
@@ -164,6 +199,7 @@ pub fn peek(face: &Face) -> Option<AnyElement> {
             Face::Playing { title, artist, .. } if !title.is_empty() => line.child(main(title.clone(), 260.)).when(!artist.is_empty(), |d| d.child(soft(artist.clone(), 160.))),
             Face::Timer { paused, .. } => line.child(main(if *paused { "Timer Paused".into() } else { "Timer".into() }, 200.)).child(soft("Click for More".into(), 160.)),
             Face::Recording(_) => line.child(main("Recording Screen".into(), 200.)).child(soft("Click to Stop".into(), 160.)),
+            Face::Component { name, line: l, .. } => line.child(main(if l.text.is_empty() { name.clone() } else { l.text.clone() }, 200.)).when(!l.text.is_empty(), |d| d.child(soft(name.clone(), 160.))),
             Face::Soon { what, about, .. } => line.child(main(what.clone(), 260.)).when(!about.is_empty(), |d| d.child(soft(about.clone(), 220.))),
             Face::PodsLow(_) => line.child(main("AirPods Battery Low".into(), 200.)).child(soft("Click for More".into(), 160.)),
             Face::Setup(s) => line.child(main(if s.state == "failed" { "Setup Incomplete".into() } else { "Setting Up Your Computer".into() }, 220.)).child(soft(s.said().into(), 180.)),
@@ -239,6 +275,7 @@ pub fn bubble_inside(face: &Face, k: f32) -> AnyElement {
             None => glyph("music", 11. * k, color::text()).into_any_element(),
         }).into_any_element(),
         Face::Recording(_) => div().size(px(8. * k)).flex_none().rounded_full().bg(rgb(color::bad())).into_any_element(),
+        Face::Component { line, .. } => glyph(if line.icon.is_empty() { "plug" } else { icon_of(&line.icon) }, 12. * k, color::text()).into_any_element(),
         Face::Timer { left, paused } => figures(div()).text_size(px(10. * k)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if *paused { color::muted() } else { color::text() })).child(short_left(*left)).into_any_element(),
         Face::Soon { .. } => glyph("calendar", 12. * k, color::text()).into_any_element(),
         Face::PodsLow(_) => glyph("airpods-pro", 13. * k, color::bad()).into_any_element(),
@@ -265,6 +302,10 @@ pub fn said_of(face: &Face) -> String {
         Face::SetUp { ok: true } => "Your computer is ready".into(),
         Face::SetUp { ok: false } => "Setup incomplete. Click to try again.".into(),
         Face::Recording(s) => format!("Recording, {}. Click to stop.", super::clock_of(*s)),
+        Face::Component { name, line, .. } => {
+            let time = line.time(crate::extras::seconds_now()).map_or(String::new(), |t| format!(", {t}"));
+            if line.text.is_empty() { format!("{name}{time}") } else { format!("{name}: {}{time}", line.text) }
+        }
         Face::Timer { left, paused } => format!("Timer{}, {} remaining", if *paused { " paused" } else { "" }, super::clock_of(*left)),
         Face::Soon { what, minutes, link, .. } => format!("{}{}", if *minutes <= 0 { format!("Now: {what}") } else { format!("{what}, {}", soon_said(*minutes)) }, if link.is_some() { ". Join available." } else { "" }),
         Face::Playing { title, artist, going, .. } => format!("{} {title}, {artist}", if *going { "Playing" } else { "Paused" }),

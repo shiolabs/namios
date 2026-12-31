@@ -1,0 +1,18 @@
+Parts of a surface that take the pointer and aren't frosted.
+
+`blur-input-region` (03) frosts what is under a surface where it takes the pointer. A box that
+opens something at the edge of the screen takes the pointer with nothing drawn in it. An empty
+rectangle in the input region ends the frosted ones: those after it are for the pointer alone
+(gui/desktop/component_screen.rs, `pointed`).
+
+--- a/src/render_helpers/background_effect.rs
++++ b/src/render_helpers/background_effect.rs
+@@ -464,6 +464,8 @@
+     let rects = region
+         .rects
+         .iter()
++        // (An empty one: those after it take the pointer, and nothing is drawn there to frost.)
++        .take_while(|(_, rect)| !rect.is_empty())
+         .filter(|(kind, _)| matches!(kind, RectangleKind::Add))
+         .map(|(_, rect)| *rect)
+         .collect();

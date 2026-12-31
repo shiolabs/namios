@@ -1,0 +1,126 @@
+from std import list
+from desktop import {
+	windows
+	workspaces
+}
+from ui import {
+	input
+	motion
+	shape
+}
+
+component "Filmstrip" {
+	about "Live previews of the open windows, at the left edge."
+	places {
+		screen
+	}
+	state {
+		open false
+	}
+	data {
+		every_window windows.previews
+		shown list.first every_window 5
+		spaces workspaces.all
+	}
+	screen {
+		at left
+		layer top
+		stretch true
+		shape.box {
+			direction row
+			align center
+			about "Open windows"
+			input.hover {
+				set open input.on
+			}
+			shape.box {
+				width 6
+				stretch true
+			}
+			if open {
+				shape.box {
+					gap 12
+					padding 12
+					radius 24
+					align center
+					fill surface
+					shadow soft
+					motion.enter right
+					motion.leave left
+					for w in shown {
+						shape.box {
+							gap 6
+							about "{w.app}, {w.title}"
+							shape.image w.picture {
+								width 208
+								height 130
+								radius 12
+								about w.title
+							}
+							shape.box {
+								direction row
+								gap 6
+								align center
+								shape.image w.icon {
+									size 18
+								}
+								shape.text w.title {
+									size 12
+									weight medium
+									max-width 180
+								}
+							}
+							click {
+								windows.focus w.id
+								set open false
+							}
+							input.carry w.id
+							input.menu {
+								input.choice "Minimize" {
+									windows.minimize w.id
+								}
+								input.choice "Close" {
+									windows.close w.id
+								}
+							}
+							motion.change smooth
+							motion.enter scale
+							motion.leave fade
+						}
+					}
+					shape.box {
+						direction row
+						gap 8
+						for s in spaces {
+							shape.box {
+								width 36
+								height 24
+								radius 8
+								align center
+								justify center
+								about "Workspace {s.number}"
+								fill soft
+								if s.shown {
+									fill accent
+								}
+								shape.text "{s.number}" {
+									size 12
+									weight medium
+									if s.shown {
+										color on-accent
+									}
+								}
+								click {
+									workspaces.show s.id
+								}
+								input.drop {
+									windows.move input.item s.id
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

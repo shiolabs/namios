@@ -3,6 +3,8 @@
 //! Plugs into nami's window through `os::Os` (`Namios` below).
 
 pub mod install_namios;
+#[cfg(feature = "component-preview")]
+mod page_picture;
 pub mod pages;
 pub mod shared;
 pub mod timeline;
@@ -43,13 +45,17 @@ pub enum OsLine {
     /// Listed first when running from the USB drive.
     Install,
     Part(Part),
-    /// A plugin's own page, by its folder and name.
-    Plugin(&'static str, &'static str),
+    /// A component's own page, by its folder and name.
+    Component(&'static str, &'static str),
 }
 
 pub struct State {
-    /// The plugin's page that's open: Plugins' part, with it in place of the list.
-    pub plugin: Option<Entity<shared::plugin_view::PluginView>>,
+    /// The component's page that's open: Components' part, with it in place of the list.
+    pub component: Option<Entity<shared::component_view::ComponentView>>,
+    /// What Components draws.
+    pub gallery: pages::component_gallery::Gallery,
+    /// Appearance's, with what an agent is drafting.
+    pub studio: pages::studio::Studio,
     pub settings_part: Part,
     pub people: people::Form,
     pub fingerprints: fingerprints::Form,
@@ -87,7 +93,11 @@ impl Os for Namios {
     }
 
     fn command(args: &[String]) -> bool {
-        pages::plugin_tool::command(args) || whats_new::command(args) || pages::privacy::command(args) || storage::command(args) || shared::sound::command(args) || pages::brightness::command(args)
+        #[cfg(feature = "component-preview")]
+        if page_picture::command(args) {
+            return true;
+        }
+        pages::component_tool::command(args) || whats_new::command(args) || pages::privacy::command(args) || storage::command(args) || shared::sound::command(args) || pages::brightness::command(args)
     }
 
     /// A folder's backups or a file's earlier versions.
@@ -140,7 +150,7 @@ impl Os for Namios {
         }
         if std::env::args().any(|a| a == "--whats-new") {
             let look = &crate::own_file()["namios"]["appearance"];
-            cx.set_reduce_motion(look["animations"].as_bool() == Some(false));
+            cx.set_reduce_motion(crate::designs::still(look["design"].as_str(), look["animations"].as_bool() == Some(false)));
             let bounds = Bounds::centered(None, size(px(600.), px(620.)), cx);
             cx.open_window(
                 WindowOptions {
@@ -173,7 +183,7 @@ impl Os for Namios {
             // From Settings › General.
             let how = std::env::args().any(|a| a == "--how");
             let look = &crate::own_file()["namios"]["appearance"];
-            cx.set_reduce_motion(look["animations"].as_bool() == Some(false));
+            cx.set_reduce_motion(crate::designs::still(look["design"].as_str(), look["animations"].as_bool() == Some(false)));
             crate::motion::set_reduced(look["reduce-motion"].as_bool() == Some(true));
             let bounds = Bounds::centered(None, size(px(760.), px(580.)), cx);
             cx.open_window(
@@ -224,7 +234,7 @@ impl Os for Namios {
 
     fn first_look(g: &mut Shell, cx: &mut Context<Shell>) {
         home::look_first(g, cx);
-        pages::plugin::look(g);
+        pages::component::look(g);
         preferences::first_look(g, cx);
     }
 
@@ -237,9 +247,9 @@ impl Os for Namios {
                 let used = cx.update(crate::shell::in_use);
                 let again = used && !was_used;
                 was_used = used;
-                // Settings goes on without a window (an app installing); a plugin doesn't.
+                // Settings goes on without a window (an app installing); a component doesn't.
                 if cx.update(|cx| cx.windows().is_empty()) {
-                    let _ = this.update(cx, |this, cx| pages::plugin::leave(this, cx));
+                    let _ = this.update(cx, |this, cx| pages::component::leave(this, cx));
                 }
                 let Ok((part, home)) = this.update(cx, |this, _| (preferences::refresh(this).filter(|_| preferences::settled(this) && used), used && (again || ticks % 3 == 0))) else { return };
                 if home {
@@ -260,9 +270,11 @@ impl Os for Namios {
             }
         })
         .detach();
-        cx.set_global(shared::plugin_view::Outside { notify: pages::plugin::notify, bar: |_, _, _| {}, open: pages::plugin::open_or_closed });
+        cx.set_global(shared::component_view::Outside { notify: pages::component::notify, bar: |_, _, _| {}, open: pages::component::open_or_closed });
         State {
-            plugin: None,
+            component: None,
+            gallery: Default::default(),
+            studio: Default::default(),
             settings_part: if setup::windows_switch().is_some() { Part::Appearance } else { Part::Terminal },
             people: people::Form::new(cx),
             fingerprints: Default::default(),
@@ -319,8 +331,8 @@ impl Os for Namios {
     }
 
     fn first_part(g: &mut Shell, asked: Option<String>, cx: &mut Context<Shell>) {
-        // The gear in a plugin's panel, with Settings not open yet.
-        if let Some(name) = asked.as_deref().filter(|a| a.starts_with("plugin:") && !pages::store_mode()) {
+        // The gear in a component's panel, with Settings not open yet.
+        if let Some(name) = asked.as_deref().filter(|a| (a.starts_with("component:") || a.starts_with("plugin:")) && !pages::store_mode()) {
             return g.go_asked(name, cx);
         }
         if (g.page == SETTINGS || asked.is_some()) && !pages::store_mode() {
@@ -330,7 +342,7 @@ impl Os for Namios {
     }
 
     fn entering(g: &mut Shell, page: Page, cx: &mut Context<Shell>) {
-        pages::plugin::leave(g, cx);
+        pages::component::leave(g, cx);
         if page == SETTINGS {
             let part = preferences::first(g);
             preferences::go(g, part, cx);
@@ -415,10 +427,10 @@ impl Os for Namios {
         // System-wide changes need an admin, or an admin's unlock.
         lines.push(Line::To("people", "people", "People", Page::Os(OsPage::People), have_nami));
         lines.extend(parts(Group::Computer).filter(|l| !general(l)));
-        let plugins = if s.desktop { pages::plugin::listed() } else { Vec::new() };
-        if !plugins.is_empty() {
-            heading(&mut lines, "Plugins");
-            lines.extend(plugins.into_iter().map(|(id, name)| Line::Os(OsLine::Plugin(id, name))));
+        let components = if s.desktop { pages::component::listed() } else { Vec::new() };
+        if !components.is_empty() {
+            heading(&mut lines, "Components");
+            lines.extend(components.into_iter().map(|(id, name)| Line::Os(OsLine::Component(id, name))));
         }
         if s.move_to {
             lines.push(Line::To("move-to-namios", "computer", "Move to namiOS", Page::MoveToNamios, true));
@@ -456,7 +468,7 @@ impl Os for Namios {
                 .h(px(crate::look::shape::BUTTON))
                 .flex()
                 .items_center()
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .bg(rgb(color::default_fill()))
                 .text_color(rgb(color::on_default()))
                 .text_size(px(text::BODY))
@@ -468,33 +480,33 @@ impl Os for Namios {
                 .child("Install on This Computer")
                 .into_any_element(),
             OsLine::Part(part) => preferences::part_row(g, part, cx).into_any_element(),
-            OsLine::Plugin(id, name) => pages::plugin::side_row(g, id, name, cx).into_any_element(),
+            OsLine::Component(id, name) => pages::component::side_row(g, id, name, cx).into_any_element(),
         }
     }
 
     fn line_lit(g: &Shell, line: OsLine) -> bool {
         match line {
-            OsLine::Part(part) => g.page == SETTINGS && part == g.os.settings_part && g.os.plugin.is_none(),
+            OsLine::Part(part) => g.page == SETTINGS && part == g.os.settings_part && g.os.component.is_none(),
             _ => false,
         }
     }
 
     fn line_stop(line: OsLine) -> bool {
-        matches!(line, OsLine::Part(_) | OsLine::Plugin(..))
+        matches!(line, OsLine::Part(_) | OsLine::Component(..))
     }
 
     fn line_open(g: &mut Shell, line: OsLine, _: &mut Window, cx: &mut Context<Shell>) {
         if let OsLine::Part(part) = line {
             preferences::open(g, part, cx);
-        } else if let OsLine::Plugin(id, _) = line {
-            pages::plugin::open(g, id, cx);
+        } else if let OsLine::Component(id, _) = line {
+            pages::component::open(g, id, cx);
         }
     }
 
     fn line_label(line: OsLine) -> Option<String> {
         match line {
             OsLine::Part(part) => Some(preferences::label_of(part).into()),
-            OsLine::Plugin(_, name) => Some(name.into()),
+            OsLine::Component(_, name) => Some(name.into()),
             OsLine::Install => None,
         }
     }
@@ -639,7 +651,7 @@ impl Os for Namios {
 
     fn reloaded(g: &mut Shell, cx: &mut Context<Shell>) {
         settings::sync(g, cx);
-        pages::plugin::look(g);
+        pages::component::look(g);
     }
 
     fn locked(g: &mut Shell) {
@@ -685,7 +697,7 @@ fn welcome_line() -> gpui::Stateful<Div> {
         .flex()
         .items_center()
         .gap(px(10.))
-        .rounded(px(crate::look::shape::ROW))
+        .rounded(crate::look::round(crate::look::shape::ROW))
         .text_size(px(text::BODY))
         .cursor_pointer()
         .press_row()
@@ -750,7 +762,7 @@ mod tests {
                 Line::Spacer => "-".into(),
                 Line::Os(OsLine::Install) => "install".into(),
                 Line::Os(OsLine::Part(p)) => format!("{p:?}").to_lowercase(),
-                Line::Os(OsLine::Plugin(_, name)) => name.to_string(),
+                Line::Os(OsLine::Component(_, name)) => name.to_string(),
             })
             .collect()
     }
@@ -762,7 +774,7 @@ mod tests {
         assert_eq!(
             side(os),
             [
-                "|Devices", "network", "bluetooth", "phone", "displays", "sound", "power", "keyboard", "printers", "|Desktop", "appearance", "notifications", "dock", "menubar", "plugins", "accessibility", "|You", "apps", "your-setup", "projects", "sync", "|This Computer", "computer", "people", "accounts", "privacy",
+                "|Devices", "network", "bluetooth", "phone", "displays", "sound", "power", "keyboard", "printers", "|Desktop", "appearance", "notifications", "dock", "menubar", "components", "accessibility", "|You", "apps", "your-setup", "projects", "sync", "|This Computer", "computer", "people", "accounts", "privacy",
             ]
         );
         assert_eq!(side(os).iter().filter(|l| !l.starts_with('|')).count(), 22);

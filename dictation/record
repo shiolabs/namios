@@ -1,0 +1,11 @@
+#!/bin/sh
+# record: the microphone on standard output, until it's stopped (Ctrl+C, or SIGTERM), for at most
+# ten minutes: 16 kHz mono, 16-bit little-endian samples with no header, as transcribe takes them.
+#
+#     record | transcribe
+#     record > note.raw
+#
+# The microphone is the one chosen in Settings. Nothing is saved. PipeWire's pw-record records.
+[ $# = 0 ] || { echo "usage: record > sound" >&2; exit 2; }
+[ ! -t 1 ] || { echo "record: standard output is a terminal: record | transcribe, or record > note.raw" >&2; exit 2; }
+exec pw-record --rate 16000 --channels 1 --format s16 --latency 20ms --media-category Capture --media-role Communication --sample-count 9600000 --raw -

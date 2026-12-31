@@ -14,7 +14,7 @@ use crate::look::{color, px};
 /// The action gets its x position on screen, so a menu can open under it.
 #[derive(Clone)]
 pub struct Item {
-    pub name: &'static str,
+    pub name: gpui::SharedString,
     pub bounds: Bounds<Pixels>,
     pub press: Rc<dyn Fn(f32, &mut App)>,
 }
@@ -38,7 +38,8 @@ pub fn drawn(output: &str, item: Item) {
     });
 }
 
-pub fn mark(output: String, name: &'static str, press: Rc<dyn Fn(f32, &mut App)>) -> impl IntoElement {
+pub fn mark(output: String, name: impl Into<gpui::SharedString>, press: Rc<dyn Fn(f32, &mut App)>) -> impl IntoElement {
+    let name = name.into();
     canvas(move |bounds, _, _| drawn(&output, Item { name, bounds, press: press.clone() }), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
@@ -91,7 +92,7 @@ pub fn toggle(cx: &mut App) {
         kind: WindowKind::LayerShell(LayerShellOptions {
             namespace: "nami-desktop:bar-keys".into(),
             layer: Layer::Overlay,
-            anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            anchor: crate::bar::anchor(),
             exclusive_zone: Some(px(-1.)),
             keyboard_interactivity: KeyboardInteractivity::Exclusive,
             ..Default::default()
@@ -121,7 +122,7 @@ impl Drop for BarKeys {
 impl BarKeys {
     fn say(&self) {
         let items = items_of(&self.output);
-        note(&format!("on={}", items.get(self.at).map_or("none", |i| i.name)));
+        note(&format!("on={}", items.get(self.at).map_or("none", |i| i.name.as_ref())));
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

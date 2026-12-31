@@ -1,8 +1,0 @@
-// Whether GitHub's services work.
-package github-status {
-	files {
-		~/.local/share/nami/plugins/github-status {
-			source ./plugin
-		}
-	}
-}

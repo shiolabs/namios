@@ -30,6 +30,8 @@ mod found_settings;
 #[path = "launcher_actions.rs"]
 mod actions;
 use actions::{Act, Does, Facts};
+#[path = "launcher_components.rs"]
+mod components;
 
 const WIDTH: f32 = 720.;
 const HEIGHT: f32 = 600.;
@@ -86,7 +88,7 @@ const PAGES: &[(&str, &str, &str, &str)] = &[
     ("Startup Apps", "startup", "startup", "login autostart"),
     ("Default Apps", "default-apps", "default-apps", "browser mail open with"),
     ("Printers", "printer", "printers", "print"),
-    ("Plugins", "plug", "plugins", "extensions"),
+    ("Components", "plug", "components", "extensions"),
     ("Privacy & Security", "privacy", "privacy", "security firewall password lock encryption camera microphone location permissions"),
     ("Sharing", "screen-share", "sharing", "screen sharing vnc remote receiving airdrop localsend"),
     ("Phone", "phone", "phone", "iphone android kde connect"),
@@ -254,6 +256,7 @@ enum Row {
     File(String),
     Web(String, String, &'static str),
     Heading(&'static str),
+    Component(components::Result),
     Package(Package),
     /// Count of more results, and whether this is the only install row.
     More(usize, bool),
@@ -414,7 +417,7 @@ fn chip(keys: &str, lit: bool) -> gpui::Div {
         .px(px(6.))
         .flex()
         .items_center()
-        .rounded(px(4.))
+        .rounded(crate::look::round(4.))
         .bg(fill)
         .text_size(px(11.))
         .text_color(rgb(if lit { color::text() } else { color::muted() }))
@@ -465,6 +468,7 @@ pub struct Launcher {
     packages: Vec<Package>,
     flathub: Vec<Package>,
     aur: Vec<Package>,
+    components: components::Components,
     /// So only answers to the current query are applied.
     asked: u64,
     selected: usize,
@@ -515,10 +519,30 @@ static AROUND: Mutex<Option<Around>> = Mutex::new(None);
 
 impl Drop for Launcher {
     fn drop(&mut self) {
+        crate::component_desktop::set("search.results", "[]".into());
+        crate::component_desktop::set("search.text", String::new());
         if let Ok(mut typed) = TYPED.lock() {
             *typed = (!self.done && !self.last_query.is_empty()).then(|| (self.last_query.clone(), Instant::now()));
         }
     }
+}
+
+/// A component's press on a result.
+pub fn open_told(id: &str, cx: &mut App) {
+    let Some(open) = cx.default_global::<Open>().0 else { return };
+    let _ = open.update(cx, |this, window, cx| {
+        if let Some(i) = this.rows.iter().position(|r| told_id(r) == id) {
+            this.start(i, window, cx);
+        }
+    });
+}
+
+/// The same for a row as long as it's the same, wherever it has moved to.
+fn told_id(row: &Row) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    format!("{row:?}").hash(&mut hash);
+    format!("{:x}", hash.finish())
 }
 
 pub fn toggle(cx: &mut App) {
@@ -532,6 +556,8 @@ pub fn toggle(cx: &mut App) {
     let outside = crate::surface::catch_outside(display.as_ref(), cx);
     let options = crate::surface::over_all("launcher", display.as_ref());
     let kept = TYPED.lock().ok().and_then(|t| t.clone()).filter(|(_, at)| at.elapsed() < KEEP_TYPED).map(|(text, _)| text).unwrap_or_default();
+    // (A component doesn't show that what was kept is selected.)
+    let kept = if crate::component_screen::drawn_by(|s| s.search, cx).is_some() { String::new() } else { kept };
     let windows: Vec<Win> = cx.try_global::<crate::state::Shared>().map(|s| s.0.read(cx).windows.iter().map(|w| Win { id: w.id, app_id: w.app_id.clone(), title: w.title.clone(), minimized: w.minimized, used: w.used }).collect()).unwrap_or_default();
     let opened = cx.open_window(options, |window, cx| {
         crate::surface::follow_theme(window, cx);
@@ -566,6 +592,7 @@ pub fn toggle(cx: &mut App) {
                 packages: Vec::new(),
                 flathub: Vec::new(),
                 aur: Vec::new(),
+                components: components::Components::default(),
                 asked: 0,
                 selected: 0,
                 moved: false,
@@ -870,6 +897,7 @@ impl Launcher {
         }
         self.selected = 0;
         self.moved = false;
+        self.ask_components(&query, cx);
         self.arrange(&query, cx);
         let wanted = cx.global::<crate::settings::Now>().0.read(cx).launcher_suggestions;
         if wanted && may_ask_google(&query) {
@@ -1046,6 +1074,7 @@ impl Launcher {
             Section::under("Commands", of(|r| matches!(r, Row::Action(..) | Row::Toggle(_) | Row::Command(_)), MOST_COMMANDS)),
             Section { heading: Some("Files"), rows: self.files.iter().take(MOST_FILES).cloned().map(Row::File).collect(), least: if wants_files(query) { LEAST_FILES } else { 0 }, ..Default::default() },
         ];
+        sections.push(Section::under("Components", self.components.results().into_iter().map(Row::Component).collect()));
         if let Some(first) = ranked.first() {
             lead_with(&mut sections, &first.1);
         }
@@ -1155,6 +1184,9 @@ impl Launcher {
             Row::Suggestion(text) => open_address(&format!("https://www.google.com/search?q={}", encoded(&text))),
             Row::Web(_, address, _) => open_address(&address),
             Row::Heading(_) => return,
+            Row::Component(result) => if !self.press_result(&result, cx) {
+                return;
+            },
             Row::More(..) => crate::niri::open_settings(&format!("find:{}", self.query(cx))),
             Row::Package(package) => {
                 let package = self.chosen(&package);
@@ -1232,6 +1264,7 @@ impl Launcher {
             Row::Setting(found) => found.said().0.to_string(),
             Row::Toggle(toggle) => toggle_label(*toggle, self.around, cx).0,
             Row::Suggestion(text) => text.clone(),
+            Row::Component(r) => r.row.title.clone(),
             Row::Web(_, address, _) => address.clone(),
             Row::Package(p) => p.name.clone(),
             Row::Timer(_) | Row::More(..) | Row::Heading(_) => return None,
@@ -1449,6 +1482,60 @@ impl Launcher {
         next_group(&self.rows, self.selected, down)
     }
 
+    /// For a component that draws it (`search.results`).
+    fn tell(&self, query: &str, cx: &App) {
+        let mut group = "";
+        let mut all = Vec::new();
+        for (i, row) in self.rows.iter().enumerate() {
+            if let Row::Heading(text) = row {
+                group = text;
+                continue;
+            }
+            let app = match row {
+                Row::App(e) | Row::Tile(e) => Some(self.all[*e].id.clone()),
+                Row::Window(id) => self.windows.iter().find(|w| w.id == *id).map(|w| w.app_id.clone()),
+                _ => None,
+            };
+            let mut one = serde_json::json!({
+                "id": told_id(row),
+                "name": self.name_of(row, cx),
+                "about": self.about_of(row, query, cx),
+                "kind": self.kind_of(row, query).unwrap_or_default(),
+                "group": group,
+                "symbol": self.symbol(row, cx),
+                "selected": i == self.selected,
+            });
+            if let Some(app) = app {
+                one["icon"] = format!("app:{app}").into();
+            }
+            all.push(one);
+        }
+        crate::component_desktop::set("search.text", query.to_string());
+        crate::component_desktop::set("search.results", serde_json::Value::from(all).to_string());
+    }
+
+    /// One of the icons a component has.
+    fn symbol(&self, row: &Row, cx: &App) -> &'static str {
+        let named = match row {
+            Row::App(_) | Row::Tile(_) | Row::Window(_) => "window",
+            Row::File(path) => match file_kind(path) { "Folder" => "folder", "Image" => "image", _ => "file" },
+            Row::Action(_, glyph, _) | Row::Page(_, glyph, _) => glyph,
+            Row::Toggle(t) => toggle_label(*t, self.around, cx).1,
+            Row::Command(c) => actions::command_said(*c).2,
+            Row::Setting(found) => found.glyph(),
+            Row::Timer(_) => "clock",
+            Row::Component(r) => r.row.icon.as_str(),
+            Row::More(..) | Row::Package(_) => "package",
+            Row::Sum(..) => "calculator",
+            _ => "search",
+        };
+        crate::component_tree::ICONS.iter().find(|i| **i == named).copied().unwrap_or(match row {
+            Row::Component(_) => "plug",
+            Row::Page(..) | Row::Setting(_) => "settings",
+            _ => "zap",
+        })
+    }
+
     /// The favourites row counts as one row (Left/Right move within it).
     fn step(&self, down: bool) -> Option<usize> {
         let tile = |at: usize| matches!(self.rows.get(at), Some(Row::Tile(_)));
@@ -1521,6 +1608,31 @@ impl Launcher {
         }
         let (next, before) = (self.step(true), self.step(false));
         let on_tile = matches!(self.rows.get(self.selected), Some(Row::Tile(_)));
+        // A component has the favourites as it likes: each is a step, in both directions.
+        let drawn = crate::component_screen::drawn_by(|s| s.search, cx).is_some();
+        let empty = self.query(cx).is_empty();
+        let beside = |down: bool| {
+            let mut at = self.selected;
+            loop {
+                at = if down { at + 1 } else { at.checked_sub(1)? };
+                if !matches!(self.rows.get(at)?, Row::Heading(_)) {
+                    return Some(at);
+                }
+            }
+        };
+        if drawn && !control && !command {
+            let to = match key {
+                "down" => beside(true),
+                "up" => beside(false),
+                "right" if empty => beside(true),
+                "left" if empty => beside(false),
+                _ => None,
+            };
+            if let Some(at) = to {
+                self.go(at, cx);
+                return;
+            }
+        }
         let along = |at: Option<usize>| at.filter(|a| matches!(self.rows.get(*a), Some(Row::Tile(_))));
         match key {
             "escape" if self.asking.is_some() => {
@@ -1535,7 +1647,7 @@ impl Launcher {
             "enter" if command => self.reveal(self.selected, window),
             "enter" if control => self.start_other(self.selected, window, cx),
             "enter" => self.start(self.selected, window, cx),
-            "k" if control || command => self.open_menu(window, cx),
+            "k" if control || command => if !drawn { self.open_menu(window, cx) },
             "tab" => {
                 if let Some(at) = self.group_step(!event.keystroke.modifiers.shift) {
                     self.go(at, cx);
@@ -1575,7 +1687,7 @@ impl Launcher {
     fn icon(&self, row: &Row, cx: &App) -> AnyElement {
         let quiet = color::muted();
         let plain = |glyph: &str| div().size(px(24.)).flex().flex_none().items_center().justify_center().child(icons::glyph(glyph, 18., quiet)).into_any_element();
-        let tile = |glyph: &str| div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).bg(rgb(color::accent_fill())).child(icons::glyph(glyph, 14., color::on_accent())).into_any_element();
+        let tile = |glyph: &str| div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(crate::look::round(6.)).bg(rgb(color::accent_fill())).child(icons::glyph(glyph, 14., color::on_accent())).into_any_element();
         match row {
             Row::App(i) | Row::Tile(i) => app_icon(&self.all[*i], 24.),
             Row::Window(id) => match self.windows.iter().find(|w| w.id == *id).and_then(|w| self.entry_of(&w.app_id)) {
@@ -1583,7 +1695,7 @@ impl Launcher {
                 None => plain("window"),
             },
             Row::File(path) => {
-                let soft = |glyph: &str, fill: gpui::Rgba| div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(5.)).bg(fill).child(icons::glyph(glyph, 15., color::accent())).into_any_element();
+                let soft = |glyph: &str, fill: gpui::Rgba| div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(crate::look::round(5.)).bg(fill).child(icons::glyph(glyph, 15., color::accent())).into_any_element();
                 match file_kind(path) {
                     "Folder" => div().size(px(24.)).flex().flex_none().items_center().justify_center().child(icons::glyph("folder", 22., color::accent())).into_any_element(),
                     "Image" => soft("image", rgba((color::accent() << 8) | 0x38)),
@@ -1597,10 +1709,11 @@ impl Launcher {
             Row::Setting(found) => plain(found.glyph()),
             Row::Timer(_) => plain("clock"),
             Row::Suggestion(_) | Row::Web(..) => plain("search"),
+            Row::Component(r) => plain(crate::component_tree::ICONS.iter().find(|i| **i == r.row.icon).unwrap_or(&"plug")),
             Row::More(..) => plain("bag"),
             Row::Package(p) => match &p.icon {
                 Some(path) => div().size(px(24.)).flex().flex_none().child(img(crate::pictures::sharp(path, 24.)).size(px(24.))).into_any_element(),
-                None => div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).border_1().border_dashed().border_color(rgb(color::faint())).child(icons::glyph("plus", 12., quiet)).into_any_element(),
+                None => div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(crate::look::round(6.)).border_1().border_dashed().border_color(rgb(color::faint())).child(icons::glyph("plus", 12., quiet)).into_any_element(),
             },
             Row::Sum(..) | Row::Heading(_) => plain("calculator"),
         }
@@ -1616,6 +1729,7 @@ impl Launcher {
             Row::Sum(value, _) => value.clone(),
             Row::Timer(secs) => format!("Timer for {}", crate::island::length_said(*secs)),
             Row::Suggestion(text) => text.clone(),
+            Row::Component(r) => r.row.title.clone(),
             Row::Page(name, ..) => name.to_string(),
             Row::Action(_, _, which) if self.asking == Some(*which) => format!("{}?", action_name(*which)),
             Row::Action(_, _, which) => action_name(*which).to_string(),
@@ -1663,6 +1777,7 @@ impl Launcher {
                 }
             }
             Row::Package(p) => p.line.clone(),
+            Row::Component(r) => [r.row.value.as_str(), &r.row.detail].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" · "),
             Row::More(_, true) => format!("Matching “{query}” in Apps"),
             _ => String::new(),
         }
@@ -1679,6 +1794,7 @@ impl Launcher {
             Row::Page(..) | Row::Setting(_) => "Setting".into(),
             Row::Action(..) | Row::Toggle(_) | Row::Command(_) => "Command".into(),
             Row::Suggestion(_) | Row::Web(..) => "Web".into(),
+            Row::Component(r) => r.name.clone(),
             Row::Timer(_) => "Timer".into(),
             _ => return None,
         })
@@ -1733,7 +1849,7 @@ impl Launcher {
             .items_center()
             .gap(px(12.))
             .px(px(10.))
-            .rounded(px(ROW_RADIUS))
+            .rounded(crate::look::round(ROW_RADIUS))
             .cursor_pointer()
             .press()
             .when(on, |d| d.bg(picked()))
@@ -1764,7 +1880,7 @@ impl Launcher {
             .justify_center()
             .gap(px(8.))
             .px(px(4.))
-            .rounded(px(crate::look::shape::CONTROL))
+            .rounded(crate::look::round(crate::look::shape::CONTROL))
             .cursor_pointer()
             .press()
             .when(on, |d| d.bg(picked()))
@@ -1794,7 +1910,7 @@ impl Launcher {
                 .gap(px(8.))
                 .px(px(12.))
                 .child(div().max_w_full().font_family("Geist Mono").text_size(px(size)).line_height(px(size * 1.2)).font_weight(FontWeight::MEDIUM).truncate().child(figure))
-                .when_some(unit, |d, u| d.child(div().flex_none().text_size(px(12.5)).text_color(rgb(color::muted())).bg(crate::surface::well(0x0f)).rounded(px(10.)).px(px(10.)).py(px(2.)).child(u)))
+                .when_some(unit, |d, u| d.child(div().flex_none().text_size(px(12.5)).text_color(rgb(color::muted())).bg(crate::surface::well(0x0f)).rounded(crate::look::round(10.)).px(px(10.)).py(px(2.)).child(u)))
         };
         div()
             .id(i)
@@ -1803,7 +1919,7 @@ impl Launcher {
             .flex()
             .flex_none()
             .items_center()
-            .rounded(px(crate::look::shape::CONTROL))
+            .rounded(crate::look::round(crate::look::shape::CONTROL))
             .bg(if on { picked() } else { crate::surface::well(0x0a) })
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| this.start(i, window, cx)))
@@ -1833,14 +1949,14 @@ impl Launcher {
         let quiet = color::muted();
         let picture = match &p.icon {
             Some(path) => img(crate::pictures::sharp(path, 52.)).size(px(52.)).into_any_element(),
-            None => div().size(px(52.)).flex().items_center().justify_center().rounded(px(12.)).bg(crate::surface::well(0x0f)).child(icons::glyph(if p.app { "apps" } else { "terminal" }, 26., quiet)).into_any_element(),
+            None => div().size(px(52.)).flex().items_center().justify_center().rounded(crate::look::round(12.)).bg(crate::surface::well(0x0f)).child(icons::glyph(if p.app { "apps" } else { "terminal" }, 26., quiet)).into_any_element(),
         };
         let head = div()
             .flex()
             .items_center()
             .gap(px(14.))
             .child(div().flex_none().child(picture))
-            .child(div().flex().flex_col().gap(px(3.)).min_w_0().child(div().text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).line_clamp(2).child(p.name.clone())).when(!p.line.is_empty(), |d| d.child(div().text_size(px(text::CALLOUT)).text_color(rgb(quiet)).line_clamp(3).child(p.line.clone()))));
+            .child(div().flex().flex_col().gap(px(3.)).min_w_0().child(div().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).line_clamp(2).child(p.name.clone())).when(!p.line.is_empty(), |d| d.child(div().text_size(px(text::CALLOUT)).text_color(rgb(quiet)).line_clamp(3).child(p.line.clone()))));
         let all = sources(p);
         let picker = (all.len() > 1).then(|| {
             let pills = all.into_iter().enumerate().map(|(n, (address, origin))| {
@@ -1850,7 +1966,7 @@ impl Launcher {
                     .id(("launcher-source", n))
                     .px(px(10.))
                     .py(px(5.))
-                    .rounded(px(7.))
+                    .rounded(crate::look::round(7.))
                     .text_size(px(12.5))
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(color::accent_fill())).text_color(rgb(color::on_accent())).font_weight(FontWeight::MEDIUM))
@@ -1902,7 +2018,7 @@ impl Launcher {
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
         let folder = path.rsplit_once('/').map_or(String::new(), |(f, _)| f.replacen(&home, "~", 1));
         let shown = match &about.shown {
-            preview::Shown::Picture(picture) => img(picture.clone()).size_full().rounded(px(crate::look::shape::CONTROL)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
+            preview::Shown::Picture(picture) => img(picture.clone()).size_full().rounded(crate::look::round(crate::look::shape::CONTROL)).object_fit(gpui::ObjectFit::Contain).into_any_element(),
             preview::Shown::Lines(lines) => div()
                 .size_full()
                 .p(px(10.))
@@ -1916,7 +2032,7 @@ impl Launcher {
                 .into_any_element(),
             preview::Shown::Icon => icons::glyph(about.glyph, 56., color::muted()).into_any_element(),
         };
-        let stage = div().w(px(inner)).h(px(PREVIEW_PICTURE)).flex().flex_none().items_center().justify_center().rounded(px(crate::look::shape::CONTROL)).bg(crate::surface::well(0x0f)).overflow_hidden().child(shown);
+        let stage = div().w(px(inner)).h(px(PREVIEW_PICTURE)).flex().flex_none().items_center().justify_center().rounded(crate::look::round(crate::look::shape::CONTROL)).bg(crate::surface::well(0x0f)).overflow_hidden().child(shown);
         let mut facts = vec![("Where", folder)];
         facts.extend(about.facts.iter().map(|(l, v)| (*l, v.clone())));
         div()
@@ -2002,7 +2118,7 @@ impl Launcher {
                     .items_center()
                     .gap(px(10.))
                     .px(px(8.))
-                    .rounded(px(7.))
+                    .rounded(crate::look::round(7.))
                     .text_size(px(13.5))
                     .cursor_pointer()
                     .when(n == menu.lit, |d| d.bg(picked()))
@@ -2032,7 +2148,7 @@ impl Launcher {
             .w(px(MENU_WIDTH))
             .flex()
             .flex_col()
-            .rounded(px(crate::look::shape::MENU))
+            .rounded(crate::look::round(crate::look::shape::MENU))
             .border_1()
             .border_color(color::hairline())
             .bg(rgb(color::panel()))
@@ -2156,6 +2272,19 @@ impl Render for Launcher {
             let (built, q, rows) = (at.elapsed(), query.clone(), self.rows.len());
             window.on_next_frame(move |_, _| eprintln!("launcher: “{q}”: {rows} lines built in {:.1} ms, drawn in {:.1} ms", built.as_secs_f64() * 1000., at.elapsed().as_secs_f64() * 1000.));
         }
+        if let Some(drawn) = crate::component_screen::drawn_by(|s| s.search, cx) {
+            self.tell(&query, cx);
+            return div()
+                .size_full()
+                .relative()
+                .bg(rgba(crate::surface::DIM))
+                .on_key_down(cx.listener(Self::key))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
+                // What's typed goes through the field, with its keys, its paste and its input method.
+                .child(div().absolute().top_0().left_0().w(px(300.)).h(px(FIELD)).opacity(0.).child(self.search.clone()))
+                .child(drawn.placed(true, cx))
+                .into_any_element();
+        }
         let screen = window.viewport_size();
         let tall = HEIGHT.min(f32::from(screen.height) / crate::look::scale() - 48.).max(160.);
         let pane = self.pane(cx);
@@ -2224,7 +2353,7 @@ impl Render for Launcher {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(
                 crate::surface::sheet_round("panel", RADIUS, cx)
                     .relative()
@@ -2248,6 +2377,7 @@ impl Render for Launcher {
                     .child(footer)
                     .children(menu),
             )
+            .into_any_element()
     }
 }
 

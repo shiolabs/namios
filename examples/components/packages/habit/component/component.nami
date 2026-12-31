@@ -1,0 +1,45 @@
+from ./functions import habit
+
+component "Habit" {
+	about "One daily habit: today, the days in a row and the last week."
+	places {
+		widget
+		settings
+	}
+	every "10m"
+	state {
+		name "Read 20 pages"
+	}
+	data {
+		now habit.state
+		week habit.week
+	}
+	view {
+		section {
+			text-field "Habit" name
+			switch "Done today" now.done {
+				change {
+					habit.set-today value
+				}
+			}
+			row "Days in a row" now.streak
+			row "Days this month" now.month
+			chart "Last 7 days" week {
+				x day
+				y done
+			}
+		}
+	}
+	widget {
+		size small
+		text name
+		text "{now.streak} days" {
+			headline true
+		}
+		switch "Today" now.done {
+			change {
+				habit.set-today value
+			}
+		}
+	}
+}

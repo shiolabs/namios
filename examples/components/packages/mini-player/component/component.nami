@@ -1,0 +1,105 @@
+from ui import {
+	input
+	motion
+	shape
+}
+from desktop import media
+
+part control name icon press {
+	shape.box {
+		width 36
+		height 36
+		radius 18
+		align center
+		justify center
+		about name
+		press-fill soft
+		shape.icon icon {
+			size 16
+		}
+		click {
+			press
+		}
+	}
+}
+
+component "Mini Player" {
+	about "What plays, as a small cover that opens under the pointer."
+	places {
+		screen
+	}
+	state {
+		open false
+	}
+	data {
+		song media.now
+	}
+	screen {
+		at bottom-right
+		x -24
+		y -24
+		layer top
+		if song {
+			shape.box {
+				direction row
+				align center
+				gap 12
+				padding 8
+				radius 20
+				fill surface
+				shadow soft
+				about "What plays"
+				motion.enter up
+				motion.leave down
+				input.hover {
+					set open input.on
+				}
+				if song.art {
+					shape.image song.art {
+						size 56
+						radius 12
+						about song.title
+					}
+				}
+				if open {
+					shape.box {
+						gap 2
+						motion.enter right
+						shape.text song.title {
+							size 13
+							weight semibold
+							max-width 180
+						}
+						if song.artist {
+							shape.text song.artist {
+								size 12
+								color muted
+								max-width 180
+							}
+						}
+					}
+					shape.box {
+						direction row
+						motion.enter right
+						control "Previous" "previous" {
+							media.previous
+						}
+						if song.playing {
+							control "Pause" "pause" {
+								media.toggle
+							}
+						}
+						else {
+							control "Play" "play" {
+								media.toggle
+							}
+						}
+						control "Next" "next" {
+							media.next
+						}
+					}
+				}
+			}
+		}
+	}
+}

@@ -148,7 +148,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             }
             Some(Err(why)) => {
                 page = page
-                    .child(div().p(px(14.)).rounded(px(crate::look::shape::CONTROL)).bg(rgb(color::bad_soft())).text_color(rgb(color::bad())).text_size(px(text::CALLOUT)).font_family("Geist Mono").child(why.clone()))
+                    .child(div().p(px(14.)).rounded(crate::look::round(crate::look::shape::CONTROL)).bg(rgb(color::bad_soft())).text_color(rgb(color::bad())).text_size(px(text::CALLOUT)).font_family("Geist Mono").child(why.clone()))
                     .child(div().flex().child(button("again", "Back", false, true).on_click(cx.listener(|g, _, _, cx| {
                         g.os.install.step = None;
                         g.os.install.finished = None;

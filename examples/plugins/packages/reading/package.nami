@@ -1,8 +1,0 @@
-// The page you are on in a book.
-package reading {
-	files {
-		~/.local/share/nami/plugins/reading {
-			source ./plugin
-		}
-	}
-}

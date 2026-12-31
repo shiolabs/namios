@@ -155,6 +155,7 @@ pub fn set_awake(on: bool) {
 }
 
 /// Keep awake: no timeouts, but it still locks on request and before sleep.
+/// (`nami-desktop lock` runs the lock screen the desktop has, whichever package's.)
 fn away_line(s: &Settings, awake: bool) -> Vec<String> {
     let power = &s.power;
     let (screen, sleep) = if awake {
@@ -175,7 +176,9 @@ fn away_line(s: &Settings, awake: bool) -> Vec<String> {
     when(sleep, "systemctl suspend");
     // An update's desktop takes this one's place while nobody's looking (newer.rs), before it locks.
     let quiet = screen.map_or(newer::QUIET, |m| newer::QUIET.min(m * 30));
-    line.splice(2..2, ["timeout".to_string(), quiet.to_string(), "nami-desktop newer".to_string()]);
+    if crate::roles::others_shell().is_none() {
+        line.splice(2..2, ["timeout".to_string(), quiet.to_string(), "nami-desktop newer".to_string()]);
+    }
     line.extend(["lock".to_string(), "nami-desktop lock".to_string()]);
     if power.lock_on_sleep {
         line.extend(["before-sleep".to_string(), "nami-desktop lock".to_string()]);
@@ -184,7 +187,8 @@ fn away_line(s: &Settings, awake: bool) -> Vec<String> {
 }
 
 fn copied_line(s: &Settings) -> Vec<String> {
-    if s.clipboard_items == 0 {
+    // (The history is our shell's, as is what shows it.)
+    if s.clipboard_items == 0 || crate::roles::others_shell().is_some() {
         return Vec::new();
     }
     ["wl-paste", "--watch", "cliphist", "-max-items", &s.clipboard_items.to_string(), "store"].map(String::from).to_vec()

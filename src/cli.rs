@@ -231,14 +231,14 @@ pub(crate) enum OsCommand {
     /// then the seed goes (root; nami-seed.service)
     #[command(hide = true)]
     SeedFinish,
-    /// Write, check and preview a desktop plugin
+    /// Write, check and preview a desktop component
     ///
-    /// Write a plugin for the bar, the desktop and Settings. `new` makes a
+    /// Write a component for the bar, the desktop and Settings. `new` makes a
     /// package with one, `check` runs it everywhere it shows and says what's
     /// wrong, `preview` draws it into a picture. How to write one: the skill
-    /// namios-plugins
-    #[command(disable_help_flag = true)]
-    Plugin {
+    /// namios-components
+    #[command(disable_help_flag = true, alias = "plugin")]
+    Component {
         /// new <name>, check [folder], preview [folder] or functions
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -246,7 +246,7 @@ pub(crate) enum OsCommand {
 }
 
 /// Listed in the namiOS group of `nami help --all`, and of `nami help` on namiOS.
-pub const HELP_GROUP: &[&str] = &["usb", "iso", "install-to", "start-once", "plugin"];
+pub const HELP_GROUP: &[&str] = &["usb", "iso", "install-to", "start-once", "component"];
 
 /// Examples under their `--help`.
 pub const EXAMPLES: &[(&str, &[(&str, &str)])] = &[
@@ -279,9 +279,9 @@ pub(crate) fn daemon_allows(args: &[String], uid: u32, name: &str) -> Option<Res
 pub(crate) fn run(root: &Path, m: &clap::ArgMatches) -> Result<()> {
     match OsCommand::from_arg_matches(m)? {
         // nami-gui draws it with the desktop's own components, so it's all there.
-        OsCommand::Plugin { args } => {
+        OsCommand::Component { args } => {
             use std::os::unix::process::CommandExt;
-            Err(std::process::Command::new("nami-gui").arg("plugin").args(args).exec()).context("starting nami-gui, which draws plugins")
+            Err(std::process::Command::new("nami-gui").arg("component").args(args).exec()).context("starting nami-gui, which draws components")
         }
         OsCommand::SeedTake => {
             ensure!(profile::is_root(), "this runs as root, as the computer starts");

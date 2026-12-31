@@ -1,8 +1,0 @@
-// A list of tasks, kept on this computer.
-package tasks {
-	files {
-		~/.local/share/nami/plugins/tasks {
-			source ./plugin
-		}
-	}
-}

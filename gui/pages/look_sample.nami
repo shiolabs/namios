@@ -1,0 +1,50 @@
+component "Look" {
+	about "One of each control, to see a design and a theme on."
+	places {
+		settings
+	}
+	state {
+		on true
+		off false
+		level 60
+		size "medium"
+		name ""
+	}
+	view {
+		section "Display" {
+			slider "Brightness" level {
+				min 0
+				max 100
+				unit "%"
+			}
+			switch "Automatic brightness" on
+			switch "Night Light" off {
+				detail "Warmer colors after sunset."
+			}
+		}
+		section "Text" {
+			choice "Size" size {
+				options {
+					small "Small"
+					medium "Medium"
+					large "Large"
+				}
+			}
+			text-field "Name" name {
+				placeholder "Ada's computer"
+			}
+			row "Font" "Regular"
+		}
+		button "Reset" {
+			click {
+				set level 60
+			}
+		}
+		button "Save" {
+			main true
+			click {
+				set level 60
+			}
+		}
+	}
+}

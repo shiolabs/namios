@@ -1,0 +1,17 @@
+from desktop import keyboard
+
+component "Keyboard Layout" {
+	about "The keyboard layout in use. A press changes to the next one."
+	places {
+		bar
+	}
+	data {
+		now keyboard.layout
+	}
+	bar {
+		text now
+		click {
+			keyboard.next-layout
+		}
+	}
+}

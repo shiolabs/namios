@@ -79,7 +79,7 @@ fn plot(bars: Vec<(Option<f32>, bool)>, scale: f32, unit: &str, under: Vec<Strin
             div()
                 .w_full()
                 .h(px(if v.is_some() { h.max(2.) } else { 0. }))
-                .rounded_t(px(3.))
+                .rounded_t(crate::look::round(3.))
                 .bg(rgb(if charging { color::accent_fill() } else { color::faint() })),
         )
     }));
@@ -147,7 +147,7 @@ pub fn cards(g: &Shell, story: &Story, cx: &mut Context<Shell>) -> Vec<Div> {
             .gap(px(6.))
             .text_size(px(text::META))
             .text_color(rgb(color::muted()))
-            .child(div().size(px(8.)).rounded(px(2.)).bg(rgb(color::accent_fill())))
+            .child(div().size(px(8.)).rounded(crate::look::round(2.)).bg(rgb(color::accent_fill())))
             .child("Charging")
     });
     let foot = days.then(|| div().text_size(px(text::META)).text_color(rgb(color::muted())).child("How much of a full charge was used each day."));

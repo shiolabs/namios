@@ -18,6 +18,8 @@ pub struct Wallpaper {
     size: (u32, u32),
     /// The bar's height in picture pixels is `bar::HEIGHT * scale`.
     scale: f32,
+    /// The bar was at the bottom.
+    low: bool,
     picture: Option<Arc<RenderImage>>,
     /// Main screen only.
     desk: Option<gpui::Entity<crate::desk::Desk>>,
@@ -71,7 +73,7 @@ pub fn open(display: &dyn PlatformDisplay, kind: Kind, cx: &mut App) -> Option<W
             })
             .detach();
             let desk = (kind == Kind::Files).then(|| crate::desk::Desk::new(window, cx));
-            let mut wallpaper = Wallpaper { path: String::new(), size, scale, picture: None, desk };
+            let mut wallpaper = Wallpaper { path: String::new(), size, scale, low: crate::bar::at_bottom(), picture: None, desk };
             wallpaper.look(cx);
             wallpaper
         });
@@ -107,11 +109,12 @@ const WALLPAPER: i32 = 1;
 const WIDGETS: i32 = 2;
 const SETTINGS: i32 = 3;
 const MONITOR: i32 = 4;
+const DESIGN: i32 = 5;
 
 pub fn menu_by_keys(cx: &mut App) {
     let Some(display) = crate::surface::display_in_use(cx) else { return };
     let (width, height) = crate::screen::of(display.as_ref());
-    open_menu(gpui::point(px(12.), px(crate::bar::HEIGHT + 12.)), gpui::size(gpui::px(width), gpui::px(height)), true, desktop_entries(), Rc::new(desktop_choice), cx);
+    open_menu(gpui::point(px(12.), px(crate::bar::top_room() + 12.)), gpui::size(gpui::px(width), gpui::px(height)), true, desktop_entries(), Rc::new(desktop_choice), cx);
 }
 
 pub fn desktop_entries() -> Vec<crate::menu::Entry> {
@@ -119,6 +122,7 @@ pub fn desktop_entries() -> Vec<crate::menu::Entry> {
     vec![
         Entry::new(WALLPAPER, "Change Wallpaper…"),
         Entry::new(WIDGETS, "Edit Widgets…"),
+        Entry::new(DESIGN, "Design Desktop…"),
         Entry::line(),
         Entry::new(SETTINGS, "Settings").keys(crate::app_menu::key_for_desktop("settings")),
         Entry::new(MONITOR, "System Monitor").keys(crate::app_menu::key_for_desktop("processes")),
@@ -129,6 +133,7 @@ pub fn desktop_choice(id: i32, cx: &mut App) {
     match id {
         WALLPAPER => crate::niri::open_settings("appearance"),
         WIDGETS => crate::widgets::edit(true, cx),
+        DESIGN => crate::niri::open_settings("appearance"),
         SETTINGS => crate::niri::open_settings(""),
         MONITOR => crate::monitor::open(cx),
         _ => {}
@@ -151,7 +156,7 @@ pub fn open_menu(position: gpui::Point<gpui::Pixels>, screen: gpui::Size<gpui::P
     let outside = crate::surface::catch_outside(display.as_ref(), cx);
     let options = crate::surface::over_screen("desktop-menu", display.as_ref());
         // The menu surface starts below the bar; flip left or up when there's no room.
-    let (x, y) = (position.x, position.y - px(crate::bar::HEIGHT));
+    let (x, y) = (position.x, position.y - px(crate::bar::top_room()));
     let room_below = screen.height - px(crate::bar::HEIGHT);
     let x = if x + px(crate::menu::WIDTH + 8.) > screen.width { (x - px(crate::menu::WIDTH)).max(px(4.)) } else { x };
     let y = if y + px(tall + 8.) > room_below { (y - px(tall)).max(px(4.)) } else { y.max(px(4.)) };
@@ -175,7 +180,7 @@ fn held_at(at: gpui::Point<gpui::Pixels>, let_go: bool, cx: &mut App) {
     let _ = open.update(cx, |menu, window, cx| {
         let Some(held) = menu.held.as_mut() else { return };
         // The menu surface starts below the bar.
-        let at = gpui::point(at.x, at.y - px(crate::bar::HEIGHT));
+        let at = gpui::point(at.x, at.y - px(crate::bar::top_room()));
         held.saw(at);
         let (in_child, under) = menu.under(at);
         if let_go {
@@ -458,11 +463,12 @@ pub fn linear(channel: u8) -> f32 {
 }
 
 /// BGRA picture `width` pixels wide.
-fn under_bar(pixels: &[u8], width: u32, rows: u32) -> [Under; STRIPS] {
+fn under_bar(pixels: &[u8], width: u32, rows: u32, low: bool) -> [Under; STRIPS] {
     let table: Vec<f32> = (0..=255u8).map(linear).collect();
     let mut sums = [(0f64, 0f64, 0usize); STRIPS];
     let width = width.max(1) as usize;
     let n = (width * rows as usize * 4).min(pixels.len());
+    let pixels = if low { &pixels[pixels.len() - n..] } else { pixels };
     // Every fourth pixel is enough.
     for (i, px) in pixels[..n].chunks_exact(16).enumerate() {
         let strip = ((i * 4) % width * STRIPS / width).min(STRIPS - 1);
@@ -492,12 +498,13 @@ impl Wallpaper {
         self.path = path.clone();
         let (width, height) = self.size;
         let rows = (crate::bar::HEIGHT * self.scale).ceil() as u32;
+        let low = self.low;
         // Spawn now, not when the UI thread is free: decoding overlaps startup.
         let asked = path.clone();
         let making = cx.background_executor().spawn(async move {
             crate::mark("a wallpaper's picture asked for");
             let picture = shared_picture(&asked, width, height);
-            let light = picture.as_ref().and_then(|p| Some(under_bar(p.as_bytes(0)?, width, rows)));
+            let light = picture.as_ref().and_then(|p| Some(under_bar(p.as_bytes(0)?, width, rows, low)));
             (picture, light)
         });
         cx.spawn(async move |this, cx| {
@@ -510,7 +517,7 @@ impl Wallpaper {
             let _ = this.update(cx, |this, cx| {
                 crate::give_back(cx);
                 // A picture that fails keeps the current one; stale results are ignored.
-                if picture.is_some() && this.path == path && this.size == (width, height) {
+                if picture.is_some() && this.path == path && (this.size, this.low) == ((width, height), low) {
                     if let Some(light) = light {
                         let changed = UNDER_BAR.lock().map(|mut u| u.replace(light) != Some(light)).unwrap_or(false);
                         if changed {
@@ -533,7 +540,8 @@ impl Render for Wallpaper {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (viewport, scale) = (window.viewport_size(), window.scale_factor());
         let now = ((f32::from(viewport.width) * scale).round() as u32, (f32::from(viewport.height) * scale).round() as u32);
-        if now != self.size && now.0 > 0 && now.1 > 0 {
+        if (now, crate::bar::at_bottom()) != (self.size, self.low) && now.0 > 0 && now.1 > 0 {
+            self.low = crate::bar::at_bottom();
             self.size = now;
             self.scale = scale;
             self.path.clear();
@@ -577,17 +585,18 @@ mod tests {
     fn what_is_under_the_bar() {
         let (white, black): (&[[u8; 3]], &[[u8; 3]]) = (&[[255, 255, 255]], &[[0, 0, 0]]);
         let all = |strips: [Under; STRIPS]| under_span(&strips, 0., 1.);
-        assert_eq!(all(under_bar(&picture(&[white], [0, 0, 0], 256, 40, 8), 256, 8)).luminance, 255);
-        assert_eq!(all(under_bar(&picture(&[black], [255, 255, 255], 256, 40, 8), 256, 8)).luminance, 0);
+        assert_eq!(all(under_bar(&picture(&[white], [0, 0, 0], 256, 40, 8), 256, 8, false)).luminance, 255);
+        assert_eq!(all(under_bar(&picture(&[black], [255, 255, 255], 256, 40, 8), 256, 8, false)).luminance, 0);
         // Mid grey (sRGB 128) is about a fifth as light as white.
-        let grey = all(under_bar(&picture(&[&[[128, 128, 128]]], [0, 0, 0], 256, 40, 8), 256, 8));
+        let grey = all(under_bar(&picture(&[&[[128, 128, 128]]], [0, 0, 0], 256, 40, 8), 256, 8, false));
         assert!((50..58).contains(&grey.luminance) && grey.spread == 0, "{grey:?}");
-        let sky = under_bar(&picture(&[black, black, white, white], [0, 0, 0], 256, 40, 8), 256, 8);
+        let sky = under_bar(&picture(&[black, black, white, white], [0, 0, 0], 256, 40, 8), 256, 8, false);
         assert_eq!((under_span(&sky, 0., 0.5).luminance, under_span(&sky, 0.5, 1.).luminance), (0, 255));
         let both = under_span(&sky, 0.25, 0.75);
         assert!((120..135).contains(&both.luminance) && both.spread > 120, "{both:?}");
-        let clouds = all(under_bar(&picture(&[&[[255, 255, 255], [0, 0, 0]]], [0, 0, 0], 256, 40, 8), 256, 8));
+        let clouds = all(under_bar(&picture(&[&[[255, 255, 255], [0, 0, 0]]], [0, 0, 0], 256, 40, 8), 256, 8, false));
         assert!((120..135).contains(&clouds.luminance) && clouds.spread > 120, "{clouds:?}");
-        assert_eq!(all(under_bar(&[], 256, 8)), Under::default());
+        assert_eq!(all(under_bar(&picture(&[white], [0, 0, 0], 256, 40, 8), 256, 8, true)).luminance, 0);
+        assert_eq!(all(under_bar(&[], 256, 8, false)), Under::default());
     }
 }

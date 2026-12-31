@@ -1,8 +1,0 @@
-// Daily downloads of an npm package.
-package npm-downloads {
-	files {
-		~/.local/share/nami/plugins/npm-downloads {
-			source ./plugin
-		}
-	}
-}

@@ -1,0 +1,13 @@
+// The bar's items that are components (share/namios/components): the keyboard layout, the processor and
+// the memory. The bar's lists have them by their folders' names. The free space and the time since
+// the start are off until they're turned on in Settings.
+package namios-bar {
+	version 1.0.0
+	source ./components
+	install `
+		mkdir -p $out/share/namios/components
+		cp -r free-space layout memory processor uptime $out/share/namios/components/
+		# (nami's own packages are written without the mode.)
+		chmod +x $out/share/namios/components/free-space/functions/disk/space $out/share/namios/components/uptime/functions/clock/uptime
+		`
+}

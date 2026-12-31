@@ -258,7 +258,7 @@ fn stepper(login: &str, end: bool, time: &str, cx: &mut Context<Shell>) -> Div {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(crate::look::shape::ROW))
+            .rounded(crate::look::round(crate::look::shape::ROW))
             .border_1()
             .border_color(color::hairline())
             .bg(rgb(color::panel()))

@@ -1,0 +1,86 @@
+from ./functions import dictation
+
+component "Dictation" {
+	about "Speech into the text field that has the cursor, transcribed on this computer."
+	places {
+		island
+		settings
+	}
+	data {
+		now dictation.state
+		model dictation.model
+	}
+	view {
+		section "Speech model" {
+			if model.there {
+				button "Remove" {
+					title "Parakeet Ultra"
+					detail "Downloaded, {model.size}"
+					click {
+						dictation.remove-model
+					}
+				}
+			}
+			else {
+				if model.downloading {
+					progress "Parakeet Ultra" model.done {
+						max model.size
+						detail "{model.done} of {model.size}"
+					}
+					button "Stop" {
+						title "Download"
+						detail "The part that is downloaded is kept."
+						click {
+							dictation.stop-model
+						}
+					}
+				}
+				else {
+					button "Download" {
+						title "Parakeet Ultra"
+						detail "{model.size}, 25 European languages"
+						main true
+						click {
+							dictation.download-model
+						}
+					}
+				}
+			}
+			if model.failed {
+				text model.failed
+			}
+			note "By Moondream, trained from NVIDIA's Parakeet TDT 0.6B v3. Licence: CC BY 4.0."
+		}
+		section {
+			row "Start and stop" "Super+Shift+D" {
+				detail "With Mac keys: Super+Alt+D"
+			}
+		}
+	}
+	island {
+		if now.listening {
+			icon "mic"
+			text "Listening"
+			elapsed now.since
+			click {
+				dictation.stop
+			}
+			button "Cancel" {
+				icon "stop"
+				click {
+					dictation.cancel
+				}
+			}
+		}
+		if now.transcribing {
+			icon "text"
+			text "Transcribing"
+			button "Cancel" {
+				icon "stop"
+				click {
+					dictation.cancel
+				}
+			}
+		}
+	}
+}

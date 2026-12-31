@@ -1,0 +1,8 @@
+// The Dock on a quarter circle in the corner, around the time.
+package orbit {
+	files {
+		~/.local/share/nami/components/orbit {
+			source ./component
+		}
+	}
+}

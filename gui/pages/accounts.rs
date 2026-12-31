@@ -874,7 +874,7 @@ pub fn overlay(g: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     use crate::look::button;
     if let Some((path, who)) = g.os.accounts.removing.clone() {
         let card = div()
-            .child(div().text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).child(format!("Remove {who}?")))
+            .child(div().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).child(format!("Remove {who}?")))
             .child(div().text_size(px(text::BODY)).text_color(rgb(color::muted())).child("Its calendars and contacts are removed from this computer."))
             .child(
                 div()
@@ -897,7 +897,7 @@ pub fn overlay(g: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             cx.notify();
         }))
     };
-    let title = |t: String| div().text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).child(t);
+    let title = |t: String| div().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).child(t);
     let card = match sheet {
         Sheet::Picking => {
             let kinds = Kind::offered();

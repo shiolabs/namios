@@ -1,0 +1,8 @@
+// The processor and the memory of the last minute, as lines on the desktop.
+package pulse {
+	files {
+		~/.local/share/nami/components/pulse {
+			source ./component
+		}
+	}
+}

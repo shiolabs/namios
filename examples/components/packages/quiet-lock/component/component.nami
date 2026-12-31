@@ -1,0 +1,138 @@
+from std import {
+	list
+	time
+}
+from desktop import {
+	media
+	notifications
+}
+from ui import {
+	motion
+	shape
+}
+
+part control name icon press {
+	shape.box {
+		width 36
+		height 36
+		radius 18
+		align center
+		justify center
+		about name
+		press-fill soft
+		shape.icon icon {
+			size 16
+		}
+		click {
+			press
+		}
+	}
+}
+
+component "Quiet Lock" {
+	about "A lock screen: the time in large figures at the left, with what plays and the notifications under it."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		clock time.now
+		day time.day clock
+		song media.now
+		waiting notifications.all
+		newest list.first waiting 3
+	}
+	screen {
+		at left
+		x 96
+		replaces lock-screen
+		password right
+		shape.box {
+			width 460
+			gap 28
+			shape.box {
+				shape.text day {
+					size 28
+					weight medium
+				}
+				shape.text "{clock}" {
+					size 144
+					weight light
+				}
+			}
+			if song {
+				shape.box {
+					direction row
+					align center
+					gap 14
+					padding 10
+					radius 22
+					fill surface
+					motion.enter up
+					about "What plays"
+					if song.art {
+						shape.image song.art {
+							size 56
+							radius 14
+							about song.title
+						}
+					}
+					shape.box {
+						gap 2
+						width 214
+						shape.text song.title {
+							size 14
+							weight semibold
+							max-width 220
+						}
+						if song.artist {
+							shape.text song.artist {
+								size 14
+								color muted
+								max-width 220
+							}
+						}
+					}
+					control "Previous" "previous" {
+						media.previous
+					}
+					if song.playing {
+						control "Pause" "pause" {
+							media.toggle
+						}
+					}
+					else {
+						control "Play" "play" {
+							media.toggle
+						}
+					}
+					control "Next" "next" {
+						media.next
+					}
+				}
+			}
+			shape.box {
+				gap 10
+				for n in newest {
+					shape.box {
+						gap 2
+						padding 14
+						radius 18
+						fill surface
+						motion.enter up
+						shape.text n.app {
+							size 14
+							color muted
+						}
+						shape.text n.title {
+							size 14
+							weight semibold
+							max-width 420
+						}
+					}
+				}
+			}
+
+		}
+	}
+}

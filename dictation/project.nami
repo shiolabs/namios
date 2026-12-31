@@ -1,0 +1,17 @@
+from nixpkgs import {
+	cmake
+	gcc
+	ninja
+	wayland
+	wayland-scanner
+}
+
+project namios-dictation {
+	packages {
+		cmake
+		gcc
+		ninja
+		wayland
+		wayland-scanner
+	}
+}

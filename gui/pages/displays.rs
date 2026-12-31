@@ -567,11 +567,12 @@ fn arrangement(g: &Shell, screens: &[Screen], cx: &mut Context<Shell>) -> Div {
             .items_center()
             .justify_center()
             .gap(px(2.))
-            .rounded(px(6.))
+            .rounded(crate::look::round(6.))
             .border_2()
             .border_color(if dragging { rgb(color::accent_fill()) } else { color::switch_off() })
             .bg(rgb(color::soft()))
             .cursor_grab()
+            .touch_drags()
             .when(dragging, |d| d.shadow(crate::look::lifted_shadow()))
             .when(main(&s.name), |d| d.child(div().absolute().top(px(5.)).left(px(6.)).right(px(6.)).h(px(4.)).rounded_full().bg(crate::ui::ink(0x59))))
             .child(div().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::text())).child(s.name.clone()))
@@ -617,7 +618,7 @@ fn arrangement(g: &Shell, screens: &[Screen], cx: &mut Context<Shell>) -> Div {
         .flex_col()
         .gap(px(8.))
         .p(px(crate::look::shape::MODULE_INSET))
-        .child(div().flex().justify_center().child(div().relative().w(px(ROOM.0)).h(px(ROOM.1)).max_w_full().rounded(px(crate::look::shape::ROW)).bg(color::segment_track()).children(tiles).child(follow)))
+        .child(div().flex().justify_center().child(div().relative().w(px(ROOM.0)).h(px(ROOM.1)).max_w_full().rounded(crate::look::round(crate::look::shape::ROW)).bg(color::segment_track()).children(tiles).child(follow)))
         .child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child("Drag the displays to match how they're arranged on your desk. The bar at the top marks the main display."))
 }
 

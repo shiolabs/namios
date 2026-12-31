@@ -80,13 +80,29 @@ fn installable(name: &str) -> bool {
     !mmc_part && !["loop", "ram", "zram", "sr", "fd", "dm-", "md", "nbd"].iter().any(|p| name.starts_with(p))
 }
 
-/// Whole disks, not the running one, CD drives or RAM disks.
+/// A Mac with Apple's own processor, from its device tree's `compatible`.
+fn apple_silicon(compatible: &[u8]) -> bool {
+    compatible.split(|b| *b == 0).any(|c| c == b"apple,arm-platform")
+}
+
+/// Such a Mac's internal disk: macOS, its recovery and what the Mac starts with are on it, and
+/// without them it starts again only from another Mac (DFU). `device`: the disk in /sys, resolved.
+fn macs_own(compatible: &[u8], device: &Path) -> bool {
+    apple_silicon(compatible) && !device.to_string_lossy().contains("/usb")
+}
+
+fn is_macs_own(name: &str) -> bool {
+    let compatible = std::fs::read("/proc/device-tree/compatible").unwrap_or_default();
+    std::fs::canonicalize(Path::new("/sys/block").join(name)).is_ok_and(|p| macs_own(&compatible, &p))
+}
+
+/// Whole disks, not the running one, CD drives, RAM disks or a Mac's internal one.
 fn candidates() -> Result<Vec<Disk>> {
     let running = root_disk()?;
     let mut out = Vec::new();
     for e in std::fs::read_dir("/sys/block")?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name == running || !installable(&name) {
+        if name == running || !installable(&name) || is_macs_own(&name) {
             continue;
         }
         let dir = e.path();
@@ -223,6 +239,7 @@ pub fn install(disk: Option<&Path>, yes: bool, encrypt: bool, choice: Choice, si
             let name = real.file_name().unwrap_or_default().to_string_lossy().into_owned();
             ensure!(!Path::new(&format!("/sys/class/block/{name}/partition")).exists(), "{} is a partition; give the whole disk (like /dev/nvme0n1, not /dev/nvme0n1p1)", d.display());
             ensure!(name != root_disk()?, "{} is the disk this computer is running from", d.display());
+            ensure!(!is_macs_own(&name), "{} is this Mac's internal disk: macOS and what the Mac starts with are on it, and namiOS can't be installed beside them yet. Install onto an external drive. Nothing was changed.", d.display());
             disks.into_iter().find(|x| x.name == name).ok_or_else(|| anyhow!("{}: not a disk nami can install onto", d.display()))?
         }
         None => {
@@ -715,6 +732,17 @@ mod tests {
     use super::*;
 
     // Another disk's namiOS keeps its firmware entry; this partition's and gone ones' go.
+    #[test]
+    fn a_macs_internal_disk_is_never_offered() {
+        let mac: &[u8] = b"apple,j414s\0apple,t6020\0apple,arm-platform\0";
+        let internal = Path::new("/sys/devices/platform/soc@200000000/393cc0000.nvme/nvme/nvme0/nvme0n1");
+        let usb = Path::new("/sys/devices/platform/soc@200000000/702280000.usb/xhci-hcd.1.auto/usb2/2-1/2-1:1.0/host0/target0:0:0/0:0:0:0/block/sda");
+        assert!(macs_own(mac, internal));
+        assert!(!macs_own(mac, usb));
+        assert!(!macs_own(b"lenovo,thinkpad-x13s\0qcom,sc8280xp\0", internal));
+        assert!(!macs_own(b"", internal));
+    }
+
     #[test]
     fn only_this_installs_firmware_entries_are_replaced() {
         let list = "BootCurrent: 0001\nBootOrder: 0003,0004,0005,0000\nBoot0000* Windows Boot Manager\tHD(1,GPT,aaaa,0x800,0x32000)/\\EFI\\Microsoft\\Boot\\bootmgfw.efi\nBoot0003* namiOS\tHD(1,GPT,BBBB-1,0x800,0x200000)/\\EFI\\BOOT\\BOOTX64.EFI\nBoot0004* namiOS\tHD(1,GPT,cccc-2,0x800,0x200000)/\\EFI\\BOOT\\BOOTX64.EFI\nBoot0005* nami\tHD(1,GPT,dddd-3,0x800,0x200000)/\\EFI\\BOOT\\BOOTX64.EFI\nBoot0006* namiOS\n";

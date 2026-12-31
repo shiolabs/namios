@@ -1,0 +1,8 @@
+// A lock screen: the time in large figures at the left, with what plays and the notifications under it.
+package quiet-lock {
+	files {
+		~/.local/share/nami/components/quiet-lock {
+			source ./component
+		}
+	}
+}

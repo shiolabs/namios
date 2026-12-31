@@ -243,11 +243,12 @@ impl Render for Held {
             .overflow_hidden()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .touch_drags()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::down))
             .on_mouse_move(cx.listener(Self::moved))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::up))
             .text_size(px(text::CALLOUT))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .map(|d| if on_word { d.cursor_text() } else { d.cursor_crosshair() })
             .child(img(self.picture.clone()).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill))
             // Held still: a little darker.

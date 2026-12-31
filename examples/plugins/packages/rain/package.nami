@@ -1,8 +1,0 @@
-// Chance and amount of rain in the next 24 hours.
-package rain {
-	files {
-		~/.local/share/nami/plugins/rain {
-			source ./plugin
-		}
-	}
-}

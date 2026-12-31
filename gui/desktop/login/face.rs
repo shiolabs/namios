@@ -91,10 +91,11 @@ pub fn backdrop(wall: Option<&Wall>, soft: f32, tone: Tone, dim: f32) -> Div {
         .child(fill(div()).bg(rgb(if tone.light { 0xffffff } else { 0x000000 })).opacity((dim * soft).clamp(0., 1.)))
 }
 
-pub fn clock(tone: Tone) -> Div {
+/// `hours`: as `namios.bar.clock`; "" is the language's.
+pub fn clock(tone: Tone, hours: &str) -> Div {
     let tm = crate::system::local_now();
     let date = crate::system::strftime(crate::system::dated(c"%A %-d %B", c"%A, %B %-d"), &tm);
-    let time = crate::system::clock_of(&tm, "", false).replace(' ', "\u{202f}");
+    let time = crate::system::clock_of(&tm, hours, false).replace(' ', "\u{202f}");
     div()
         .flex()
         .flex_col()
@@ -197,7 +198,10 @@ pub fn under(said: &str, strong: bool, hint: Option<&str>, tone: Tone) -> Div {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub battery: Option<u32>,
+    pub charging: bool,
     pub online: bool,
+    /// As `network.kind` for a component.
+    pub kind: String,
     pub layouts: Vec<String>,
     pub layout: usize,
 }
@@ -205,9 +209,13 @@ pub struct Status {
 impl Status {
     /// Blocks briefly: keep off the UI thread.
     pub fn now() -> Status {
-        let battery = crate::battery::own().and_then(|b| std::fs::read_to_string(b.join("capacity")).ok()).and_then(|c| c.trim().parse().ok());
+        let own = crate::battery::own();
+        let read = |what: &str| own.as_ref().and_then(|b| std::fs::read_to_string(b.join(what)).ok());
+        let battery = read("capacity").and_then(|c| c.trim().parse().ok());
+        let charging = read("status").is_some_and(|s| s.trim() == "Charging");
         let net = crate::bounded::text("nmcli", &["-t", "-f", "CONNECTIVITY", "general"], Duration::from_secs(3));
-        let mut status = Status { battery, online: net.trim() != "none", ..Status::default() };
+        let kind = match crate::system::online() { crate::system::Online::Wired => "wired", crate::system::Online::Wireless => "wireless", crate::system::Online::No => "" };
+        let mut status = Status { battery, charging, online: net.trim() != "none", kind: kind.into(), ..Status::default() };
         status.read_layouts();
         status
     }
@@ -242,7 +250,7 @@ pub fn corner(status: &Status, tone: Tone, next_layout: impl Fn(&mut Window, &mu
                     .px(px(8.))
                     .flex()
                     .items_center()
-                    .rounded(px(6.))
+                    .rounded(crate::look::round(6.))
                     .border_1()
                     .border_color(tone.line())
                     .hover(move |s| s.bg(tone.field()))

@@ -163,7 +163,68 @@ pub fn toggle(cx: &mut App, arrive: bool) {
     cx.set_global(Open(opened));
 }
 
+/// A component's press: `calendar.move`, `calendar.pick` or `calendar.today`.
+pub fn told(what: &str, arg: &str, cx: &mut App) {
+    let Some(open) = cx.default_global::<Open>().0 else { return };
+    let _ = open.update(cx, |this, _, cx| match what {
+        "calendar.move" => this.along(arg.parse::<f64>().map_or(0, |n| n.clamp(-1200., 1200.) as i32), cx),
+        "calendar.today" => this.to_today(cx),
+        _ => {
+            if let Some(date) = weeks(this.year, this.month).into_iter().find(|d| id(*d) == arg) {
+                this.pick(date, cx);
+            }
+        }
+    });
+}
+
+/// A day as `calendar.pick` has it, 2026-12-30.
+fn id((year, month, day): (i32, i32, i32)) -> String {
+    format!("{year}-{:02}-{day:02}", month + 1)
+}
+
+fn weekdays() -> impl Iterator<Item = &'static str> {
+    let start = week_start() as usize;
+    (0..7).map(move |i| ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"][(start + i) % 7])
+}
+
 impl Calendar {
+    fn pick(&mut self, date: (i32, i32, i32), cx: &mut Context<Self>) {
+        if date.1 != self.month {
+            let by = if (date.0, date.1) < (self.year, self.month) { -1 } else { 1 };
+            self.along(by, cx);
+        }
+        self.picked = date;
+        cx.notify();
+    }
+
+    /// The picked day's.
+    fn listed(&self) -> Vec<Event> {
+        let picked = self.picked;
+        let span = (day_starts(picked.0, picked.1, picked.2), day_starts(picked.0, picked.1, picked.2 + 1));
+        let mut listed: Vec<Event> = self.events.iter().filter(|e| on(e, span)).cloned().collect();
+        listed.sort_by_key(|e| (!e.all_day, e.starts));
+        listed
+    }
+
+    /// For the component that draws it.
+    fn tell(&self) {
+        use serde_json::{Value, json};
+        let today = today();
+        let days: Vec<Value> = weeks(self.year, self.month)
+            .into_iter()
+            .map(|d| {
+                let span = (day_starts(d.0, d.1, d.2), day_starts(d.0, d.1, d.2 + 1));
+                json!({ "id": id(d), "day": d.2, "inside": d.1 == self.month, "today": d == today, "picked": d == self.picked, "events": self.events.iter().filter(|e| on(e, span)).count() })
+            })
+            .collect();
+        let events: Vec<Value> = self.listed().iter().enumerate().map(|(i, e)| json!({ "id": i.to_string(), "title": e.what, "time": e.when, "place": Some(&e.place).filter(|p| !p.is_empty()) })).collect();
+        let set = crate::component_desktop::set;
+        set("calendar.month", format!("{} {}", MONTHS[self.month as usize], self.year));
+        set("calendar.weekdays", Value::from_iter(weekdays()).to_string());
+        set("calendar.days", Value::from(days).to_string());
+        set("calendar.events", Value::from(events).to_string());
+    }
+
     fn along(&mut self, by: i32, cx: &mut Context<Self>) {
         let months = self.year * 12 + self.month + by;
         (self.year, self.month) = (months.div_euclid(12), months.rem_euclid(12));
@@ -219,6 +280,21 @@ impl Calendar {
 
 impl Render for Calendar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(drawn) = crate::component_screen::drawn_by(|s| s.calendar, cx) {
+            if self.grown.leaving() {
+                window.remove_window();
+                return div().into_any_element();
+            }
+            self.tell();
+            return div()
+                .size_full()
+                .relative()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(Self::key))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
+                .child(drawn.placed(false, cx))
+                .into_any_element();
+        }
         let arrow = |id: &'static str, icon: &'static str, by: i32, cx: &mut Context<Self>| {
             let what = if by < 0 { "Previous Month" } else { "Next Month" };
             crate::surface::icon_button(id, icon, what, cx).on_click(cx.listener(move |this, _, _, cx| this.along(by, cx)))
@@ -230,7 +306,6 @@ impl Render for Calendar {
         let symbol = if cx.global::<crate::settings::Now>().0.read(cx).weather_fahrenheit { "°F" } else { "°C" };
         let weather = cx.global::<crate::extras::Shared>().0.read(cx).weather.clone().map(|w| (w, symbol));
         let picked = self.picked;
-        let month = self.month;
         let mut dotted: Vec<i32> = Vec::new();
         let days: Vec<_> = weeks(self.year, self.month)
             .into_iter()
@@ -269,18 +344,11 @@ impl Render for Calendar {
                         )
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if date.1 != month {
-                            let by = if (date.0, date.1) < (this.year, this.month) { -1 } else { 1 };
-                            this.along(by, cx);
-                        }
-                        this.picked = date;
-                        cx.notify();
+                        this.pick(date, cx);
                     }))
             })
             .collect();
-        let span = (day_starts(picked.0, picked.1, picked.2), day_starts(picked.0, picked.1, picked.2 + 1));
-        let mut listed: Vec<Event> = self.events.iter().filter(|e| on(e, span)).cloned().collect();
-        listed.sort_by_key(|e| (!e.all_day, e.starts));
+        let listed = self.listed();
         let now = crate::eds::now_secs();
         let rows: Vec<_> = listed
             .iter()
@@ -338,7 +406,7 @@ impl Render for Calendar {
             }))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child({
                 let content = div()
                     .flex()
@@ -372,10 +440,7 @@ impl Render for Calendar {
                                     .child(div().text_size(px(text::CALLOUT)).font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", MONTHS[self.month as usize], self.year)))
                                     .child(div().flex().child(arrow("before", "back", -1, cx)).child(arrow("after", "chevron", 1, cx))),
                             )
-                            .child(div().flex().text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).children({
-                                let start = week_start() as usize;
-                                (0..7).map(move |i| ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"][(start + i) % 7]).map(|d| cell().h(px(22.)).child(d))
-                            }))
+                            .child(div().flex().text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).children(weekdays().map(|d| cell().h(px(22.)).child(d))))
                             .child(div().flex().flex_wrap().children(days)),
                     )
                     .child(
@@ -395,9 +460,10 @@ impl Render for Calendar {
                                 }))),
                         )
                     });
-                let frame = surface::module_panel("panel", cx).mt(px(6.)).self_start();
+                let frame = surface::module_panel("panel", cx).map(|d| if crate::bar::at_bottom() { d.mb(px(6.)).self_end() } else { d.mt(px(6.)).self_start() });
                 self.grown.panel(frame, content, WIDTH, 0.5, 0.5, crate::look::Depth::Panel, window)
             })
+            .into_any_element()
     }
 }
 

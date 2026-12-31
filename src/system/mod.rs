@@ -163,6 +163,8 @@ pub struct Spec<'a> {
     pub login_screen: Option<String>,
     /// What the system calls itself (None: nami, with nobody's name on it).
     pub distribution: Option<crate::config::computer::Distribution>,
+    /// Which package fills each of a desktop's roles, by its session.
+    pub roles: BTreeMap<String, crate::config::computer::Roles>,
     pub people: Vec<Person>,
     /// The packages, as catalog names (see [`package_names`]).
     pub packages: Vec<String>,
@@ -856,7 +858,7 @@ mod tests {
         let files = serde_yaml::Mapping::new();
         let spec = Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
-            desktops: vec!["niri".into()], login_screen: None, distribution: None, people: vec![person("ann", 1000, true), person("bob", 1001, false)], packages: Vec::new(),
+            desktops: vec!["niri".into()], login_screen: None, distribution: None, roles: Default::default(), people: vec![person("ann", 1000, true), person("bob", 1001, false)], packages: Vec::new(),
             settings: None, files, base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: vec![("audio".into(), "everyone".into()), ("lpadmin".into(), "admins".into())], name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
         };
         w.users(&spec).unwrap();
@@ -945,6 +947,37 @@ mod tests {
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
+    /// A desktop's shell is wanted by its own compositor's unit and by nothing else, and who fills
+    /// each role is in /etc/nami-os/desktops; one whose service isn't there is refused.
+    #[test]
+    fn a_shell_starts_with_its_compositor() {
+        let tmp = std::env::temp_dir().join(format!("nami-roles-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("sys/units/user")).unwrap();
+        std::fs::write(tmp.join("sys/units/user/dms.service"), "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=graphical-session.target\n").unwrap();
+        let store = Store::open_direct_readonly(&tmp).unwrap();
+        let w = Writer { store: &store, dir: tmp.join("sys"), sys: "/nami/os/system-1".into(), pkgs: Vec::new(), tools: Vec::new(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), modules: Vec::new(), libraries: Vec::new(), restart_on: Default::default() };
+        let spec = |compositor: &str, service: &str| Spec {
+            generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
+            desktops: Vec::new(), login_screen: None, distribution: None, packages: Vec::new(), people: Vec::new(),
+            roles: serde_yaml::from_str(&format!("niri: {{ package: dux, compositor: {{ package: namios-niri, session: niri{compositor} }}, shell: {{ package: dux, service: {service} }}, lock-screen: {{ package: dux, command: dms lock }}, notifications: {{ package: dux }} }}")).unwrap(),
+            settings: None, files: Default::default(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
+        };
+        let wants = |unit: &str| tmp.join(format!("sys/units/user/{unit}.wants/dms.service"));
+        w.start_units(&spec(", unit: niri.service", "dms")).unwrap();
+        assert_eq!(std::fs::read_link(wants("niri.service")).unwrap(), std::path::Path::new("../dms.service"));
+        assert!(wants("graphical-session.target").symlink_metadata().is_err(), "another desktop's session would start it too");
+        // A compositor without a unit of its own.
+        w.start_units(&spec("", "dms")).unwrap();
+        assert!(wants("graphical-session.target").symlink_metadata().is_ok());
+        // The compositor itself, that starts its bar.
+        w.start_units(&spec(", unit: niri.service", "niri")).unwrap();
+        let e = w.start_units(&spec(", unit: niri.service", "dmz")).unwrap_err().to_string();
+        assert_eq!(e, "dux: provides: shell: dmz.service: none of the packages has this user service");
+        assert_eq!(etc::roles_text(&spec("", "dms").roles["niri"]), "desktop dux\ncompositor namios-niri\nshell dux\nshell-service dms.service\nlock-screen dux\nlock-command dms lock\nnotifications dux\n");
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
     // An owner nobody on the computer is: said as it's built, not at the next start.
     #[test]
     fn a_files_owner_is_someone() {
@@ -955,7 +988,7 @@ mod tests {
         let w = Writer { store: &store, dir: tmp.join("sys"), sys: "/nami/os/system-1".into(), pkgs: Vec::new(), tools: Vec::new(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), modules: Vec::new(), libraries: Vec::new(), restart_on: Default::default() };
         let spec = |files: &str| Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
-            desktops: Vec::new(), login_screen: None, distribution: None, packages: Vec::new(),
+            desktops: Vec::new(), login_screen: None, distribution: None, roles: Default::default(), packages: Vec::new(),
             people: vec![Person { login: "ada".into(), name: "Ada".into(), uid: 1000, admin: true, password: "$6$x$y".into(), groups: Vec::new(), ssh_keys: Vec::new(), login_shell: None, child: false, hours: None, without: Vec::new() }],
             settings: None, files: serde_yaml::from_str(files).unwrap(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
         };
@@ -984,7 +1017,7 @@ mod tests {
         let mut spec_files = files.clone();
         let spec = |files: serde_yaml::Mapping, key: PathBuf| Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
-            desktops: Vec::new(), login_screen: None, distribution: None, people: Vec::new(), packages: Vec::new(),
+            desktops: Vec::new(), login_screen: None, distribution: None, roles: Default::default(), people: Vec::new(), packages: Vec::new(),
             settings: None, files, base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware: Vec::new(), graphics: Vec::new(), graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: true, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: key,
         };
         w.own_files(&spec(files, key.clone())).unwrap();
@@ -1057,7 +1090,7 @@ mod tests {
         let index = Index::from_json(&store, catalog.to_string().as_bytes()).unwrap();
         let spec = |firmware: Vec<String>, graphics: Vec<String>| Spec {
             generation: 1, hostname: "t".into(), timezone: "UTC".into(), language: "en_US.UTF-8".into(), keyboard: "us".into(),
-            desktops: Vec::new(), login_screen: None, distribution: None, people: Vec::new(), packages: Vec::new(),
+            desktops: Vec::new(), login_screen: None, distribution: None, roles: Default::default(), people: Vec::new(), packages: Vec::new(),
             settings: None, files: serde_yaml::Mapping::new(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware, graphics, graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: false, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
         };
         let dir = tmp.join("os/system-1");

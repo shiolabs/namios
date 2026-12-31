@@ -39,9 +39,10 @@ const LINE_GAP: f32 = 4.;
 const SMALL_TILE: f32 = (3. * LINE + 2. * LINE_GAP + 2. * INSET + 2. * EDGE - GAP) / 2.;
 const TITLE_ROW: f32 = 24.;
 const ROW_ICON: f32 = 26.;
-const TRACK: f32 = 22.;
-/// Room for the glyph, which always sits on the fill.
-const GLYPH_ROOM: f32 = 26.;
+use crate::ui::{GLYPH_ROOM, TRACK};
+/// The round button after the sound's slider, and the room before it.
+const OUTPUT: f32 = 28.;
+const OUTPUT_GAP: f32 = 8.;
 const HEAD: f32 = 26.;
 const LIST_ROW: f32 = 36.;
 /// A value just set here wins over reads, which may predate the change.
@@ -190,6 +191,14 @@ struct Asked {
 }
 static ASKED: std::sync::Mutex<Asked> = std::sync::Mutex::new(Asked { sound: None, mic: None, going: false });
 
+pub fn set_sound(percent: u32) {
+    ask_level(Some(percent), None);
+}
+
+pub fn mute_sound(on: bool) {
+    go("wpctl", &["set-mute", "@DEFAULT_AUDIO_SINK@", if on { "1" } else { "0" }]);
+}
+
 /// Skips intermediate values however fast the slider is dragged.
 fn ask_level(sound: Option<u32>, mic: Option<u32>) {
     if demo() {
@@ -243,11 +252,7 @@ pub fn step_brightness(up: bool, steps: u32) -> Option<(String, u32)> {
         run("brightnessctl", &["-q", "-c", "backlight", "set", &format!("{to}%")]);
         return Some(("Display".into(), to));
     }
-    let backlit: Vec<_> = lights.iter().filter(|l| l.way == Way::Backlight).cloned().collect();
-    let in_use = niri::focused_output_now();
-    let mine: Vec<_> = lights.iter().filter(|l| Some(&l.screen) == in_use.as_ref()).cloned().collect();
-    let chosen = if !backlit.is_empty() { backlit } else if mine.is_empty() { lights } else { mine };
-    let stepped = crate::screen_light::stepped(&chosen, up, steps);
+    let stepped = crate::screen_light::stepped(&lights_in_use(), up, steps);
     let shown = stepped.first().map(|l| (l.name.clone(), l.percent));
     for level in stepped {
         // Backlights apply at once so the next step starts from them.
@@ -258,6 +263,65 @@ pub fn step_brightness(up: bool, steps: u32) -> Option<(String, u32)> {
         }
     }
     shown
+}
+
+/// Whether there is any and it's on, and the paired devices with whether each is connected.
+pub fn bluetooth_now() -> (bool, bool, Vec<(String, bool)>) {
+    let shown = run("bluetoothctl", &["show"]);
+    let there = shown.contains("Controller");
+    if !shown.contains("Powered: yes") {
+        return (there, false, Vec::new());
+    }
+    let connected = run("bluetoothctl", &["devices", "Connected"]);
+    let paired = run("bluetoothctl", &["devices", "Paired"]);
+    (there, true, paired.lines().filter_map(|l| {
+        let mut f = l.splitn(3, ' ').skip(1);
+        let id = f.next()?;
+        Some((f.next()?.to_string(), connected.contains(id)))
+    }).collect())
+}
+
+/// Whether there is any and it's on, and the network it's on.
+pub fn wifi_now() -> (bool, bool, Option<String>) {
+    let on = run("nmcli", &["-t", "-f", "NETWORKING,WIFI", "general", "status"]).trim() == "enabled:enabled";
+    let all: Vec<Vec<String>> = run("nmcli", &["-t", "-f", "TYPE,STATE,CONNECTION", "device"]).lines().map(wifi::fields).filter(|f| f.len() >= 3 && f[0] == "wifi").collect();
+    let line = all.iter().find(|f| f[1] == "connected");
+    (!all.is_empty(), on && !all.is_empty(), line.filter(|_| on).map(|f| f[2].clone()))
+}
+
+pub fn turn_wifi(on: bool) {
+    if on && run("nmcli", &["networking"]).trim() == "disabled" {
+        run("nmcli", &["networking", "on"]);
+    }
+    run("nmcli", &["radio", "wifi", if on { "on" } else { "off" }]);
+}
+
+pub fn turn_bluetooth(on: bool) {
+    if on {
+        run("rfkill", &["unblock", "bluetooth"]);
+    }
+    crate::bounded::text("bluetoothctl", &["power", if on { "on" } else { "off" }], Duration::from_secs(8));
+}
+
+/// The levels the brightness keys change: the built-in screen's, else the one in use, else all.
+fn lights_in_use() -> Vec<crate::screen_light::Level> {
+    let lights = crate::screen_light::read(&niri::screens());
+    let backlit: Vec<_> = lights.iter().filter(|l| l.way == crate::screen_light::Way::Backlight).cloned().collect();
+    let in_use = niri::focused_output_now();
+    let mine: Vec<_> = lights.iter().filter(|l| Some(&l.screen) == in_use.as_ref()).cloned().collect();
+    if !backlit.is_empty() { backlit } else if mine.is_empty() { lights } else { mine }
+}
+
+pub fn brightness_now() -> Option<u32> {
+    lights_in_use().first().map(|l| l.percent)
+}
+
+pub fn set_brightness(percent: u32) {
+    std::thread::spawn(move || {
+        for level in lights_in_use() {
+            crate::screen_light::set(crate::screen_light::Level { percent, ..level });
+        }
+    });
 }
 
 pub fn screens_changed() {
@@ -796,6 +860,10 @@ impl Layout {
     }
 }
 
+fn shares_one_module(connect: &[Tile]) -> bool {
+    connect.len() > 2
+}
+
 /// A leftover last module keeps single-module width.
 fn rows_of(more: &[Tile]) -> Vec<Vec<Tile>> {
     more.chunks(2).map(<[Tile]>::to_vec).collect()
@@ -928,6 +996,9 @@ struct Open(Option<(WindowHandle<Controls>, Menu)>);
 impl Global for Open {}
 
 pub fn toggle(cx: &mut App, arrive: bool) {
+    if let Some(id) = crate::component_screen::control_center(cx) {
+        return crate::component_panel::toggle(&id, None, arrive, cx);
+    }
     open_as(Menu::All, None, arrive, cx);
     if let (Some(view), Some((window, _))) = (demo_view(), cx.default_global::<Open>().0) {
         let _ = window.update(cx, |this, window, cx| this.open_detail(view, window, cx));
@@ -1405,16 +1476,17 @@ impl Controls {
     }
 
     /// Logical screen x: the knob centre at 0%, and its distance to 100%.
-    fn track(&self) -> (f32, f32) {
+    fn track(&self, slider: Slider) -> (f32, f32) {
         let inset = if self.menu == Menu::All { INSET + EDGE } else { 0. };
         let room = self.padding() + inset;
         let left = self.screen_width / crate::look::scale() - self.right - self.width() + room;
-        (left + GLYPH_ROOM + TRACK / 2., self.width() - room * 2. - GLYPH_ROOM - TRACK)
+        let button = if self.menu == Menu::All && slider == Slider::Sound { OUTPUT + OUTPUT_GAP } else { 0. };
+        (left + GLYPH_ROOM + TRACK / 2., self.width() - room * 2. - button - GLYPH_ROOM - TRACK)
     }
 
     /// `x` in gpui pixels. On the knob it's held; elsewhere the level jumps there.
     fn press_slider(&mut self, slider: Slider, x: f32, cx: &mut Context<Self>) {
-        let (left, width) = self.track();
+        let (left, width) = self.track(slider);
         let at = x / crate::look::scale() - left;
         let end = self.drawn_at(slider).clamp(0., 100.) / 100. * width;
         let grabbed = if (at - end).abs() <= TRACK / 2. + 1. { end } else { at };
@@ -1424,9 +1496,9 @@ impl Controls {
 
     /// Past an end the slider stretches with increasing resistance.
     fn slide(&mut self, x: f32, cx: &mut Context<Self>) {
-        let (left, width) = self.track();
-        let Some((slider, track)) = &mut self.dragging else { return };
-        let slider = *slider;
+        let Some(slider) = self.dragging.as_ref().map(|d| d.0) else { return };
+        let (left, width) = self.track(slider);
+        let Some((_, track)) = &mut self.dragging else { return };
         let Some(end) = track.moved(x / crate::look::scale() - left, 0.) else { return };
         let raw = end / width.max(1.) * 100.;
         self.spring_of(slider).1.hold(crate::motion::banded(raw, 0., 100., 25.));
@@ -1441,7 +1513,7 @@ impl Controls {
 
     fn let_go(&mut self, cx: &mut Context<Self>) {
         let Some((slider, track)) = self.dragging.take() else { return };
-        let (_, width) = self.track();
+        let (_, width) = self.track(slider);
         let spring = self.spring_of(slider);
         let at = spring.1.now;
         let to = at.clamp(0., 100.);
@@ -1585,14 +1657,17 @@ impl Controls {
         }
     }
 
-    /// The glyph always sits on the fill; pressing the sound or mic glyph toggles mute. `name` is the accessible name.
+    /// A thick bar filled white with a knob, its glyph on the fill (in a design with other sliders:
+    /// filled in the accent, with that design's ends and handle); pressing the sound or mic glyph toggles mute. `name` is the accessible name.
     fn slider(&self, slider: Slider, name: String, icon: &'static str, press_icon: Option<fn(&mut Self, &mut Context<Self>)>, cx: &mut Context<Self>) -> impl IntoElement {
         let percent = self.level(slider);
         let shown = self.drawn_at(slider);
-        let Drawn { before, after, fill, knob } = drawn(shown, self.track().1);
+        let Drawn { before, after, fill, knob } = drawn(shown, self.track(slider).1);
         let id = slider.id();
-        let accent = matches!(slider, Slider::Sound | Slider::Mic);
-        let (fill_color, ink) = if accent { (color::accent_fill(), color::on_accent()) } else { (color::level_fill(), color::level_ink()) };
+        let kind = crate::look::kit().sliders;
+        let own = kind == crate::look::Sliders::Knob;
+        let (ink, paint) = if own { (color::level_ink(), color::level_knob()) } else { (color::on_accent(), color::accent_fill()) };
+        let ends = if own { px(TRACK / 2.) } else { crate::look::ends(TRACK) };
         let icon_part = div().id(gpui::ElementId::NamedInteger(id.clone(), 2)).absolute().top_0().left(px(-before)).h_full().w(px(GLYPH_ROOM)).flex().items_center().justify_center().rounded_full().child(glyph(icon, 14., ink));
         let icon_part = match press_icon {
             Some(press) => {
@@ -1618,6 +1693,7 @@ impl Controls {
             .w_full()
             .flex_none()
             .cursor_pointer()
+            .touch_drags()
             .rounded_full()
             .role(gpui::Role::Slider)
             .aria_label(name)
@@ -1636,20 +1712,24 @@ impl Controls {
                     .bottom_0()
                     .left(px(-before))
                     .right(px(-after))
-                    .rounded_full()
+                    .rounded(ends)
                     .overflow_hidden()
                     .bg(color::level_track())
                     // gpui clips to the track's box, not its rounded ends.
-                    .child(div().h_full().w(px(fill)).rounded_full().bg(rgb(fill_color))),
+                    .child(div().h_full().w(px(fill)).rounded(ends).bg(rgb(paint)))
+                    // (In light, the white fill's edge on a white card.)
+                    .when(own, |d| d.child(div().absolute().top_0().left_0().size_full().rounded_full().border_1().border_color(color::hairline()))),
             )
             // Where 100% is, under the knob.
-            .when(slider.most() > 100, |el| el.child(crate::ui::level_mark(GLYPH_ROOM + TRACK / 2. + self.track().1 * 100. / slider.most() as f32)))
+            .when(slider.most() > 100, |el| el.child(crate::ui::level_mark(GLYPH_ROOM + TRACK / 2. + self.track(slider).1 * 100. / slider.most() as f32)))
             // A sibling, not a child, so its shadow isn't clipped.
-            .child(div().absolute().top_0().left(px(knob)).size(px(TRACK)).rounded_full().bg(rgb(color::level_knob())).shadow(crate::look::knob_shadow()))
+            .when(own, |d| d.child(div().absolute().top_0().left(px(knob)).size(px(TRACK)).rounded_full().bg(rgb(color::level_knob())).shadow(crate::look::knob_shadow())))
+            .when(kind == crate::look::Sliders::Thick, |d| d.child(div().absolute().top(px(5.)).bottom(px(5.)).left(px(knob + TRACK - 9.)).w(px(3.)).rounded(px(1.5)).bg(rgb(ink))))
             .child(icon_part)
+            .when(slider == Slider::Sound, |d| d.child(crate::look::placed("controls-sound")))
     }
 
-    /// `press` toggles via the round button; without it, the whole row opens the detail.
+    /// `press` toggles via the round button, and via the whole tile when there's no detail to open.
     #[allow(clippy::too_many_arguments)]
     fn line(&self, tile: Tile, icon: &'static str, title: &str, said: String, on: bool, press: Option<Box<dyn Fn(&mut Self, &mut Context<Self>)>>, cx: &mut Context<Self>) -> gpui::AnyElement {
         let detail = tile.detail(&self.now);
@@ -1674,8 +1754,26 @@ impl Controls {
                     .with_spring((tile.word(), 3usize), crate::motion::spring(crate::motion::SNAP).to(if on { 1f32 } else { 0f32 }), |el, t| el.opacity(t.clamp(0., 1.))),
             )
             .child(glyph(icon, 15., if on { color::on_accent() } else { color::text() }));
+        let press: Option<std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)>> = press.map(Into::into);
+        // Under the button, out to the tile's edges. The button is what the keyboard and a screen
+        // reader use.
+        let whole = press.clone().filter(|_| detail.is_none()).map(|press| {
+            let (down, side) = ((SMALL_TILE - LINE) / 2., INSET + EDGE);
+            div()
+                .id((tile.word(), 5usize))
+                .absolute()
+                .top(px(-down))
+                .bottom(px(-down))
+                .left(px(-side))
+                .right(px(-side))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| press(this, cx)))
+        });
         let knob = match press {
             Some(press) => knob
+                // (Or the tile under it would be pressed too, and switch it back.)
+                .occlude()
                 .cursor_pointer()
                 .press()
                 .role(gpui::Role::Switch)
@@ -1693,10 +1791,11 @@ impl Controls {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(div().text_size(px(text::CALLOUT)).line_height(px(17.)).font_weight(FontWeight::SEMIBOLD).child(crate::tip::cut(title.to_string())))
+            // (A monospaced font is a fifth wider.)
+            .child(div().text_size(px(if title.len() > 12 && crate::look::font().ends_with("Mono") { text::CAPTION } else { text::CALLOUT })).line_height(px(17.)).font_weight(FontWeight::SEMIBOLD).child(crate::tip::cut(title.to_string())))
             .child(div().text_size(px(text::META)).line_height(px(15.)).text_color(rgb(color::muted())).child(crate::tip::cut(said.clone())));
         let body_id: gpui::ElementId = if detail.is_some() { tile.more_id().into() } else { (tile.word(), 4usize).into() };
-        let body = div().id(body_id).flex_1().min_w_0().h_full().flex().items_center().gap(px(4.)).pl(px(2.)).pr(px(4.)).rounded(px(crate::look::shape::ROW)).child(words);
+        let body = div().id(body_id).flex_1().min_w_0().h_full().flex().items_center().gap(px(4.)).pl(px(2.)).pr(px(4.)).rounded(crate::look::round(crate::look::shape::ROW)).child(words);
         let body = match detail {
             Some(view) => body
                 .cursor_pointer()
@@ -1710,7 +1809,7 @@ impl Controls {
                 .into_any_element(),
             None => body.into_any_element(),
         };
-        div().flex().items_center().gap(px(6.)).h(px(LINE)).flex_none().child(knob).child(body).into_any_element()
+        div().relative().flex().items_center().gap(px(6.)).h(px(LINE)).flex_none().children(whole).child(knob).child(body).into_any_element()
     }
 
     fn tile_line(&self, tile: Tile, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1909,14 +2008,14 @@ impl Controls {
         let tip = if output.is_empty() { "Output".to_string() } else { format!("Playing on {output}") };
         let more = div()
             .id(Tile::Sound.more_id())
-            .size(px(24.))
+            .size(px(OUTPUT))
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|s| s.bg(color::round_off()))
+            .bg(color::round_off())
             .press_row()
             .role(gpui::Role::Button)
             .aria_label("Sound Output")
@@ -1924,8 +2023,11 @@ impl Controls {
             .tip(tip)
             .stop(cx)
             .on_click(cx.listener(|this, _, window, cx| this.open_detail(View::Sound, window, cx)))
-            .child(glyph("speaker", 14., color::muted()));
-        wide_module("cc-sound", "Sound").child(title_row("Sound", Some(more.into_any_element()))).child(self.slider(Slider::Sound, "Sound".into(), sound_icon, Some(Self::toggle_sound), cx))
+            .child(glyph("speaker", 14., color::text()));
+        let slider = self.slider(Slider::Sound, "Sound".into(), sound_icon, Some(Self::toggle_sound), cx);
+        wide_module("cc-sound", "Sound")
+            .child(title_row("Sound", None))
+            .child(div().flex().items_center().gap(px(OUTPUT_GAP)).child(div().flex_1().min_w_0().child(slider)).child(more))
     }
 
     fn airpods(&self, cx: &App) -> Option<crate::pods::Pods> {
@@ -1950,7 +2052,7 @@ impl Controls {
             .gap(px(8.))
             .pl(px(2.))
             .pr(px(4.))
-            .rounded(px(crate::look::shape::ROW))
+            .rounded(crate::look::round(crate::look::shape::ROW))
             .cursor_pointer()
             .press_row()
             .role(gpui::Role::Button)
@@ -1975,7 +2077,7 @@ impl Controls {
                 .gap(px(10.))
                 .pl(px(2.))
                 .pr(px(2.))
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .cursor_pointer()
                 .press_row()
                 .role(gpui::Role::Switch)
@@ -2114,7 +2216,7 @@ impl Controls {
         let playing = self.playing.clone()?;
         // `said` labels tooltip and screen reader; `what` is the playerctl command.
         let control = |id: &'static str, icon: &'static str, size: f32, said: &'static str, what: &'static str| glyph_button(id, icon, size, said, cx).on_click(move |_, _, _| go("playerctl", &[what]));
-        let cover = div().size(px(44.)).flex_none().rounded(px(crate::look::shape::ROW)).overflow_hidden().bg(color::round_off()).flex().items_center().justify_center().child(match playing.art.clone() {
+        let cover = div().size(px(44.)).flex_none().rounded(crate::look::round(crate::look::shape::ROW)).overflow_hidden().bg(color::round_off()).flex().items_center().justify_center().child(match playing.art.clone() {
             Some(file) => gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover).into_any_element(),
             None => glyph("music", 20., color::muted()).into_any_element(),
         });
@@ -2177,7 +2279,8 @@ impl Controls {
     fn pair(&self, tiles: &[Tile], cx: &mut Context<Self>) -> gpui::Div {
         let mut d = div().flex().gap(px(GAP));
         for tile in tiles {
-            d = d.child(self.small_module(*tile, cx).flex_1().min_w_0());
+            // (In its own box: a module's padding would make a lone one wider than half.)
+            d = d.child(div().flex_1().min_w_0().flex().child(self.small_module(*tile, cx).flex_1().min_w_0()));
         }
         d.when(tiles.len() == 1, |d| d.child(div().flex_1()))
     }
@@ -2185,16 +2288,22 @@ impl Controls {
     fn main(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let pods = crate::airpods::connected(cx);
         let layout = layout(&self.now, self.playing.is_some(), pods.is_some(), &self.wanted);
-        // A lone small module matches the connectivity module's height; without it, they pair across.
+        // Three connections share one module, as tall as two small ones. Fewer would leave it half
+        // empty, so each has a small module of its own. A column with one stretches to the other's.
+        let column = |tiles: &[Tile], cx: &mut Context<Self>| {
+            let tiles: Vec<_> = tiles.iter().map(|t| self.small_module(*t, cx).flex_1()).collect();
+            div().flex_1().min_w_0().flex().flex_col().gap(px(GAP)).children(tiles)
+        };
         let connect = (!layout.connect.is_empty()).then(|| {
-            module().id("cc-connect").role(gpui::Role::Group).aria_label("Connectivity").flex_1().min_w_0().justify_center().gap(px(LINE_GAP)).children(layout.connect.iter().map(|t| self.tile_line(*t, cx)).collect::<Vec<_>>())
+            if shares_one_module(&layout.connect) {
+                // (In its own box, so the module's padding isn't counted in its half.)
+                div().flex_1().min_w_0().flex().child(module().id("cc-connect").role(gpui::Role::Group).aria_label("Connectivity").flex_1().min_w_0().justify_center().gap(px(LINE_GAP)).children(layout.connect.iter().map(|t| self.tile_line(*t, cx)).collect::<Vec<_>>()))
+            } else {
+                column(&layout.connect, cx)
+            }
         });
         let top = match connect {
-            Some(connect) => {
-                let quiet: Vec<_> = layout.quiet.iter().map(|t| self.small_module(*t, cx).flex_1()).collect();
-                // Each half in its own box, so a module's padding isn't counted in its half.
-                div().flex().gap(px(GAP)).child(div().flex_1().min_w_0().flex().child(connect)).child(div().flex_1().min_w_0().flex().flex_col().gap(px(GAP)).children(quiet))
-            }
+            Some(connect) => div().flex().gap(px(GAP)).child(connect).child(column(&layout.quiet, cx)),
             None => self.pair(&layout.quiet, cx),
         };
         let display = self.display_card(cx);
@@ -2347,7 +2456,7 @@ impl Controls {
                     .pr(px(8.))
                     .cursor_pointer()
                     .press_row()
-                    .rounded(px(crate::look::shape::ROW))
+                    .rounded(crate::look::round(crate::look::shape::ROW))
                     .role(gpui::Role::Button)
                     .aria_label(format!("Back from {title}"))
                     .stop(cx)
@@ -2652,7 +2761,7 @@ fn round_choice(id: String, icon: &str, name: &str, on: bool) -> gpui::Stateful<
         .items_center()
         .gap(px(5.))
         .py(px(4.))
-        .rounded(px(crate::look::shape::ROW))
+        .rounded(crate::look::round(crate::look::shape::ROW))
         .cursor_pointer()
         .press()
         .role(gpui::Role::RadioButton)
@@ -3300,9 +3409,8 @@ impl Render for Controls {
             .size_full()
             .flex()
             .justify_end()
-            .items_start()
+            .map(|d| surface::by_the_bar(d, MARGIN))
             .pr(px(self.right))
-            .pt(px(MARGIN))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.grown.leave(window, cx)))
@@ -3310,7 +3418,7 @@ impl Render for Controls {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(panel)
     }
 }
@@ -3415,6 +3523,13 @@ mod tests {
         let l = layout(&namios, false, false, &as_they_start());
         use Tile::*;
         assert_eq!(l.small_rows(), vec![vec![Dark, Night], vec![Windows, KeepAwake], vec![Power, Capture], vec![Timer]]);
+    }
+
+    #[test]
+    fn two_connections_have_a_module_each() {
+        let shares = |now: &Now| super::shares_one_module(&layout(now, false, false, &Wanted::default()).connect);
+        assert!(!shares(&laptop()));
+        assert!(shares(&Now { receiving: Some(Default::default()), ..laptop() }));
     }
 
     #[test]
@@ -3575,7 +3690,7 @@ mod tests {
         assert_eq!((high.fill, high.knob + TRACK), (300., 300.));
         for percent in [10., 37., 50., 90.] {
             let d = drawn(percent, travel);
-            assert!((d.knob + TRACK / 2. - (GLYPH_ROOM + TRACK / 2. + percent / 100. * travel)).abs() < 1e-3, "{percent}");
+            assert!((d.knob - (GLYPH_ROOM + percent / 100. * travel)).abs() < 1e-3, "{percent}");
             assert!(d.fill >= GLYPH_ROOM + TRACK && d.fill <= 300.);
         }
         let under = drawn(-10., travel);

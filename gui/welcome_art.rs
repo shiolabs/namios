@@ -34,7 +34,7 @@ fn ground() -> u32 {
 /// `front` (focused) is drawn slightly stronger.
 pub fn window(w: f32, h: f32, front: bool) -> Div {
     let dots = div().h(px(9.)).flex().gap(px(3.)).px(px(5.)).items_center().children((0..3).map(|_| div().size(px(4.)).rounded_full().bg(rgb(color::faint()))));
-    let line = |w: f32| div().h(px(4.)).w(px(w)).rounded(px(2.)).bg(rgb(color::line()));
+    let line = |w: f32| div().h(px(4.)).w(px(w)).rounded(crate::look::round(2.)).bg(rgb(color::line()));
     div()
         .w(px(w))
         .h(px(h))
@@ -43,7 +43,7 @@ pub fn window(w: f32, h: f32, front: bool) -> Div {
         .flex_col()
         .gap(px(5.))
         .overflow_hidden()
-        .rounded(px(5.))
+        .rounded(crate::look::round(5.))
         .bg(rgb(color::panel()))
         .border_1()
         .border_color(rgb(if front { color::text() } else { color::field_line() }))
@@ -60,7 +60,7 @@ fn screen(w: f32, h: f32) -> Div {
         .h(px(h))
         .flex_none()
         .overflow_hidden()
-        .rounded(px(crate::look::shape::ROW))
+        .rounded(crate::look::round(crate::look::shape::ROW))
         .bg(rgb(ground()))
         .border_1()
         .border_color(rgb(color::field_line()))
@@ -68,7 +68,7 @@ fn screen(w: f32, h: f32) -> Div {
 }
 
 fn dock(n: usize, upright: bool) -> Div {
-    let d = div().flex().gap(px(3.)).p(px(3.)).rounded(px(4.)).bg(rgba(0xffffffb0)).children((0..n).map(|_| div().size(px(7.)).rounded(px(2.)).bg(rgb(0x7d8aa3))));
+    let d = div().flex().gap(px(3.)).p(px(3.)).rounded(crate::look::round(4.)).bg(rgba(0xffffffb0)).children((0..n).map(|_| div().size(px(7.)).rounded(crate::look::round(2.)).bg(rgb(0x7d8aa3))));
     if upright { d.flex_col() } else { d }
 }
 
@@ -144,7 +144,7 @@ pub fn workspaces_screen(way: Going, t: f32) -> Div {
     };
     let pill = div().absolute().top(px(1.)).left(px(8.)).flex().gap(px(3.)).children((0..2).map(move |i| {
         let lit = if i == 0 { 1. - at } else { at };
-        div().h(px(4.)).w(px(4. + 6. * lit)).rounded(px(2.)).bg(gpui::Rgba { a: 0.45 + 0.55 * lit, ..gpui::rgb(0xffffff) })
+        div().h(px(4.)).w(px(4. + 6. * lit)).rounded(crate::look::round(2.)).bg(gpui::Rgba { a: 0.45 + 0.55 * lit, ..gpui::rgb(0xffffff) })
     }));
     screen(w, h).child(strip).child(pill)
 }
@@ -168,7 +168,7 @@ pub fn trackpad(way: Going, fingers: u8, t: f32) -> Div {
         let y = h / 2. - 8. + dy + if i == 0 || i + 1 == fingers { 4. } else { 0. };
         div().absolute().left(px(x)).top(px(y)).size(px(16.)).rounded_full().bg(rgb(color::text())).opacity(0.28 * seen)
     });
-    div().relative().w(px(w)).h(px(h)).flex_none().rounded(px(12.)).bg(rgb(color::panel())).border_1().border_color(rgb(color::field_line())).shadow(crate::look::soft_shadow()).children(dots)
+    div().relative().w(px(w)).h(px(h)).flex_none().rounded(crate::look::round(12.)).bg(rgb(color::panel())).border_1().border_color(rgb(color::field_line())).shadow(crate::look::soft_shadow()).children(dots)
 }
 
 /// `lit` is 0..1.
@@ -180,7 +180,7 @@ pub fn keycap(name: &str, lit: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
+        .rounded(crate::look::round(6.))
         .border_1()
         .border_b(px(2.))
         .border_color(crate::motion::mix(color::field_line(), color::text(), lit))
@@ -195,7 +195,7 @@ pub fn mouse(t: f32) -> Div {
     let (dir, p) = going(t);
     let held = if dir == 0. { 0. } else { (p / 0.12).min(1.) * ((1. - p) / 0.12).min(1.) };
     let roll = if dir == 0. { 0. } else { dir * p * 18. };
-    let wheel = div().relative().w(px(8.)).h(px(20.)).rounded(px(4.)).overflow_hidden().bg(rgb(color::soft())).border_1().border_color(rgb(color::field_line())).children((0..3).map(move |i| {
+    let wheel = div().relative().w(px(8.)).h(px(20.)).rounded(crate::look::round(4.)).overflow_hidden().bg(rgb(color::soft())).border_1().border_color(rgb(color::field_line())).children((0..3).map(move |i| {
         let y = (i as f32 * 7. + roll).rem_euclid(21.) - 2.;
         div().absolute().left(px(1.5)).top(px(y)).w(px(3.)).h(px(1.5)).bg(rgb(color::muted()))
     }));
@@ -204,8 +204,8 @@ pub fn mouse(t: f32) -> Div {
         .w(px(58.))
         .h(px(88.))
         .flex_none()
-        .rounded_t(px(29.))
-        .rounded_b(px(26.))
+        .rounded_t(crate::look::round(29.))
+        .rounded_b(crate::look::round(26.))
         .bg(rgb(color::panel()))
         .border_1()
         .border_color(rgb(color::field_line()))

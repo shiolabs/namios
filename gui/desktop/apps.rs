@@ -65,26 +65,7 @@ fn icon_file(name: &str) -> Option<PathBuf> {
 }
 
 fn icon_file_now(name: &str) -> Option<PathBuf> {
-    const SIZES: [&str; 14] = ["scalable", "512x512", "256x256", "192x192", "128x128", "96x96", "72x72", "64x64", "48x48", "36x36", "32x32", "24x24", "22x22", "16x16"];
-    for dir in data_dirs() {
-        for theme in ["nami", "hicolor", "Adwaita"] {
-            for size in SIZES {
-                for ext in ["svg", "png"] {
-                    let file = dir.join("icons").join(theme).join(size).join("apps").join(format!("{name}.{ext}"));
-                    if file.is_file() {
-                        return Some(file);
-                    }
-                }
-            }
-        }
-        for ext in ["svg", "png"] {
-            let file = dir.join("pixmaps").join(format!("{name}.{ext}"));
-            if file.is_file() {
-                return Some(file);
-            }
-        }
-    }
-    None
+    crate::app_icon::named(&data_dirs(), name)
 }
 
 pub fn tray_icon(name: &str, theme_path: &str) -> Option<PathBuf> {
@@ -876,20 +857,27 @@ pub fn note_used(id: &str) {
 /// The default web browser, a new window of it when it has one. With none installed, Settings
 /// opens where one is chosen.
 pub fn open_browser() {
-    std::thread::spawn(|| {
-        let said = crate::bounded::text("xdg-mime", &["query", "default", "x-scheme-handler/https"], std::time::Duration::from_secs(5));
-        let all = all();
-        match browser(said.trim(), &all) {
-            Some(entry) => start(entry),
-            None => crate::niri::open_settings("default-apps"),
-        }
-    });
+    std::thread::spawn(open_browser_now);
+}
+
+pub fn open_browser_now() {
+    let said = crate::bounded::text("xdg-mime", &["query", "default", "x-scheme-handler/https"], std::time::Duration::from_secs(5));
+    let all = all();
+    match browser(said.trim(), &all) {
+        Some(entry) => start(entry),
+        None => crate::niri::open_settings_now("default-apps"),
+    }
 }
 
 /// The one `xdg-mime` names, or any browser when that one is gone.
 fn browser<'a>(said: &str, all: &'a [Entry]) -> Option<&'a Entry> {
     let id = said.strip_suffix(".desktop").unwrap_or(said);
     all.iter().find(|e| !id.is_empty() && e.id.eq_ignore_ascii_case(id)).or_else(|| all.iter().find(|e| e.categories.iter().any(|c| c == "WebBrowser")))
+}
+
+/// An app's icon file, for a component.
+pub fn icon_of(id: &str) -> Option<PathBuf> {
+    Apps::look(id)?.icon
 }
 
 pub fn start_id(id: &str) {

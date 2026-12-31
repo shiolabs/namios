@@ -1,8 +1,0 @@
-// Hours on each project, kept on this computer.
-package time-tracking {
-	files {
-		~/.local/share/nami/plugins/time-tracking {
-			source ./plugin
-		}
-	}
-}

@@ -1,0 +1,78 @@
+package dictation {
+	functions {
+		state {
+			run "./state"
+			returns {
+				listening yes-no
+				transcribing yes-no
+				since time
+			}
+			access {
+				commands {
+					dictate
+					flock
+				}
+			}
+		}
+		stop {
+			run "./stop"
+			access {
+				commands {
+					dictate
+					flock
+					timeout
+				}
+			}
+		}
+		cancel {
+			run "./cancel"
+			access {
+				commands {
+					dictate
+					flock
+					timeout
+				}
+			}
+		}
+		// The speech model: whether it's there, and how far its download is.
+		model {
+			watch "./watch-model"
+			returns {
+				there yes-no
+				downloading yes-no
+				done bytes
+				size bytes
+				failed text
+			}
+			access {
+				commands {
+					dictation-model
+				}
+			}
+		}
+		download-model {
+			run [ "./model" "download" ]
+			access {
+				commands {
+					dictation-model
+				}
+			}
+		}
+		stop-model {
+			run [ "./model" "stop" ]
+			access {
+				commands {
+					dictation-model
+				}
+			}
+		}
+		remove-model {
+			run [ "./model" "remove" ]
+			access {
+				commands {
+					dictation-model
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,176 @@
+from std import {
+	logic
+	math
+}
+from desktop import {
+	appearance
+	bluetooth
+	brightness
+	notifications
+	sound
+	wifi
+}
+from ui import {
+	input
+	motion
+	shape
+}
+
+part toggle name icon on press {
+	shape.box {
+		width 60
+		align center
+		gap 6
+		about name
+		shape.box {
+			width 52
+			height 52
+			radius 26
+			align center
+			justify center
+			fill soft
+			if on {
+				fill accent
+			}
+			motion.change quick
+			shape.icon icon {
+				size 20
+				if on {
+					color on-accent
+				}
+			}
+		}
+		shape.text name {
+			size 11
+			color muted
+		}
+		click {
+			press
+		}
+	}
+}
+
+part column name icon level tall drag {
+	shape.box {
+		align center
+		gap 8
+		about "{name}, {level} percent"
+		shape.box {
+			width 60
+			height 180
+			radius 20
+			clip true
+			fill soft
+			justify end
+			shape.box {
+				width 60
+				height tall
+				radius 20
+				motion.change quick
+				fill accent
+			}
+			drag
+		}
+		shape.icon icon {
+			size 18
+			color muted
+		}
+	}
+}
+
+component "Edge Controls" {
+	about "Sound, brightness and switches, at the right edge."
+	places {
+		screen
+	}
+	state {
+		open false
+	}
+	data {
+		light brightness.level
+		loud sound.level
+		light_tall math.multiply light 1.8
+		loud_tall math.multiply loud 1.8
+		has_wifi wifi.available
+		on_wifi wifi.on
+		has_bluetooth bluetooth.available
+		on_bluetooth bluetooth.on
+		quiet notifications.silent
+		dark appearance.dark
+		wifi_next logic.not on_wifi
+		bluetooth_next logic.not on_bluetooth
+		quiet_next logic.not quiet
+		dark_next logic.not dark
+	}
+	screen {
+		at right
+		layer top
+		stretch true
+		shape.box {
+			direction row
+			align center
+			about "Controls"
+			input.hover {
+				set open input.on
+			}
+			if open {
+				shape.box {
+					gap 18
+					padding 16
+					radius 28
+					align center
+					fill surface
+					shadow soft
+					motion.enter left
+					motion.leave right
+					shape.box {
+						direction row
+						gap 12
+						if light {
+							column "Brightness" "sun" light light_tall {
+								input.drag {
+									brightness.set input.up
+								}
+							}
+						}
+						if loud {
+							column "Sound" "volume" loud loud_tall {
+								input.drag {
+									sound.set input.up
+								}
+							}
+						}
+					}
+					shape.box {
+						direction row
+						gap 12
+						if has_wifi {
+							toggle "Wi-Fi" "wifi" on_wifi {
+								wifi.turn wifi_next
+							}
+						}
+						if has_bluetooth {
+							toggle "Bluetooth" "bluetooth" on_bluetooth {
+								bluetooth.turn bluetooth_next
+							}
+						}
+					}
+					shape.box {
+						direction row
+						gap 12
+						toggle "Quiet" "moon" quiet {
+							notifications.silence quiet_next
+						}
+						toggle "Dark" "contrast" dark {
+							appearance.set-dark dark_next
+						}
+					}
+				}
+			}
+			shape.box {
+				width 6
+				stretch true
+			}
+		}
+	}
+}

@@ -32,15 +32,7 @@ pub use crate::clock::{local, local_now};
 
 /// `clock`: "12", "24", or anything else for the locale default.
 pub fn clock_of(tm: &libc::tm, clock: &str, seconds: bool) -> String {
-    let twelve = unsafe {
-        let format = libc::nl_langinfo(libc::T_FMT);
-        !format.is_null() && CStr::from_ptr(format).to_str().is_ok_and(|f| f.contains("%r") || f.contains("%I") || f.contains("%l") || f.contains("%p"))
-    };
-    let twelve = match clock {
-        "12" => true,
-        "24" => false,
-        _ => twelve,
-    };
+    let twelve = crate::component_run::twelve(Some(clock));
     let format = match (twelve, seconds) {
         (true, false) => c"%-I:%M %p",
         (true, true) => c"%-I:%M:%S %p",

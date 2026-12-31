@@ -360,8 +360,12 @@ fn shown(done: Done, island: bool, cx: &mut App) {
             shown.icon = pods;
         }
     }
-    note(&shown, island && !done.full);
     let lasts = if done.held { HELD_FOR } else { SHOWN_FOR };
+    if crate::component_screen::drawn_by(|s| s.level, cx).is_some() {
+        note(&shown, "component");
+        return tell(&shown, lasts, cx);
+    }
+    note(&shown, if island && !done.full { "island" } else { "bottom" });
     if island && !done.full {
         crate::island::level(shown, lasts + Duration::from_millis(100), cx);
     } else {
@@ -369,10 +373,33 @@ fn shown(done: Done, island: bool, cx: &mut App) {
     }
 }
 
+/// For the component that draws it, until `lasts` after the last press.
+fn tell(shown: &Shown, lasts: Duration, cx: &mut App) {
+    let kind = match shown.kind {
+        Kind::Sound => "volume",
+        Kind::Brightness => "brightness",
+        Kind::Keyboard => "keyboard",
+    };
+    // (A component has no picture of the earphones in use.)
+    let symbol = if crate::component_tree::ICONS.contains(&shown.icon) { shown.icon } else { "headphones" };
+    let now = serde_json::json!({ "kind": kind, "name": shown.name, "percent": shown.percent, "muted": shown.muted, "symbol": symbol });
+    crate::component_desktop::set("level.now", now.to_string());
+    cx.default_global::<Open>().until = Some(Instant::now() + lasts);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(lasts + Duration::from_millis(50)).await;
+        let _ = cx.update(|cx| {
+            if cx.default_global::<Open>().until.is_some_and(|u| u <= Instant::now()) {
+                crate::component_desktop::set("level.now", String::new());
+            }
+        });
+    })
+    .detach();
+}
+
 /// For tests/vm-quick.sh: `$XDG_RUNTIME_DIR/nami-desktop-level`.
-fn note(shown: &Shown, island: bool) {
+fn note(shown: &Shown, place: &str) {
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
-    let said = format!("icon={} percent={} muted={} in={} name={}\n", shown.icon, shown.percent, if shown.muted { "yes" } else { "no" }, if island { "island" } else { "bottom" }, shown.name);
+    let said = format!("icon={} percent={} muted={} in={} name={}\n", shown.icon, shown.percent, if shown.muted { "yes" } else { "no" }, place, shown.name);
     let _ = std::fs::write(std::path::Path::new(&dir).join("nami-desktop-level"), said);
 }
 
@@ -407,9 +434,9 @@ pub fn track(id: &'static str, level: f32, muted: bool, kind: Kind, on: On, heig
                 let part = (v * steps as f32 - i as f32).clamp(0., 1.);
                 let segment = div().flex_1().h_full().overflow_hidden().bg(empty);
                 let segment = match i {
-                    0 => segment.rounded_l(px(height / 2.)).rounded_r(px(0.5)),
-                    i if i == steps - 1 => segment.rounded_r(px(height / 2.)).rounded_l(px(0.5)),
-                    _ => segment.rounded(px(0.5)),
+                    0 => segment.rounded_l(crate::look::round(height / 2.)).rounded_r(crate::look::round(0.5)),
+                    i if i == steps - 1 => segment.rounded_r(crate::look::round(height / 2.)).rounded_l(crate::look::round(0.5)),
+                    _ => segment.rounded(crate::look::round(0.5)),
                 };
                 segment.child(div().h_full().w(relative(part)).bg(fill))
             }))
@@ -451,7 +478,7 @@ impl Render for Level {
             .size_full()
             .relative()
             .p(px(MARGIN))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(pill)
             .with_spring("level-shown", crate::motion::spring(crate::motion::BRIEF).to(shown).from(0f32), move |el, t| el.opacity(t.clamp(0., 1.)).top(px(settle * (1. - t))))
     }

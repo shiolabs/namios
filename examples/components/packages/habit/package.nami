@@ -1,0 +1,8 @@
+// One daily habit: today, the days in a row and the last week.
+package habit {
+	files {
+		~/.local/share/nami/components/habit {
+			source ./component
+		}
+	}
+}

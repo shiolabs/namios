@@ -179,10 +179,11 @@ pub fn toggle(front: Option<Front>, left: f32, arrive: bool, cx: &mut App) {
 /// `at` in surface coordinates: from the screen's left, down from the bar.
 pub fn dragged(at: gpui::Point<gpui::Pixels>, cx: &mut App) {
     let Some(open) = cx.default_global::<Open>().0 else { return };
-    let _ = open.update(cx, |menu, _, cx| {
+    let _ = open.update(cx, |menu, window, cx| {
+        let at = in_menu(at, window, cx);
         let Some(held) = menu.held.as_mut().filter(|_| !menu.grown.leaving()) else { return };
         held.saw(at);
-        let lit = match menu.under(at) {
+        let lit = match menu.under(at, window) {
             crate::menu::Under::Row(i) => Some(i),
             _ => None,
         };
@@ -197,13 +198,24 @@ pub fn dragged(at: gpui::Point<gpui::Pixels>, cx: &mut App) {
 pub fn let_go(at: gpui::Point<gpui::Pixels>, cx: &mut App) {
     let Some(open) = cx.default_global::<Open>().0 else { return };
     let _ = open.update(cx, |menu, window, cx| {
+        let at = in_menu(at, window, cx);
         let Some(held) = menu.held.take().filter(|_| !menu.grown.leaving()) else { return };
-        match held.release(menu.under(at)) {
+        match held.release(menu.under(at, window)) {
             crate::menu::Release::Choose(i) => menu.choose(i, window, cx),
             crate::menu::Release::Close => menu.grown.leave(window, cx),
             crate::menu::Release::Stay => {}
         }
     });
+}
+
+/// The bar hears the pointer. Under a menu, it's below its surface, and below a Dock's room at the bottom.
+fn in_menu(at: gpui::Point<gpui::Pixels>, window: &Window, cx: &App) -> gpui::Point<gpui::Pixels> {
+    if !crate::bar::at_bottom() {
+        return at;
+    }
+    let dock = &cx.global::<crate::settings::Now>().0.read(cx).dock;
+    let room = if dock.on && dock.position == crate::settings::Position::Bottom { crate::dock::reserved(dock) } else { 0. };
+    gpui::point(at.x, at.y + window.viewport_size().height + px(room))
 }
 
 fn within(left: f32, screen: f32) -> f32 {
@@ -250,9 +262,10 @@ impl AppMenu {
         write_note(&format!("open=1 app={app} items={}\n", items.join("|")));
     }
 
-    fn under(&self, at: gpui::Point<gpui::Pixels>) -> crate::menu::Under {
+    fn under(&self, at: gpui::Point<gpui::Pixels>, window: &Window) -> crate::menu::Under {
         let scale = crate::look::scale();
-        let (x, y) = (f32::from(at.x) / scale - self.left / scale - 1., f32::from(at.y) / scale - MARGIN - 1.);
+        let top = if crate::bar::at_bottom() { f32::from(window.viewport_size().height) / scale - MARGIN - crate::menu::height(&self.list.entries) } else { MARGIN };
+        let (x, y) = (f32::from(at.x) / scale - self.left / scale - 1., f32::from(at.y) / scale - top - 1.);
         crate::menu::under(&self.list.entries, x, y)
     }
 
@@ -307,15 +320,14 @@ impl Render for AppMenu {
         div()
             .size_full()
             .flex()
-            .items_start()
+            .map(|d| surface::by_the_bar(d, MARGIN))
             .pl(gpui::px(self.left))
-            .pt(px(MARGIN))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.grown.leave(window, cx)))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(panel)
     }
 }
@@ -403,7 +415,7 @@ impl Render for About {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(crate::motion::enter("about-in", panel))
     }
 }

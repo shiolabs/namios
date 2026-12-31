@@ -1,4 +1,4 @@
-//! What the Share sheet does with text, besides apps and plugins: search the web for it,
+//! What the Share sheet does with text, besides apps and components: search the web for it,
 //! translate it, a new email with it. Each opens an address in the default browser or mail app.
 
 use std::time::Duration;
@@ -48,7 +48,7 @@ fn actions(text: &str, to: &str, mail: bool) -> Vec<Action> {
         return all;
     }
     let length = text.chars().count();
-    if crate::share_plugins::is_link(text) {
+    if crate::share_components::is_link(text) {
         all.push(Action { id: "link", label: "Open Link", address: text.into() });
     } else {
         if length <= SEARCH {

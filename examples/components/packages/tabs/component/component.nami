@@ -1,0 +1,101 @@
+from std import time
+from desktop import {
+	battery
+	windows
+}
+from ui import {
+	input
+	motion
+	shape
+}
+
+component "Tabs" {
+	about "The open windows as tabs in place of the menu bar."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		all windows.all
+		clock time.now
+		charge battery.level
+	}
+	screen {
+		at top
+		stretch true
+		reserve true
+		replaces bar
+		shape.box {
+			direction row
+			height 44
+			padding 6
+			gap 6
+			align center
+			justify between
+			fill surface
+			shape.box {
+				direction row
+				gap 4
+				align center
+				for w in all {
+					shape.box {
+						direction row
+						height 32
+						padding 8
+						gap 8
+						radius 10
+						align center
+						about "{w.app}, {w.title}"
+						press-fill soft
+						if w.focused {
+							fill soft
+						}
+						if w.minimized {
+							opacity 0.5
+						}
+						motion.change smooth
+						motion.enter scale
+						motion.leave fade
+						shape.image w.icon {
+							size 18
+						}
+						shape.text w.title {
+							size 13
+							max-width 160
+							if w.focused {
+								weight medium
+							}
+						}
+						click {
+							windows.focus w.id
+						}
+						input.menu {
+							input.choice "Minimize" {
+								windows.minimize w.id
+							}
+							input.choice "Close" {
+								windows.close w.id
+							}
+						}
+					}
+				}
+			}
+			shape.box {
+				direction row
+				gap 14
+				padding 10
+				align center
+				if charge {
+					shape.text "{charge}%" {
+						size 13
+						color muted
+					}
+				}
+				shape.text "{clock}" {
+					size 13
+					weight medium
+				}
+			}
+		}
+	}
+}

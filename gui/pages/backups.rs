@@ -226,7 +226,7 @@ fn mine(g: &mut Shell, page: Div, cx: &mut Context<Shell>) -> Div {
     let browse_button = button("bk-mine-browse", "Browse Backups…", false, done.is_some()).when(done.is_some(), |b| b.stop(cx).on_click(|_, _, _| browse()));
     let mut page = page;
     let notice = |title: String, line: String, then: Option<Div>| {
-        div().flex().items_start().gap(px(12.)).p(px(14.)).rounded(px(crate::look::shape::CARD)).bg(color::push())
+        div().flex().items_start().gap(px(12.)).p(px(14.)).rounded(crate::look::round(crate::look::shape::CARD)).bg(color::push())
             .child(div().mt(px(1.)).child(glyph("disk", 18., color::muted())))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(title))
@@ -636,7 +636,7 @@ fn overview(g: &mut Shell, mut page: Div, s: &Status, cx: &mut Context<Shell>) -
     if let Some(b) = &s.before {
         let id = b.id.clone();
         page = page.child(
-            div().flex().items_center().gap(px(12.)).p(px(14.)).rounded(px(crate::look::shape::CARD)).bg(color::push())
+            div().flex().items_center().gap(px(12.)).p(px(14.)).rounded(crate::look::round(crate::look::shape::CARD)).bg(color::push())
                 .child(glyph("history", 18., color::muted()))
                 .child(div().flex_1().flex().flex_col().gap(px(2.))
                     .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(format!("A backup of your files from {} is available", when(&b.time))))

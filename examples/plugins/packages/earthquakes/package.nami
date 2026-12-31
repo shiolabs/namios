@@ -1,8 +1,0 @@
-// Earthquakes of magnitude 4.5 or more in the last day.
-package earthquakes {
-	files {
-		~/.local/share/nami/plugins/earthquakes {
-			source ./plugin
-		}
-	}
-}

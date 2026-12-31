@@ -1,0 +1,8 @@
+// The workspaces, the Dock and the time in one floating bar at the bottom.
+package shelf {
+	files {
+		~/.local/share/nami/components/shelf {
+			source ./component
+		}
+	}
+}

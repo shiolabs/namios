@@ -68,7 +68,7 @@ fn slide(g: &mut Shell, screen: &str, percent: u32, cx: &mut Context<Shell>) {
 }
 
 fn at(bounds: Bounds<Pixels>, x: Pixels) -> u32 {
-    crate::ui::percent_in(bounds, x)
+    crate::ui::percent_in(bounds, x, crate::ui::GLYPH_ROOM)
 }
 
 /// Shared with Control Center.
@@ -77,7 +77,7 @@ pub fn control(level: &Level, cx: &mut Context<Shell>) -> AnyElement {
     let shell = cx.entity();
     let sliding = format!("brightness-{}", level.screen);
     let (keyed, hooked) = (level.screen.clone(), level.screen.clone());
-    let bar = crate::ui::level(ElementId::Name(sliding.clone().into()), percent as f32)
+    let bar = crate::ui::level(ElementId::Name(sliding.clone().into()), percent as f32, crate::ui::GLYPH_ROOM)
         .role(gpui::Role::Slider)
         .aria_label("Brightness")
         .aria_numeric_value(f64::from(percent))

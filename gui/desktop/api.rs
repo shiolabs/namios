@@ -4,7 +4,8 @@
 
 use std::io::Write;
 use std::os::unix::net::UnixStream;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use gpui::App;
 use serde_json::{Value, json};
@@ -22,7 +23,7 @@ pub fn quiet_shot(path: Option<&str>) -> bool {
     })
 }
 
-fn send(mut reply: UnixStream, answer: Value) {
+pub fn send(mut reply: UnixStream, answer: Value) {
     let _ = reply.set_write_timeout(Some(Duration::from_secs(2)));
     let _ = reply.write_all(format!("{answer}\n").as_bytes());
 }
@@ -31,7 +32,13 @@ fn ok(v: Value) -> Value {
     json!({ "ok": v })
 }
 
-fn error(code: &str, message: impl Into<String>) -> Value {
+/// By name, in base64.
+fn pictures(sent: &Value) -> crate::component_files::Pictures {
+    use base64::Engine as _;
+    std::sync::Arc::new(sent.as_object().into_iter().flatten().filter_map(|(name, b)| Some((name.clone(), base64::engine::general_purpose::STANDARD.decode(b.as_str()?).ok()?))).collect())
+}
+
+pub fn error(code: &str, message: impl Into<String>) -> Value {
     json!({ "error": { "code": code, "message": message.into() } })
 }
 
@@ -78,12 +85,102 @@ pub fn answer(line: &str, reply: UnixStream, cx: &mut App) {
             notifications::post(&app, title.clone(), body.clone(), None, cx);
             send(reply, ok(json!({ "app": app, "title": title, "body": body })));
         }
+        "show" => crate::component_panel::show(asked["view"].as_str().unwrap_or_default(), pictures(&asked["pictures"]), asked["app"].as_str().filter(|a| !a.is_empty()).unwrap_or("Terminal"), reply, cx),
+        "build" => {
+            niri::open_settings("appearance");
+            send(reply, ok(json!({ "page": "appearance" })));
+        }
+        "draft" => crate::draft::show(&asked, reply, cx),
+        "use" => use_one(&asked, reply, cx),
+        "allow" => {
+            let on = cx.global::<settings::Now>().0.read(cx).components.clone();
+            let name = asked["component"].as_str().map(String::from);
+            later(reply, move || allow(name.as_deref(), &on));
+        }
         "lock" => {
             power::lock();
             later(reply, || if power::wait_locked() { ok(json!({ "locked": true })) } else { error("failed", "The screen didn't lock.") });
         }
         "" => send(reply, error("invalid_args", "The request says nothing to do.")),
         other => send(reply, error("invalid_args", format!("The desktop doesn't know \"{other}\"; a newer nami may be needed (restart the desktop after an update)."))),
+    }
+}
+
+/// The components as read, and as written after that: another is turned on before the file is read again.
+static WROTE: Mutex<Option<(Vec<String>, Vec<String>, Instant)>> = Mutex::new(None);
+/// The file is read each second.
+const UNREAD: Duration = Duration::from_secs(5);
+
+fn turned(read: &[String], wrote: Option<(&[String], &[String])>, id: &str, off: bool) -> Vec<String> {
+    let mut on = wrote.filter(|(had, _)| *had == read).map_or(read, |(_, now)| now).to_vec();
+    on.retain(|o| o != id);
+    if !off {
+        // (Of several Docks, the first stands.)
+        on.insert(0, id.to_string());
+    }
+    on
+}
+
+/// Turns on a component, a design or a theme that's in the person's folder, or off again.
+fn use_one(asked: &Value, reply: UnixStream, cx: &mut App) {
+    use crate::component_files;
+    let off = asked["off"] == true;
+    let said = |k: &str| asked[k].as_str().map(String::from);
+    let (component, design, theme) = (said("component"), said("design"), said("theme"));
+    let now = cx.global::<settings::Now>().0.read(cx).clone();
+    let mut ask = Vec::new();
+    let say = |key: &str, id: &str| {
+        let path = ["namios", "appearance", key];
+        if off { settings::unset(&path) } else { settings::set(&path, json!(id)) }
+    };
+    if let Some(id) = &component {
+        let all = component_files::all();
+        let found = all.iter().find(|c| c.id == *id);
+        if !off && found.is_none() {
+            return send(reply, error("not_found", format!("No component called \"{id}\".")));
+        }
+        let mut wrote = WROTE.lock().unwrap_or_else(|e| e.into_inner());
+        let on = turned(&now.components, wrote.as_ref().filter(|w| w.2.elapsed() < UNREAD).map(|w| (&w.0[..], &w.1[..])), id, off);
+        settings::set(&["namios", "components"], json!(on));
+        *wrote = Some((now.components.clone(), on, Instant::now()));
+        drop(wrote);
+        let program = found.and_then(|c| c.program.as_ref());
+        if let Some(a) = program.map(|p| &p.access).filter(|a| !off && !component_files::is_allowed(id, a)) {
+            ask = a.said();
+        }
+        crate::widget_layout::know(&all);
+        crate::widgets::of_component(id, program.and_then(|p| p.widget).filter(|_| !off), cx);
+    }
+    // Only the one in use is turned off.
+    if let Some(id) = design.as_ref().filter(|id| !off || now.design.as_ref() == Some(*id)) {
+        say("design", id);
+    }
+    if let Some(id) = theme.as_ref().filter(|id| !off || now.theme.as_ref() == Some(*id)) {
+        // A theme brings its own accent.
+        settings::unset(&["namios", "appearance", "accent"]);
+        say("theme", id);
+    }
+    send(reply, ok(json!({ "off": off, "component": component, "design": design, "theme": theme, "ask": ask })));
+}
+
+/// Allows a component what it asks for, or says which of those that are on ask. (Who may, nami says.)
+fn allow(name: Option<&str>, on: &[String]) -> Value {
+    use crate::component_files;
+    let all = component_files::all();
+    let Some(name) = name else {
+        let ask: Vec<Value> = all.iter().filter(|c| c.on(on)).filter_map(|c| {
+            let a = &c.program.as_ref()?.access;
+            (!component_files::is_allowed(&c.id, a)).then(|| json!({ "component": c.id, "name": c.name, "access": a.said() }))
+        }).collect();
+        return ok(json!({ "ask": ask }));
+    };
+    let Some(c) = all.into_iter().find(|c| c.id == name) else {
+        return error("not_found", format!("No component called \"{name}\"."));
+    };
+    let access = c.program.map(|p| p.access).unwrap_or_default();
+    match component_files::allow(&c.id, &access) {
+        Ok(()) => ok(json!({ "component": c.id, "name": c.name, "access": access.said() })),
+        Err(e) => error("failed", format!("The access couldn't be saved: {e}")),
     }
 }
 
@@ -487,6 +584,17 @@ fn window(focus: bool, asked: &Value, reply: UnixStream) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_turned_on_at_once_are_both_on() {
+        let l = |all: &[&str]| all.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let first = turned(&l(&["a"]), None, "b", false);
+        assert_eq!(first, l(&["b", "a"]));
+        // The file isn't read yet, then it is.
+        assert_eq!(turned(&l(&["a"]), Some((&l(&["a"]), &first)), "c", false), l(&["c", "b", "a"]));
+        assert_eq!(turned(&l(&["b"]), Some((&l(&["a"]), &first)), "c", false), l(&["c", "b"]));
+        assert_eq!(turned(&l(&["a"]), Some((&l(&["a"]), &first)), "a", true), l(&["b"]));
+    }
 
     #[test]
     fn windows_found_by_id_app_or_title() {

@@ -1,0 +1,8 @@
+// What plays, as its round cover with the buttons on it.
+package vinyl {
+	files {
+		~/.local/share/nami/components/vinyl {
+			source ./component
+		}
+	}
+}

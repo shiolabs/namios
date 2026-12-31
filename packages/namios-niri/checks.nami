@@ -1,0 +1,16 @@
+// Run by tests/usb.sh and tests/vm-quick.sh tests/namios.
+test "niri's config from namios-niri is valid" {
+	command "niri validate -c /etc/niri/config.kdl 2>&1"
+	expect "valid"
+}
+
+test "in the desktop: niri started, with its config" {
+	command `pgrep -u "$USER" -x niri >/dev/null && NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1) niri msg outputs`
+	expect "Output"
+}
+
+// In the newest system: what starts next, even before the restart after an update.
+test "namiOS's own niri runs, not the catalog's" {
+	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); readlink -f "$n/sw/bin/niri" | grep -q "niri-26.04-nami" && echo there )`
+	expect "^there"
+}

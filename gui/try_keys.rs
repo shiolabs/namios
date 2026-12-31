@@ -33,7 +33,8 @@ impl What {
             What::Switch => spawns("nami-desktop") && spawns("\"switcher\"") && !spawns("\"back\"") && !spawns("\"windows\""),
             What::Close => action == "CloseWindow",
             What::Quit => spawns("/etc/namios/windows") && spawns("\"quit\""),
-            What::All => spawns("nami-desktop") && spawns("\"keys\""),
+            // (Super+Ctrl+/ is the same as a list: `keys list`.)
+            What::All => spawns("nami-desktop") && spawns("\"keys\"") && !spawns("\"list\""),
         }
     }
 }
@@ -178,6 +179,7 @@ mod tests {
     const BACK: &str = r#"Spawn(["/run/current-system/sw/bin/nami-desktop", "switcher", "back"])"#;
     const QUIT: &str = r#"Spawn(["/etc/namios/windows", "quit"])"#;
     const KEYS: &str = r#"Spawn(["/run/current-system/sw/bin/nami-desktop", "keys"])"#;
+    const KEYS_LIST: &str = r#"Spawn(["/run/current-system/sw/bin/nami-desktop", "keys", "list"])"#;
 
     fn said(rows: &[Row]) -> Vec<(&'static str, &str)> {
         rows.iter().map(|r| (r.what.name(), r.key.as_str())).collect()
@@ -187,6 +189,7 @@ mod tests {
     fn a_macs_keys_from_niri() {
         let binds = [
             b("Super+Shift+/", Some("Keyboard shortcuts"), KEYS),
+            b("Super+Ctrl+/", Some("Keyboard shortcuts as a list"), KEYS_LIST),
             b("Super+D", None, LAUNCHER),
             b("Super+Space", Some("Search apps, files, settings and commands"), LAUNCHER),
             b("Alt+Tab", Some("Go between apps"), SWITCHER),

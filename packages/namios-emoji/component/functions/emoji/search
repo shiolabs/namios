@@ -1,0 +1,11 @@
+#!/bin/sh
+# The emoji whose name or words begin with each word asked for: those whose name begins with it first.
+awk -F '\t' -v asked="$1" '
+	BEGIN { asked = tolower(asked); if (length(asked) < 2) exit; n = split(asked, words, " ") }
+	/^#/ { next }
+	{
+		name = tolower($3); all = " " name " " tolower($4); gsub(/[:-]/, " ", all)
+		for (i = 1; i <= n; i++) if (!index(all, " " words[i])) next
+		rank = index(name, words[1]) == 1 ? 0 : index(" " name, " " words[1]) ? 1 : 2
+		print rank "\t" NR "\t" $2 "\t" $3
+	}' "$(dirname "$0")/emoji.txt" | sort -n -k1,1 -k2,2 | head -n 8 | cut -f 3,4

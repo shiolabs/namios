@@ -611,7 +611,7 @@ impl GoBack {
     }
 
     fn card(&self, cx: &mut Context<Self>) -> Div {
-        let card = div().size_full().flex().flex_col().rounded(px(crate::look::shape::CARD)).bg(rgb(color::panel())).border_1().border_color(rgb(color::line())).shadow(crate::look::lifted_shadow()).overflow_hidden();
+        let card = div().size_full().flex().flex_col().rounded(crate::look::round(crate::look::shape::CARD)).bg(rgb(color::panel())).border_1().border_color(rgb(color::line())).shadow(crate::look::lifted_shadow()).overflow_hidden();
         let place = self.dir.strip_prefix(&self.home).map(|p| if p.as_os_str().is_empty() { "Home".to_string() } else { format!("Home / {}", p.to_string_lossy().replace('/', " / ")) }).unwrap_or_else(|_| self.dir.to_string_lossy().into_owned());
         let can_up = self.dir != self.home && self.dir.starts_with(&self.home);
         let bar = div()
@@ -630,7 +630,7 @@ impl GoBack {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(crate::look::shape::ROW))
+                    .rounded(crate::look::round(crate::look::shape::ROW))
                     .child(glyph("chevron", 16., color::muted()).with_transformation(Transformation::rotate(radians(std::f32::consts::PI))))
                     .when(can_up, |b| b.cursor_pointer().press_row().hover(|s| s.bg(rgb(color::soft()))).on_click(cx.listener(|g, _, _, cx| g.up(cx))))
                     .when(!can_up, |b| b.opacity(0.3)),
@@ -677,7 +677,7 @@ impl GoBack {
                         .px(px(10.))
                         .h(px(30.))
                         .flex_none()
-                        .rounded(px(crate::look::shape::ROW))
+                        .rounded(crate::look::round(crate::look::shape::ROW))
                         .when(picked, |r| r.bg(rgb(color::accent())))
                         .when(!picked && i % 2 == 1, |r| r.bg(rgb(color::soft())))
                         // Not on selected rows.
@@ -739,7 +739,7 @@ impl GoBack {
                     .bottom(px(16. * k))
                     .left(px(34. * k))
                     .right(px(34. * k))
-                    .rounded(px(crate::look::shape::CARD))
+                    .rounded(crate::look::round(crate::look::shape::CARD))
                     .bg(rgb(color::panel()))
                     .border_1()
                     .border_color(rgb(color::line()))
@@ -840,12 +840,12 @@ impl GoBack {
                     .flex_col()
                     .gap(px(10.))
                     .p(px(24.))
-                    .rounded(px(crate::look::shape::CARD))
+                    .rounded(crate::look::round(crate::look::shape::CARD))
                     .bg(rgb(color::panel()))
                     .border_1()
                     .border_color(rgb(color::line()))
                     .shadow(crate::look::lifted_shadow())
-                    .child(div().text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(div().text_size(px(text::BODY)).text_color(rgb(color::muted())).child("Keep Both restores the backup copy next to the current one, with its date in the name. Replace moves the current one to the Trash."))
                     .child(
                         div()
@@ -909,7 +909,7 @@ impl GoBack {
                             })))
                         })
                 });
-                div().id("tl-v-list").flex().flex_col().rounded(px(crate::look::shape::CARD)).border_1().border_color(rgb(color::line())).bg(rgb(color::panel())).overflow_y_scroll().children(rows).into_any_element()
+                div().id("tl-v-list").flex().flex_col().rounded(crate::look::round(crate::look::shape::CARD)).border_1().border_color(rgb(color::line())).bg(rgb(color::panel())).overflow_y_scroll().children(rows).into_any_element()
             }
         };
         let folder = file.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -925,7 +925,7 @@ impl GoBack {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(div().size(px(40.)).rounded(px(crate::look::shape::CONTROL)).bg(rgb(color::accent_soft())).flex().items_center().justify_center().child(glyph("history", 20., color::accent())))
+                    .child(div().size(px(40.)).rounded(crate::look::round(crate::look::shape::CONTROL)).bg(rgb(color::accent_soft())).flex().items_center().justify_center().child(glyph("history", 20., color::accent())))
                     .child(div().flex().flex_col().gap(px(2.)).min_w_0().child(div().type_size(text::HEADLINE).font_weight(FontWeight::SEMIBOLD).child(crate::tip::cut(format!("Earlier Versions of “{name}”")))).child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(place))),
             )
             .child(div().flex_1().min_h_0().flex().flex_col().child(list))
@@ -951,7 +951,7 @@ impl Render for GoBack {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .text_color(rgb(color::text()))
-            .font_family("Geist");
+            .font_family(crate::look::font());
         if let Some(file) = self.file.clone() {
             return root.child(self.versions_view(&file, cx)).children(self.asking(cx));
         }

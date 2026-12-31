@@ -1,0 +1,70 @@
+from ui import shape
+from desktop import {
+	memory
+	processor
+}
+
+part graph name now past ink press {
+	shape.box {
+		width 248
+		gap 8
+		about "{name}, {now} percent"
+		shape.box {
+			direction row
+			justify between
+			align end
+			shape.text name {
+				size 12
+				weight medium
+				color muted
+			}
+			shape.text "{now}%" {
+				size 22
+				weight semibold
+				font mono
+			}
+		}
+		shape.line past {
+			width 248
+			height 52
+			least 0
+			most 100
+			thickness 2
+			color ink
+			fill soft
+		}
+		click {
+			press
+		}
+	}
+}
+
+component "Pulse" {
+	about "The processor and the memory of the last minute, as lines on the desktop."
+	places {
+		screen
+	}
+	data {
+		busy processor.now
+		was_busy processor.history
+		full memory.now
+		was_full memory.history
+	}
+	screen {
+		at top-left
+		x 32
+		y 32
+		shape.box {
+			padding 20
+			gap 24
+			radius 24
+			fill surface
+			graph "Processor" busy was_busy accent {
+				processor.show
+			}
+			graph "Memory" full was_full text {
+				memory.show
+			}
+		}
+	}
+}

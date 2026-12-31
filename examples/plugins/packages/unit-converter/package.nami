@@ -1,8 +1,0 @@
-// Length, weight, volume and temperature in other units.
-package unit-converter {
-	files {
-		~/.local/share/nami/plugins/unit-converter {
-			source ./plugin
-		}
-	}
-}

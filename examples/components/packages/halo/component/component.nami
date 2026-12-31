@@ -1,0 +1,63 @@
+from std import time
+from desktop import processor
+from ui import {
+	layout
+	shape
+}
+
+component "Halo" {
+	about "The time in a circle, with the processor as its edge."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		now time.now
+		day time.day now
+		load processor.now
+	}
+	screen {
+		at center
+		layout.layers {
+			shape.box {
+				width 320
+				height 320
+				radius 160
+				fill surface
+			}
+			shape.ring load {
+				size 296
+				thickness 4
+				color accent
+				ground line
+				about "Processor {load} %"
+			}
+			shape.box {
+				align center
+				gap 4
+				shape.text "{now}" {
+					size 76
+					weight light
+				}
+				shape.text day {
+					size 17
+					color muted
+				}
+			}
+			shape.box {
+				y 96
+				direction row
+				gap 6
+				align center
+				shape.icon "cpu" {
+					size 14
+					color muted
+				}
+				shape.text "{load} %" {
+					size 13
+					color muted
+				}
+			}
+		}
+	}
+}

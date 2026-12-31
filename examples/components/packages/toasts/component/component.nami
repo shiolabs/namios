@@ -1,0 +1,75 @@
+from desktop import notifications
+from ui import shape
+
+component "Toasts" {
+	about "Notifications as one line each at the bottom of the screen, in place of the banners."
+	places {
+		screen
+	}
+	data {
+		new notifications.new
+	}
+	screen {
+		at bottom
+		y -28
+		replaces notifications
+		shape.box {
+			gap 8
+			align center
+			for n in new {
+				shape.box {
+					direction row
+					height 44
+					padding 12
+					gap 10
+					radius 22
+					align center
+					fill surface
+					about "Open {n.title}"
+					click {
+						notifications.open n.id
+					}
+					if n.icon {
+						shape.image n.icon {
+							size 22
+						}
+					}
+					else {
+						shape.icon "bell" {
+							size 16
+							color muted
+						}
+					}
+					shape.text n.title {
+						size 13
+						weight semibold
+						max-width 280
+					}
+					shape.text n.text {
+						size 13
+						color muted
+						max-width 420
+					}
+					for b in n.buttons {
+						shape.box {
+							direction row
+							height 28
+							padding 12
+							radius 14
+							align center
+							fill ground
+							about b.label
+							shape.text b.label {
+								size 12
+								weight medium
+							}
+							click {
+								notifications.press n.id b.key
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

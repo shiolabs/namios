@@ -1,0 +1,8 @@
+// The time in very large figures on the desktop, under the windows.
+package big-clock {
+	files {
+		~/.local/share/nami/components/big-clock {
+			source ./component
+		}
+	}
+}

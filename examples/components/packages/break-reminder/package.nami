@@ -1,0 +1,8 @@
+// A notification when it is time for a break from the screen.
+package break-reminder {
+	files {
+		~/.local/share/nami/components/break-reminder {
+			source ./component
+		}
+	}
+}

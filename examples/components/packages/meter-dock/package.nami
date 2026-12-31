@@ -1,0 +1,8 @@
+// A Dock: the open apps, and the processor and memory in use.
+package meter-dock {
+	files {
+		~/.local/share/nami/components/meter-dock {
+			source ./component
+		}
+	}
+}

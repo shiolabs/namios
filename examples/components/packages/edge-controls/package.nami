@@ -1,0 +1,8 @@
+// Sound, brightness and switches, at the right edge.
+package edge-controls {
+	files {
+		~/.local/share/nami/components/edge-controls {
+			source ./component
+		}
+	}
+}

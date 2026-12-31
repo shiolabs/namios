@@ -307,7 +307,7 @@ mod tests {
         let flat = crate::config::flat_text(&text, "system.nami", Path::new(".")).unwrap();
         let line = |pkg: &str| flat.lines().find(|l| l.trim_start().starts_with(&format!("- {pkg}  #"))).unwrap_or_else(|| panic!("no {pkg} in:\n{flat}")).to_string();
         assert!(line("restic").contains("namios-backups/package.nami, from namios-base"), "{}", line("restic"));
-        assert!(line("evolution-data-server").contains("namios-desktop/package.nami") && !line("evolution-data-server").contains(", from"), "{}", line("evolution-data-server"));
+        assert!(line("evolution-data-server").contains("namios-session/package.nami, from namios-desktop"), "{}", line("evolution-data-server"));
         assert!(line("wlsunset").contains(", from namios-desktop"), "{}", line("wlsunset"));
         assert!(line("gnome-text-editor").ends_with("# system.nami"), "{}", line("gnome-text-editor"));
     }

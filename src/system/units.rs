@@ -216,6 +216,16 @@ impl Writer<'_> {
                 }
             }
         }
+        // A desktop's shell starts with its own compositor alone: another desktop's session reaches
+        // graphical-session.target too.
+        for r in spec.roles.values() {
+            let service = format!("{}.service", r.shell.service);
+            let by = r.compositor.unit.as_deref().unwrap_or("graphical-session.target");
+            if service != by {
+                ensure!(self.unit_text("units/user", &service).is_some(), "{}: provides: shell: {service}: none of the packages has this user service", r.shell.package);
+                self.link(&format!("units/user/{by}.wants/{service}"), &format!("../{service}"))?;
+            }
+        }
         Ok(())
     }
 

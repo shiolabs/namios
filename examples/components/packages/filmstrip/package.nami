@@ -1,0 +1,8 @@
+// Live previews of the open windows, at the left edge.
+package filmstrip {
+	files {
+		~/.local/share/nami/components/filmstrip {
+			source ./component
+		}
+	}
+}

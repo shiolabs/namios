@@ -46,7 +46,7 @@ namios:
         at:
           - 0
           - 0
-  plugins: []
+  components: []
 
 env:
   EDITOR: nvim
@@ -56,7 +56,7 @@ aliases:
 ";
 
 fn files() -> Vec<(&'static str, String)> {
-    let in_line = "# Mine.\npackages:\n- jq   # json\n- flathub:com.spotify.Client\nnamios:\n  dock:\n    pinned:\n    - firefox\n  plugins:\n  - https://example.com/p.git\n  keyboard:\n    layouts:\n    - us\n";
+    let in_line = "# Mine.\npackages:\n- jq   # json\n- flathub:com.spotify.Client\nnamios:\n  dock:\n    pinned:\n    - firefox\n  components:\n  - https://example.com/p.git\n  keyboard:\n    layouts:\n    - us\n";
     vec![("empty", String::new()), ("a comment", "# Nothing here yet.\n".into()), ("Ada's", MINE.into()), ("Ada's, indented further", MINE.replace("\n  ", "\n    ")), ("in-line lists", in_line.into())]
 }
 
@@ -87,7 +87,7 @@ fn others() -> Vec<(Vec<&'static str>, Vec<Value>)> {
         (vec!["namios", "keyboard", "layouts"], vec![json!(["us"]), json!(["us", "dk(mac)"]), json!(["dk(mac)"]), json!([])]),
         (vec!["namios", "startup"], vec![json!(["org.gnome.Nautilus", "com.mitchellh.ghostty"]), json!([])]),
         (vec!["namios", "weather", "place"], typed()),
-        (vec!["namios", "plugins"], vec![json!(["https://github.com/ada/clock-plugin", "git@github.com:ada/x.git"]), json!([])]),
+        (vec!["namios", "components"], vec![json!(["https://github.com/ada/clock-component", "git@github.com:ada/x.git"]), json!([])]),
         (vec!["namios", "default-apps", "browser"], vec![json!("firefox"), json!("org.gnome.Epiphany")]),
         (vec!["namios", "notifications", "off"], vec![json!(["org.gnome.Calendar"]), json!([])]),
         (vec!["namios", "notifications", "quiet-until"], vec![json!("2026-12-01 22:00")]),
@@ -106,6 +106,10 @@ fn others() -> Vec<(Vec<&'static str>, Vec<Value>)> {
 }
 
 fn edit(text: &str, op: &Value) -> Result<String, String> {
+    // (A list is made in order, as `nami config json` does.)
+    if let Some(all) = op.as_array() {
+        return all.iter().try_fold(text.to_string(), |t, op| edit(&t, op));
+    }
     let op = crate::config_edit::Op::from_json(&op.to_string()).map_err(|e| format!("{e:#}"))?;
     crate::config_edit::apply(text, &op).map_err(|e| format!("{e:#}"))
 }
@@ -123,6 +127,9 @@ fn desktop_reads(text: &str) -> Value {
 }
 
 fn meant(mut file: Value, op: &Value) -> Value {
+    if let Some(all) = op.as_array() {
+        return all.iter().fold(file, meant);
+    }
     let (what, op) = op.as_object().unwrap().iter().next().unwrap();
     let path: Vec<&str> = op["path"].as_array().unwrap().iter().map(|k| k.as_str().unwrap()).collect();
     // Indexing Null by a key turns it into a map.
@@ -185,7 +192,7 @@ fn check(file: &str, op: &Value) -> Result<(), String> {
         return Err(format!("the desktop reads {} as {}:\n{text}", got["namios"], desktop_reads(&text)["namios"]));
     }
     // Removing an app also removes its comment.
-    let (what, inner) = op.as_object().unwrap().iter().next().unwrap();
+    let (what, inner) = op.as_array().map_or(op, |all| &all[0]).as_object().unwrap().iter().next().unwrap();
     let (now, was) = (comments(&text), comments(file));
     if if what == "remove" { !now.iter().all(|c| was.contains(c)) } else { now != was } {
         return Err(format!("comments changed:\n{text}"));

@@ -221,6 +221,10 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
         cards.push(card("Connect", ways));
         cards.push(card("iPhone and iPad", vec![quiet_row("Use a VNC app such as Screens or RealVNC Viewer, and enter the computer name or IP address.")]));
     }
+    // (Its window is our shell's.)
+    if crate::namios::shared::roles::others_shell().is_some() {
+        return body.children(cards);
+    }
     let connect = button("sharing-connect", "Connect to Screen…", false, true).stop(cx).on_click(|_, _, _| {
         crate::bounded::go(std::process::Command::new("nami-desktop").arg("connect"));
     });

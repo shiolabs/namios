@@ -20,7 +20,7 @@ pub enum Part {
     Startup,
     DefaultApps,
     Printers,
-    Plugins,
+    Components,
     Terminal,
     Computer,
     DateTime,
@@ -43,7 +43,7 @@ pub const PARTS: [(Part, &str, &str, bool); 24] = [
     (Part::Notifications, "Notifications", "bell", true),
     (Part::Dock, "Desktop & Dock", "window", true),
     (Part::MenuBar, "Menu Bar", "menu-bar", true),
-    (Part::Plugins, "Plugins", "plug", true),
+    (Part::Components, "Components", "plug", true),
     (Part::Accessibility, "Accessibility", "accessibility", true),
     (Part::DateTime, "Date & Time", "clock", true),
     (Part::Storage, "Storage", "disk", false),
@@ -179,6 +179,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { part: Part::Accessibility, card: "Motion", label: "Animations", hint: "When off, windows and menus appear instantly and Dock icons don't magnify.", path: &["namios", "appearance", "animations"], kind: Kind::Switch(true), words: "motion reduce effects still vestibular appearance" },
     Setting { part: Part::Displays, card: "Night Light", label: "Schedule", hint: "Warmer colours are easier on the eyes at night.", path: &["namios", "night", "when"], kind: Kind::Choice(&[("off", "Off"), ("sunset", "Sunset to Sunrise"), ("always", "Always")], "off"), words: "night shift gamma blue light schedule" },
     Setting { part: Part::Displays, card: "Night Light", label: "Warmth", hint: "", path: &["namios", "night", "warmth"], kind: Kind::Choice(&[("slight", "Low"), ("medium", "Medium"), ("warm", "High")], "medium"), words: "night shift temperature colour" },
+    Setting { part: Part::MenuBar, card: "", label: "Position on screen", hint: "", path: &["namios", "bar", "position"], kind: Kind::Choice(&[("top", "Top"), ("bottom", "Bottom")], "top"), words: "edge side move taskbar panel" },
     Setting { part: Part::MenuBar, card: "", label: "Background", hint: "Clear turns solid when a window is next to the menu bar. Always Clear doesn't. Both are solid with Reduce transparency or High contrast on.", path: &["namios", "bar", "style"], kind: Kind::Choice(&[("clear", "Clear"), ("always-clear", "Always Clear"), ("solid", "Solid")], "clear"), words: "background transparent see-through translucent solid clear style wallpaper macos tahoe" },
     Setting { part: Part::MenuBar, card: "Weather", label: "Show weather", hint: "In the menu bar and below the clock. Asks Open-Meteo for the weather in your time zone's main city, or in the place you set below.", path: WEATHER, kind: Kind::Switch(true), words: "temperature forecast rain sun" },
     Setting { part: Part::MenuBar, card: "Weather", label: "Temperature unit", hint: "", path: &["namios", "weather", "units"], kind: Kind::Choice(&[("c", "Celsius"), ("f", "Fahrenheit")], "c"), words: "units fahrenheit celsius" },
@@ -218,9 +219,6 @@ pub const SETTINGS: &[Setting] = &[
     Setting { part: Part::DateTime, card: "Clock", label: "Time format", hint: "Used in the menu bar, on the lock screen and in the calendar.", path: &["namios", "bar", "clock"], kind: Kind::Choice(&[("auto", "Automatic"), ("12", "12-hour"), ("24", "24-hour")], "auto"), words: "time am pm hours 24-hour 12-hour clock" },
     Setting { part: Part::DateTime, card: "Clock", label: "Show seconds", hint: "", path: &["namios", "bar", "seconds"], kind: Kind::Switch(false), words: "time clock" },
     Setting { part: Part::DateTime, card: "Clock", label: "Show date", hint: "", path: &["namios", "bar", "date"], kind: Kind::Switch(true), words: "day calendar" },
-    Setting { part: Part::MenuBar, card: "In the Menu Bar", label: "Processor", hint: "Shows processor usage.", path: &["namios", "bar", "processor"], kind: Kind::Switch(false), words: "cpu load usage" },
-    Setting { part: Part::MenuBar, card: "In the Menu Bar", label: "Memory", hint: "Shows memory usage.", path: &["namios", "bar", "memory"], kind: Kind::Switch(false), words: "ram usage" },
-    Setting { part: Part::MenuBar, card: "In the Menu Bar", label: "Clipboard", hint: "", path: &["namios", "bar", "clipboard"], kind: Kind::Switch(true), words: "copy paste history" },
     Setting { part: Part::MenuBar, card: "In the Menu Bar", label: "Battery percentage", hint: "", path: &["namios", "bar", "battery-percent"], kind: Kind::Switch(true), words: "power charge" },
     Setting { part: Part::MenuBar, card: "Live Updates", label: "Show Live Updates", hint: "The clock expands to show what's happening, then shrinks back. Click it or scroll down for media, Calendar and a file shelf. Right-click to set a timer.", path: &["namios", "bar", "live", "on"], kind: Kind::Switch(true), words: "island dynamic live updates activity clock pill now playing" },
     Setting { part: Part::MenuBar, card: "Live Updates", label: "Now Playing", hint: "Shows album art and audio levels. Click for controls, or swipe sideways to skip.", path: &["namios", "bar", "live", "playing"], kind: Kind::Switch(true), words: "music media song player mpris" },
@@ -264,15 +262,16 @@ pub const SETTINGS: &[Setting] = &[
 
 pub const ELSEWHERE: &[(Part, &str, &str)] = &[
     (Part::Appearance, "Wallpaper", "background picture desktop image"),
-    (Part::Appearance, "Accent colour", "color highlight tint blue green red"),
+    (Part::Appearance, "Accent", "colour color highlight tint blue green red"),
     (Part::Appearance, "Themes", "colours colors palette nord solarized gruvbox catppuccin"),
+    (Part::MenuBar, "Menu bar items", "order place move hide show left center right icons tray processor cpu load memory ram clipboard battery sound network notifications layout clock components"),
     (Part::MenuBar, "Weather location", "city location town"),
     (Part::MenuBar, "Control Center", "control centre edit controls modules order keep awake caffeinate sleep power vpn timer screenshot recording mirror screens accessibility"),
     (Part::Dock, "Desktop widgets", "widgets desktop"),
     (Part::Dock, "Add widgets", "clock calendar weather battery photos note music playing favourites folders cpu memory disk"),
     (Part::Dock, "World clocks", "world clock time zone cities"),
     (Part::DateTime, "Menu bar clock", "menu bar seconds date 24-hour"),
-    (Part::Plugins, "Add a plugin", "extension addon install github store bar widget menu"),
+    (Part::Components, "Add a component", "extension addon install github store bar widget menu"),
     (Part::Network, "Wi-Fi networks", "wireless internet password connect ethernet vpn"),
     (Part::Network, "DNS", "dns servers dot over tls encrypted resolver nameserver cloudflare google quad9 1.1.1.1 8.8.8.8 9.9.9.9"),
     (Part::Network, "Tailscale", "tailscale vpn tailnet exit node private network devices remote anywhere wireguard"),
@@ -356,7 +355,7 @@ pub fn named(name: &str) -> Option<Part> {
         "default-apps" => Part::DefaultApps,
         "printers" => Part::Printers,
         "widgets" => Part::Dock,
-        "plugins" => Part::Plugins,
+        "components" | "plugins" => Part::Components,
         "datetime" | "date-time" | "clock" => Part::DateTime,
         "storage" => Part::Storage,
         "sharing" | "screen-sharing" => Part::Sharing,
@@ -388,7 +387,7 @@ pub fn name_of(part: Part) -> &'static str {
         Part::Startup => "startup",
         Part::DefaultApps => "default-apps",
         Part::Printers => "printers",
-        Part::Plugins => "plugins",
+        Part::Components => "components",
         Part::Terminal => "terminal",
         Part::Computer => "general",
         Part::DateTime => "datetime",
@@ -402,10 +401,41 @@ pub fn part_label(part: Part) -> (&'static str, &'static str) {
     PARTS.iter().find(|p| p.0 == part).map_or(("", ""), |p| (p.1, p.2))
 }
 
+/// The components that are on, of what a file has under `namios`. (Until 0.52 the list was
+/// `plugins`: both are read, and a change writes `components` alone.)
+pub fn components_on(namios: &serde_json::Value) -> Vec<String> {
+    let mut on: Vec<String> = Vec::new();
+    for id in ["components", "plugins"].iter().flat_map(|k| namios[*k].as_array().into_iter().flatten()).filter_map(|v| v.as_str()) {
+        if !on.iter().any(|o| o == id) {
+            on.push(id.into());
+        }
+    }
+    on
+}
+
+/// `op`, an edit at `path`, with the list's old name taken out when it writes the new one.
+pub fn renamed(path: &[&str], op: serde_json::Value) -> serde_json::Value {
+    match path {
+        ["namios", "components"] => serde_json::json!([op, { "unset": { "path": ["namios", "plugins"] } }]),
+        _ => op,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The list's name until 0.52.
+    #[test]
+    fn components_from_before_are_on() {
+        use serde_json::json;
+        assert_eq!(components_on(&json!({ "components": ["a", "b"], "plugins": ["b", "c"] })), ["a", "b", "c"]);
+        assert_eq!(components_on(&json!({ "plugins": ["c"] })), ["c"]);
+        let op = json!({ "set": { "path": ["namios", "components"], "value": ["a"] } });
+        assert_eq!(renamed(&["namios", "components"], op.clone()), json!([op, { "unset": { "path": ["namios", "plugins"] } }]));
+        assert_eq!(renamed(&["namios", "bar"], op.clone()), op);
+    }
 
     #[test]
     fn a_without_that_is_the_default_is_left_out_of_the_file() {

@@ -47,6 +47,12 @@ impl Shortcut {
     pub fn usual(&self, mac: bool) -> &'static str {
         if mac { self.mac } else { self.default }
     }
+
+    /// Whether it works with another package's shell: it opens nothing of our own. (The lock is
+    /// whichever the desktop has.)
+    pub fn with_any_shell(&self) -> bool {
+        self.key == "lock" || !self.action.contains("nami-desktop")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -222,6 +228,12 @@ mod tests {
 
     fn b(key: &str, title: Option<&str>, action: &str) -> Bound {
         Bound { key: key.into(), title: title.map(str::to_string), action: action.into() }
+    }
+
+    #[test]
+    fn what_another_shell_keeps() {
+        let kept: Vec<&str> = ALL.iter().filter(|s| s.with_any_shell()).map(|s| s.key).collect();
+        assert_eq!(kept, ["next-layout", "lock", "screens", "terminal", "files", "overview", "screenshot", "screenshot-screen", "screenshot-window"]);
     }
 
     #[test]

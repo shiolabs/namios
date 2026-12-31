@@ -1,8 +1,0 @@
-// The days left until a date.
-package days-left {
-	files {
-		~/.local/share/nami/plugins/days-left {
-			source ./plugin
-		}
-	}
-}

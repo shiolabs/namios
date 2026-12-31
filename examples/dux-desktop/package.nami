@@ -1,0 +1,12 @@
+// namiOS's session with Dux Shell, as a desktop of its own. In system.nami: `desktop dux-desktop`,
+// imported from the folder this is in.
+from nami import namios-session
+from .. import dux
+
+package dux-desktop {
+	provides desktop
+	packages {
+		namios-session
+		dux
+	}
+}

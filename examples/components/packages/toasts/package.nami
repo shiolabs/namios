@@ -1,0 +1,8 @@
+// Notifications as one line each at the bottom of the screen, in place of the banners.
+package toasts {
+	files {
+		~/.local/share/nami/components/toasts {
+			source ./component
+		}
+	}
+}

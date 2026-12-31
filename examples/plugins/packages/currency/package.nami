@@ -1,8 +1,0 @@
-// An amount in another currency, at the day's reference rate from Frankfurter.
-package currency {
-	files {
-		~/.local/share/nami/plugins/currency {
-			source ./plugin
-		}
-	}
-}

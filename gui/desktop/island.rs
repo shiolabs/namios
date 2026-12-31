@@ -11,6 +11,7 @@ mod compact;
 mod faces;
 #[cfg(debug_assertions)]
 mod look;
+mod components;
 mod shelf;
 mod skip;
 mod sources;
@@ -70,6 +71,8 @@ pub enum Face {
     Kept { count: usize, name: String },
     /// Elapsed seconds.
     Recording(u64),
+    /// A component's, by the time it is shown.
+    Component { run: u32, name: String, line: crate::component_tree::IslandLine },
     Timer { left: u64, paused: bool },
     /// `minutes` 0 means started; `about` is "10:00–10:30 · Room 4".
     Soon { what: String, minutes: i64, about: String, link: Option<String> },
@@ -123,6 +126,7 @@ impl Face {
             Face::PodsLow(_) => 14,
             Face::Setup(_) => 15,
             Face::SetUp { .. } => 16,
+            Face::Component { .. } => 17,
         }
     }
 
@@ -146,12 +150,13 @@ impl Face {
             Face::PodsLow(_) => "airpods-low",
             Face::Setup(_) => "setup",
             Face::SetUp { .. } => "set-up",
+            Face::Component { .. } => "component",
         }
     }
 
     /// The clock stays, with content on either side.
     fn around(&self) -> bool {
-        matches!(self, Face::Clock | Face::Recording(_) | Face::Timer { .. } | Face::Soon { .. } | Face::Playing { .. } | Face::PodsLow(_) | Face::Setup(_))
+        matches!(self, Face::Clock | Face::Recording(_) | Face::Component { .. } | Face::Timer { .. } | Face::Soon { .. } | Face::Playing { .. } | Face::PodsLow(_) | Face::Setup(_))
     }
 }
 
@@ -160,6 +165,7 @@ impl Face {
 pub enum Live {
     Moment,
     Setup,
+    Component(u32),
     Recording,
     Timer,
     Soon,
@@ -257,6 +263,7 @@ pub struct Island {
     shelf: Vec<PathBuf>,
     pods_low: Option<u32>,
     setup: Option<Seeding>,
+    components: Vec<components::Shown>,
 }
 
 pub struct Shared(pub Entity<Island>);
@@ -283,6 +290,7 @@ fn live(cx: &App) -> crate::settings::Live {
 pub fn start(cx: &mut App) {
     shelf::sweep();
     let island = cx.new(|_| Island {
+        components: Vec::new(),
         moment: None,
         told: 0,
         playing: None,
@@ -359,7 +367,7 @@ pub fn start(cx: &mut App) {
 }
 
 /// Restarts it when it exits.
-fn follow_player(said: futures::channel::mpsc::UnboundedSender<Option<Playing>>) {
+pub fn follow_player(said: futures::channel::mpsc::UnboundedSender<Option<Playing>>) {
     use std::io::BufRead;
     const FORMAT: &str = "{{status}}\t{{title}}\t{{artist}}\t{{playerName}}\t{{mpris:artUrl}}\t{{mpris:length}}";
     loop {
@@ -640,6 +648,7 @@ pub fn told_island(what: &str, cx: &mut App) {
             expand(tab, None, cx);
         }
         Some("close") => card::collapse(cx),
+        Some("show") => components::show(words.next().unwrap_or(""), cx),
         Some("swipe") => swipe(words.next() != Some("left"), cx),
         Some("bluetooth") => {
             let battery = words.next().and_then(|b| b.parse().ok());
@@ -713,6 +722,7 @@ impl Island {
         match kind {
             Live::Moment => self.moment.as_ref().map_or(Face::Clock, |m| m.0.clone()),
             Live::Recording => Face::Recording(recording.unwrap_or(0)),
+            Live::Component(run) => self.components.iter().find(|p| p.run == run).and_then(|p| Some(Face::Component { run, name: p.name.clone(), line: p.line.clone()? })).unwrap_or(Face::Clock),
             Live::Timer => Face::Timer { left: self.timer_left().unwrap_or(0), paused: self.timer.as_ref().is_some_and(|t| t.paused.is_some()) },
             Live::Soon => self.soon.as_ref().map_or(Face::Clock, |(e, minutes)| Face::Soon { what: e.what.clone(), minutes: *minutes, about: crate::widget_data::about(e), link: e.link.clone() }),
             Live::Pods => Face::PodsLow(self.pods_low.unwrap_or(0)),
@@ -730,9 +740,9 @@ impl Island {
     }
 
     fn lasting(&self, live: &crate::settings::Live, recording: Option<u64>) -> Vec<Live> {
-        [
-            // Always shown: it happens once.
-            (self.setup.is_some(), Live::Setup),
+        // Always shown: setup happens once, and a component is shown as something was asked for.
+        let first = self.setup.as_ref().map(|_| Live::Setup).into_iter().chain(self.components.iter().filter(|p| p.line.is_some()).map(|p| Live::Component(p.run)));
+        let ours = [
             (recording.is_some() && live.recording, Live::Recording),
             (self.timer.is_some() && live.timer, Live::Timer),
             (self.soon.is_some() && live.calendar && !self.quiet, Live::Soon),
@@ -741,8 +751,8 @@ impl Island {
         ]
         .into_iter()
         .filter(|(on, _)| *on)
-        .map(|(_, l)| l)
-        .collect()
+        .map(|(_, l)| l);
+        first.chain(ours).collect()
     }
 
     fn arranged(&self, live: &crate::settings::Live, recording: Option<u64>) -> (Option<Live>, Option<Live>) {
@@ -886,8 +896,8 @@ fn menu(at: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
         list.push(Entry { separator: true, ..line("", 0) });
     }
     list.push(line("Live Updates Settings…", 3));
-    let anchor = Bounds::new(gpui::point(at.x, px(crate::bar::HEIGHT - 4.)), gpui::size(px(1.), px(1.)));
-    crate::menu::open(window.window_handle(), anchor, crate::menu::Place::Below, list, Rc::new(|id, cx: &mut App| match id {
+    let anchor = crate::bar::beside(at.x, compact::top());
+    crate::menu::open(window.window_handle(), anchor, crate::bar::side(), list, Rc::new(|id, cx: &mut App| match id {
         1 => stop_timer(cx),
         2 => more_time(cx),
         3 => crate::niri::open_settings("menu-bar"),
@@ -901,8 +911,13 @@ fn menu(at: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
 fn pressed(kind: Option<Live>, x: f32, display: Option<gpui::DisplayId>, cx: &mut App) {
     let Some(island) = shared(cx) else { return };
     match kind {
+        // (The clock's: a calendar in place of namiOS's is what it opens.)
+        None if crate::component_screen::drawn_by(|s| s.calendar, cx).is_some() => crate::calendar::toggle(cx, true),
         None => expand(None, display, cx),
         Some(Live::Recording) => crate::capture::stop(cx),
+        Some(Live::Component(run)) => if !components::pressed(run, None, cx) {
+            expand(None, display, cx);
+        },
         Some(Live::Timer) => expand(Some(Tab::Timer), display, cx),
         Some(Live::Soon) => expand(Some(Tab::Calendar), display, cx),
         Some(Live::Playing) => expand(Some(Tab::Media), display, cx),

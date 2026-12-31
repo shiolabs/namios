@@ -1,0 +1,42 @@
+// Dux Shell (duxlabs.dev) on namiOS's niri, in place of namiOS's own shell. In system.nami:
+// `shell dux`, imported from the folder this is in.
+from nixpkgs import dux-shell
+
+package dux {
+	provides {
+		shell {
+			service "dms"
+		}
+		lock-screen {
+			command "dms ipc call lock lock"
+		}
+		notifications
+	}
+	packages {
+		dux-shell
+	}
+	authentication {
+		// The password, and nothing else.
+		dankshell `
+			auth required /run/current-system/sw/lib/security/pam_unix.so
+			account required /run/current-system/sw/lib/security/pam_unix.so
+			`
+	}
+	files {
+		// Its keys, as its own niri configuration has them.
+		/etc/niri/shell.kdl `
+			binds {
+			    Mod+Space hotkey-overlay-title="Launcher" { spawn "dms" "ipc" "call" "spotlight" "toggle"; }
+			    Mod+V hotkey-overlay-title="Clipboard" { spawn "dms" "ipc" "call" "clipboard" "toggle"; }
+			    Mod+A hotkey-overlay-title="Control Center" { spawn "dms" "ipc" "call" "control-center" "toggle"; }
+			    Mod+N hotkey-overlay-title="Notifications" { spawn "dms" "ipc" "call" "notifications" "toggle"; }
+			    Mod+X hotkey-overlay-title="Power Menu" { spawn "dms" "ipc" "call" "powermenu" "toggle"; }
+			    XF86AudioRaiseVolume allow-when-locked=true { spawn "dms" "ipc" "call" "audio" "increment" "3"; }
+			    XF86AudioLowerVolume allow-when-locked=true { spawn "dms" "ipc" "call" "audio" "decrement" "3"; }
+			    XF86AudioMute allow-when-locked=true { spawn "dms" "ipc" "call" "audio" "mute"; }
+			    XF86MonBrightnessUp allow-when-locked=true { spawn "dms" "ipc" "call" "brightness" "increment" "5" ""; }
+			    XF86MonBrightnessDown allow-when-locked=true { spawn "dms" "ipc" "call" "brightness" "decrement" "5" ""; }
+			}
+			`
+	}
+}

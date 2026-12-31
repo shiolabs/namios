@@ -333,7 +333,7 @@ mod tests {
     }
 
     fn told(attr: &str, state: &str, asked: u64) -> Told {
-        Told { attr: attr.into(), kind: "install".into(), state: state.into(), said: "no internet connection".into(), asked, file: PathBuf::new(), ops: Vec::new() }
+        Told { attr: attr.into(), kind: "install".into(), state: state.into(), said: "no internet connection".into(), asked, file: PathBuf::new(), ops: Vec::new(), pid: 0 }
     }
 
     #[test]

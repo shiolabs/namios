@@ -385,6 +385,15 @@ pub struct AllApps {
 struct Open(Option<WindowHandle<AllApps>>);
 impl Global for Open {}
 
+/// The one after or before, and round at the ends.
+fn beside(all: usize, at: Option<usize>, on: bool) -> Option<usize> {
+    match at {
+        _ if all == 0 => None,
+        None => Some(if on { 0 } else { all - 1 }),
+        Some(at) => Some((at + if on { 1 } else { all - 1 }) % all),
+    }
+}
+
 /// Folders as last written, until the file reflects them.
 static KEPT: Mutex<Option<app_folders::Kept>> = Mutex::new(None);
 
@@ -548,7 +557,31 @@ fn flathub_in(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// A component's press on an app; false when All Apps isn't open.
+pub fn open_told(id: &str, cx: &mut App) -> bool {
+    let Some(open) = cx.default_global::<Open>().0 else { return false };
+    open.update(cx, |this, window, cx| {
+        let at = this.all.iter().position(|a| a.id == id).filter(|_| !this.going);
+        at.map(|i| this.open_app(i, window, cx)).is_some()
+    })
+    .unwrap_or(false)
+}
+
 impl AllApps {
+    /// For the component that draws it.
+    fn tell(&self) {
+        let shown = self.groups.iter().flat_map(|g| g.apps.iter().map(|i| (g.title.as_deref().unwrap_or_default(), *i)));
+        let found: Vec<serde_json::Value> = shown
+            .enumerate()
+            .filter_map(|(at, (group, i))| {
+                let e = self.all.get(i)?;
+                Some(serde_json::json!({ "id": e.id, "name": e.name, "icon": format!("app:{}", e.id), "group": group, "selected": self.picked == Some(at) }))
+            })
+            .collect();
+        crate::component_desktop::set("apps.typed", self.query.clone());
+        crate::component_desktop::set("apps.found", serde_json::Value::from(found).to_string());
+    }
+
     fn look(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).content.trim().to_string();
         if query != self.query {
@@ -610,6 +643,11 @@ impl AllApps {
     }
 
     fn arrow(&mut self, key: &str, cx: &mut Context<Self>) {
+        if crate::component_screen::drawn_by(|s| s.all_apps, cx).is_some() {
+            // (How many it has in a row is its own.)
+            self.picked = beside(self.laid.tiles.len(), self.picked, matches!(key, "right" | "down"));
+            return cx.notify();
+        }
         self.picked = step(&self.laid.rows, self.picked, key);
         if let Some(at) = self.picked {
             self.keep_in_view(at);
@@ -834,7 +872,7 @@ impl AllApps {
         let room = s.cell_w - 2. * TILE_GAP - 2. * NAME_INSET;
         let labels_for = (room, crate::look::scale(), self.generation);
         if self.labels_for != Some(labels_for) {
-            let font = gpui::Font { weight: FontWeight::NORMAL, ..gpui::font("Geist") };
+            let font = gpui::Font { weight: FontWeight::NORMAL, ..gpui::font(crate::look::font()) };
             let wide = |t: &str| {
                 let run = TextRun { len: t.len(), font: font.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
                 f32::from(window.text_system().shape_line(SharedString::from(t.to_string()), px(s.label), &[run], None).width) / crate::look::scale()
@@ -888,7 +926,7 @@ impl AllApps {
             .top(px(y))
             .w(px(s.cell_w - 2. * TILE_GAP))
             .h(px(s.cell_h))
-            .rounded(px(crate::look::shape::CONTROL))
+            .rounded(crate::look::round(crate::look::shape::CONTROL))
             .cursor_pointer()
             .when(picked, |d| d.bg(color::row_picked()))
             .when(!picked, |d| d.hover(|h| h.bg(color::row_hover())))
@@ -941,7 +979,7 @@ impl AllApps {
                     .text_size(px(text::META))
                     .font_weight(FontWeight::MEDIUM)
                     .role(gpui::Role::Tab)
-                    .when(on, |d| d.bg(rgb(color::accent())).text_color(rgb(color::on_accent())))
+                    .when(on, |d| d.bg(rgb(color::accent_fill())).text_color(rgb(color::on_accent())))
                     .when(!on, |d| d.text_color(rgb(color::muted())).hover(|h| h.bg(color::row_hover()).text_color(rgb(color::text()))))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
@@ -958,6 +996,22 @@ impl Render for AllApps {
         if shown.gone {
             window.remove_window();
             return div().into_any_element();
+        }
+        if let Some(drawn) = crate::component_screen::drawn_by(|s| s.all_apps, cx) {
+            if self.going {
+                window.remove_window();
+                return div().into_any_element();
+            }
+            self.tell();
+            return div()
+                .size_full()
+                .relative()
+                .on_key_down(cx.listener(Self::key))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.go(true, window, cx)))
+                // What's typed goes through the field, with its keys, its paste and its input method.
+                .child(div().absolute().top_0().left_0().w(px(300.)).h(px(FIELD_HEIGHT)).opacity(0.).child(self.search.clone()))
+                .child(drawn.placed(true, cx))
+                .into_any_element();
         }
         if shown.moving {
             window.request_animation_frame();
@@ -1028,7 +1082,7 @@ impl Render for AllApps {
                 .pb(px(32.))
                 .text_color(rgb(color::muted()))
                 .child(icons::glyph("apps", 32., color::faint()))
-                .child(div().text_size(px(text::HEADLINE)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::text())).child(if typed.is_empty() { "No Apps".to_string() } else { format!("No Results for “{typed}”") }))
+                .child(div().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::MEDIUM).text_color(rgb(color::text())).child(if typed.is_empty() { "No Apps".to_string() } else { format!("No Results for “{typed}”") }))
                 .when(!typed.is_empty(), |d| {
                     d.child(
                         crate::surface::word_button("find-to-install", "Find Apps to Install…", cx)
@@ -1061,7 +1115,7 @@ impl Render for AllApps {
             .opacity(there)
             // With glass, only the panel takes input and gets blurred; while closing, nothing does.
             .when(!self.going, |d| d.children(crate::surface::glass_region(RADIUS, cx)))
-            .rounded(px(RADIUS))
+            .rounded(crate::look::round(RADIUS))
             .border_1()
             .border_color(crate::look::glass_line())
             .bg(crate::surface::panel_fill(cx))
@@ -1095,7 +1149,7 @@ impl Render for AllApps {
             .id("all-apps")
             .size_full()
             .relative()
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
             .on_key_down(cx.listener(Self::key))
@@ -1296,6 +1350,13 @@ mod tests {
         assert_eq!(name_lines("Visual Studio Code Insiders", fits), ["Visual", "Studio Code…"]);
         assert_eq!(name_lines("Extraordinarily", fits), ["Extraordinar", "ily"]);
         assert!(name_lines("A Rather Long Name For An App", fits).iter().all(|l| fits(l)));
+    }
+
+    #[test]
+    fn a_component_goes_through_them_in_order() {
+        assert_eq!((beside(3, None, true), beside(3, None, false)), (Some(0), Some(2)));
+        assert_eq!((beside(3, Some(2), true), beside(3, Some(0), false)), (Some(0), Some(2)));
+        assert_eq!(beside(0, Some(1), true), None);
     }
 
     #[test]

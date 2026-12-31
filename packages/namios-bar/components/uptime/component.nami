@@ -1,0 +1,19 @@
+from ./functions import clock
+
+component "Time Since Start" {
+	about "How long the computer has been on, as a widget."
+	places {
+		widget
+	}
+	every "60s"
+	data {
+		on clock.uptime
+	}
+	widget {
+		size small
+		text "Time since start"
+		text on {
+			headline true
+		}
+	}
+}

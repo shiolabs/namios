@@ -1,0 +1,81 @@
+from ./functions import tasks
+from std import list
+
+component "Tasks" {
+	about "A list of tasks, kept on this computer."
+	places {
+		bar
+		widget
+	}
+	state {
+		new ""
+	}
+	data {
+		all tasks.all
+		open list.where all done false
+		finished list.where all done true
+		left list.count open
+		next list.first open 6
+	}
+	view {
+		section {
+			text-field "New task" new {
+				placeholder "Water the plants"
+			}
+			if new {
+				button "Add" {
+					main true
+					click {
+						tasks.add new
+						set new ""
+					}
+				}
+			}
+		}
+		section "Open" {
+			for t in open {
+				switch t.title t.done {
+					change {
+						tasks.set-done t.id value
+					}
+				}
+				empty "No open tasks."
+			}
+		}
+		if finished {
+			section "Done" {
+				for t in finished {
+					switch t.title t.done {
+						change {
+							tasks.set-done t.id value
+						}
+					}
+				}
+				button "Remove done tasks" {
+					click {
+						tasks.clear
+					}
+				}
+			}
+		}
+	}
+	widget {
+		size large
+		text "Tasks"
+		text "{left}" {
+			headline true
+		}
+		for t in next {
+			switch t.title t.done {
+				change {
+					tasks.set-done t.id value
+				}
+			}
+			empty "No open tasks."
+		}
+	}
+	bar {
+		icon "check"
+		text "{left}"
+	}
+}

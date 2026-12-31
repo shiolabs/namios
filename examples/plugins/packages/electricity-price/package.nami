@@ -1,8 +1,0 @@
-// Today's day-ahead electricity price in one bidding zone, from Energy-Charts.
-package electricity-price {
-	files {
-		~/.local/share/nami/plugins/electricity-price {
-			source ./plugin
-		}
-	}
-}

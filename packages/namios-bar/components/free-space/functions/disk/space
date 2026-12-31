@@ -1,0 +1,4 @@
+#!/bin/sh
+# The store is on the computer's disk: the box has no other folder of it.
+set -- $(stat -f -c '%S %a %b' /nix/store)
+printf '%s\t%s\n' "$(($1 * $2))" "$(($1 * $3))"

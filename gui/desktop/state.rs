@@ -38,11 +38,11 @@ pub struct Tile {
 const UNDER_BAR: f64 = crate::bar::HEIGHT as f64 + 20. + 8.;
 
 impl Tile {
-    /// Partly on screen horizontally, and at the top or full height.
-    fn up_to_bar(self, floating: bool, screen: (f64, f64)) -> bool {
+    /// Partly on screen horizontally, and at the bar's edge (`low`: the bottom) or full height.
+    fn up_to_bar(self, floating: bool, screen: (f64, f64), low: bool) -> bool {
         let tall = self.size.1 >= screen.1 - f64::from(crate::bar::HEIGHT) - 40.;
         match self.at {
-            Some((x, y)) => x < screen.0 - 1. && x + self.size.0 > 1. && (y <= UNDER_BAR || tall),
+            Some((x, y)) => x < screen.0 - 1. && x + self.size.0 > 1. && (tall || if low { y + self.size.1 >= screen.1 - UNDER_BAR } else { y <= UNDER_BAR }),
             // Unpatched niri: assume tiled windows start at the top.
             None => !floating || tall,
         }
@@ -219,7 +219,7 @@ impl State {
     /// A clear bar turns solid then.
     pub fn up_to_bar(&self, output: &str, screen: (f64, f64)) -> bool {
         let in_view = |w: &&AppWindow| self.workspaces.iter().any(|ws| ws.active && ws.output == output && Some(ws.id) == w.workspace);
-        self.windows.iter().filter(|w| !w.minimized && !w.hidden).filter(in_view).any(|w| w.tile.up_to_bar(w.floating, screen))
+        self.windows.iter().filter(|w| !w.minimized && !w.hidden).filter(in_view).any(|w| w.tile.up_to_bar(w.floating, screen, crate::bar::at_bottom()))
     }
 
     pub fn focused_window(&self) -> Option<&AppWindow> {
@@ -239,6 +239,14 @@ impl State {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_window_down_to_a_bar_at_the_bottom() {
+        let at = |y: f64| Tile { size: (600., 400.), at: Some((300., y)) };
+        let screen = (1920., 1080.);
+        assert!(at(640.).up_to_bar(true, screen, true) && !at(640.).up_to_bar(true, screen, false));
+        assert!(!at(10.).up_to_bar(true, screen, true) && at(10.).up_to_bar(true, screen, false));
+    }
 
     #[test]
     fn a_window_up_to_the_bar() {

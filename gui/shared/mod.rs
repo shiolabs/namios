@@ -6,6 +6,7 @@ pub mod pods;
 #[allow(dead_code)]
 pub mod pods_art;
 pub mod wifi;
+pub mod app_icon;
 pub mod pairing;
 pub mod sound;
 #[allow(dead_code)]
@@ -18,16 +19,21 @@ pub mod widget_faces;
 pub mod widget_layout;
 pub mod wall;
 #[allow(dead_code)]
-pub mod plugin_files;
-pub mod plugin_box;
+pub mod component_files;
+pub mod component_box;
 #[allow(dead_code)]
-pub mod plugin_tree;
+pub mod component_tree;
+pub mod component_desktop;
 #[allow(dead_code)]
-pub mod plugin_run;
+pub mod component_run;
 #[allow(dead_code)]
-pub mod plugin_view;
+pub mod component_image;
+#[allow(dead_code)]
+pub mod component_view;
 pub mod tailscale;
 pub mod receiving;
+#[allow(dead_code)]
+pub mod roles;
 pub mod phone;
 pub mod setup_words;
 pub mod accounts;

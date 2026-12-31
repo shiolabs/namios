@@ -1,0 +1,87 @@
+from std import {
+	list
+	map
+	time
+}
+from net import fetch
+
+component "Weather" {
+	about "The next 24 hours in one place."
+	places {
+		bar
+		settings
+	}
+	every "30m"
+	state {
+		search ""
+		place "Aarhus"
+		latitude 56.16
+		longitude 10.2
+		sky {
+			0 "Clear"
+			1 "Mostly clear"
+			3 "Cloudy"
+			61 "Rain"
+			71 "Snow"
+		}
+	}
+	data {
+		found fetch.json "https://geocoding.example.com/v1/search?name={search}" {
+			results list {
+				name text
+				country text optional
+				latitude number
+				longitude number
+			}
+		}
+		forecast fetch.json "https://api.example.com/v1/forecast?latitude={latitude}&longitude={longitude}&hourly=temperature_2m,weather_code&timeformat=unixtime" {
+			hourly {
+				time list time
+				temperature_2m list number
+				weather_code list number
+			}
+		}
+		hours list.rows forecast.hourly
+		now time.now
+		ahead list.from hours time now
+		day list.first ahead 24
+		first list.item day 1
+		condition map.get sky first.weather_code
+		low list.min day temperature_2m
+		high list.max day temperature_2m
+	}
+	view {
+		section place {
+			row "Now" "{first.temperature_2m} °C" {
+				detail condition
+			}
+			row "Lowest" "{low} °C"
+			row "Highest" "{high} °C"
+			chart "Temperature" day {
+				x time
+				y temperature_2m
+				kind line
+				unit "°C"
+			}
+		}
+		section "Place" {
+			text-field "Search" search
+			for r in found.results {
+				row r.name {
+					detail r.country
+					click {
+						set place r.name
+						set latitude r.latitude
+						set longitude r.longitude
+						set search ""
+					}
+				}
+				empty "No place is named {search}."
+			}
+		}
+	}
+	bar {
+		icon "cloud"
+		text "{first.temperature_2m} °C"
+	}
+}

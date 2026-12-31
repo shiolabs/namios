@@ -1,0 +1,133 @@
+from std import {
+	list
+	time
+}
+from desktop import {
+	dock
+	workspaces
+}
+from ui import {
+	layout
+	shape
+}
+
+component "Shelf" {
+	about "The workspaces, the Dock and the time in one floating bar at the bottom."
+	places {
+		dock
+	}
+	every "30s"
+	data {
+		every_app dock.apps
+		apps list.first every_app 8
+		clock time.now
+		day time.day clock
+		all workspaces.all
+	}
+	dock {
+		at bottom
+		y -12
+		shape.box {
+			direction row
+			height 72
+			padding 12
+			gap 16
+			radius 24
+			align center
+			fill surface
+			shape.box {
+				direction row
+				align center
+				for w in all {
+					if w.shown {
+						shape.box {
+							width 32
+							height 24
+							align center
+							justify center
+							shape.box {
+								width 24
+								height 8
+								radius 4
+								fill text
+							}
+						}
+					}
+					else {
+						shape.box {
+							width 24
+							height 24
+							align center
+							justify center
+							about "Workspace {w.number}"
+							shape.box {
+								width 8
+								height 8
+								radius 4
+								fill muted
+							}
+							click {
+								workspaces.show w.id
+							}
+						}
+					}
+				}
+			}
+			shape.box {
+				width 1
+				height 32
+				fill line
+			}
+			shape.box {
+				direction row
+				gap 4
+				align center
+				for app in apps {
+					layout.layers {
+						shape.box {
+							width 52
+							height 52
+							radius 26
+							about app.name
+							align center
+							justify center
+							grow 1.2
+							shape.image app.icon {
+								size 44
+							}
+							click {
+								dock.open app.id
+							}
+						}
+						if app.open {
+							shape.box {
+								y 25
+								width 4
+								height 4
+								radius 2
+								fill text
+							}
+						}
+					}
+				}
+			}
+			shape.box {
+				width 1
+				height 32
+				fill line
+			}
+			shape.box {
+				width 84
+				align center
+				shape.text "{clock}" {
+					size 17
+					weight semibold
+				}
+				shape.text day {
+					size 12
+					color muted
+				}
+			}
+		}
+	}
+}

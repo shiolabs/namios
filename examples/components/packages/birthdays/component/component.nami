@@ -1,0 +1,63 @@
+from std import list
+from ./functions import birthdays
+
+component "Birthdays" {
+	about "The next birthdays, from a list kept on this computer."
+	places {
+		widget
+		settings
+	}
+	every "1h"
+	state {
+		name ""
+		born ""
+	}
+	data {
+		all birthdays.next
+		next list.item all 1
+	}
+	view {
+		section {
+			text-field "Name" name
+			text-field "Date of birth" born {
+				placeholder "1990-05-17"
+				detail "Year, month, day."
+			}
+			if born {
+				button "Add" {
+					main true
+					click {
+						birthdays.add name born
+						set name ""
+						set born ""
+					}
+				}
+			}
+		}
+		section "Next" {
+			for b in all {
+				button "Remove" {
+					title "{b.name}, {b.age}"
+					detail "{b.date}, in {b.days} days"
+					click {
+						birthdays.remove b.id
+					}
+				}
+				empty "No birthdays yet."
+			}
+		}
+	}
+	widget {
+		size small
+		if all {
+			text "{next.name}, {next.age}"
+			text "{next.days} days" {
+				headline true
+			}
+			text next.date
+		}
+		else {
+			text "No birthdays yet"
+		}
+	}
+}

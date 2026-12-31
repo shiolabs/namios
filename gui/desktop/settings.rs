@@ -33,11 +33,26 @@ pub struct Bar {
     pub memory: bool,
     pub clipboard: bool,
     pub battery_percent: bool,
+    /// What's on the left, in the middle and on the right (`bar_items`).
+    pub sides: [Vec<String>; 3],
     /// Forced solid under Reduce transparency or high contrast.
     pub clear: bool,
     /// Clear next to a window too.
     pub always_clear: bool,
+    pub bottom: bool,
     pub live: Live,
+}
+
+impl Bar {
+    pub fn names(&self, item: &str) -> bool {
+        self.sides.iter().flatten().any(|n| n == item)
+    }
+
+    /// The side it's on. A component that isn't named is where the components are.
+    pub fn side_of(&self, item: &str) -> usize {
+        let on = |item: &str| self.sides.iter().position(|s| s.iter().any(|n| n == item));
+        on(item).or_else(|| on(crate::bar_items::COMPONENTS)).unwrap_or(2)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -123,6 +138,7 @@ pub struct Settings {
     pub battery_saver: bool,
     pub critical_battery: String,
     pub theme: Option<String>,
+    pub design: Option<String>,
     pub accent: Option<String>,
     pub glass: crate::look::Glass,
     pub apps_glass: crate::look::Glass,
@@ -132,7 +148,7 @@ pub struct Settings {
     pub weather_fahrenheit: bool,
     pub weather_place: String,
     pub widgets: Widgets,
-    pub plugins: Vec<String>,
+    pub components: Vec<String>,
     pub launcher_suggestions: bool,
     /// Separate from the Dock's.
     pub launcher_favourites: Vec<String>,
@@ -349,7 +365,9 @@ fn niri_text(nami: &Value, dark: bool) -> String {
         text += &format!("input {{\n{input}}}\n");
     }
     // Patched niri: namios/desktop/niri/17.
-    if keys["accents"].as_bool().unwrap_or(mac) {
+    // (What opens our shell's panels: not with another's.)
+    let ours = crate::roles::others_shell().is_none();
+    if ours && keys["accents"].as_bool().unwrap_or(mac) {
         text += &crate::accents::niri_text();
     }
     let high_contrast = nami["appearance"]["theme"].as_str() == Some(crate::themes::HIGH_CONTRAST);
@@ -376,10 +394,10 @@ fn niri_text(nami: &Value, dark: bool) -> String {
         _ => None,
     };
     let mut layout = gaps.map(|g| format!("    gaps {g}\n")).unwrap_or_default();
-    let (theme, accent) = (nami["appearance"]["theme"].as_str(), nami["appearance"]["accent"].as_str());
-    let picked = crate::themes::chosen(theme, accent).map(|(light, night)| if dark { night } else { light });
+    let (theme, accent, design) = (nami["appearance"]["theme"].as_str(), nami["appearance"]["accent"].as_str(), nami["appearance"]["design"].as_str());
+    let picked = crate::themes::chosen(theme, accent, design).map(|(light, night)| if dark { night } else { light });
     // The ring uses the theme's colours, never the accent.
-    let colours = crate::themes::chosen(theme, Some("slate")).map(|(light, night)| if dark { night } else { light });
+    let colours = crate::themes::chosen(theme, Some("slate"), design).map(|(light, night)| if dark { night } else { light });
     let colours = colours.or_else(|| crate::themes::all().first().map(|t| if dark { t.dark } else { t.light })).unwrap_or_default();
     // namiOS's own ring is slate; only its buttons are black.
     let slate = crate::themes::ACCENTS.iter().find(|a| a.0 == "slate" && theme.is_none_or(|t| t == "nami")).map(|a| if dark { a.3 } else { a.2 });
@@ -404,7 +422,7 @@ fn niri_text(nami: &Value, dark: bool) -> String {
     // With Mac keys the old key is unbound so it reaches apps.
     let freed = if mac { "unbind;" } else { "spawn \"true\";" };
     let mut binds: Vec<(String, String)> = Vec::new();
-    for shortcut in crate::shortcuts::ALL {
+    for shortcut in crate::shortcuts::ALL.iter().filter(|s| ours || s.with_any_shell()) {
         let usual = shortcut.usual(mac);
         if let Some(key) = nami["shortcuts"][shortcut.key].as_str().filter(|k| *k != usual) {
             binds.push((usual.to_string(), freed.to_string()));
@@ -451,7 +469,7 @@ fn niri_text(nami: &Value, dark: bool) -> String {
         text += &format!("layer-rule {{\n    match namespace=\"^nami-desktop:({STAYING})$\"\n    background-effect {{\n{inner}        blur-input-region true\n{xray}    }}\n}}\n");
         text += &format!("layer-rule {{\n    match namespace=\"^nami-desktop:({OVER})$\"\n    background-effect {{\n{inner}        blur-input-region true\n        xray false\n    }}\n}}\n");
         // Patched niri: namios/desktop/niri/24.
-        let round = crate::widget_faces::RADIUS * crate::look::scale_of(nami["appearance"]["text-size"].as_str());
+        let round = crate::widget_faces::RADIUS * crate::designs::of(nami["appearance"]["design"].as_str()).corners * crate::look::scale_of(nami["appearance"]["text-size"].as_str());
         text += &format!("layer-rule {{\n    match namespace=\"^nami-desktop:widgets$\"\n    geometry-corner-radius {round:.1}\n}}\n");
         // Our menus are blurred within their input region (menu.rs). Other apps draw menu shadows
         // inside the surface, so only their tooltips are blurred (patched niri: namios/desktop/niri/18).
@@ -495,11 +513,11 @@ fn niri_text(nami: &Value, dark: bool) -> String {
 const GTK_TOOLTIP_ROUND: u32 = 9;
 
 const STAYING: &str = "dock|widgets|widgets-edit";
-const OVER: &str = "launcher|all-apps|clipboard|calendar|power|screens|controls|notifications|notification-list|desktop-menu|app-menu|about|capture|switcher|keys|emoji|level|meters|share|connect|plugin";
+const OVER: &str = "launcher|all-apps|clipboard|calendar|power|screens|controls|notifications|notification-list|desktop-menu|app-menu|about|capture|switcher|keys|emoji|level|meters|share|connect|component";
 
 pub fn glass_of(nami: &Value) -> crate::look::Glass {
     let look = &nami["appearance"];
-    let reduce = look["reduce-transparency"].as_bool() == Some(true);
+    let reduce = crate::designs::solid(look["design"].as_str(), look["reduce-transparency"].as_bool());
     crate::look::Glass::read(look["glass"].as_str(), look["blur"].as_str(), reduce, look["theme"].as_str() == Some(crate::themes::HIGH_CONTRAST))
 }
 
@@ -515,7 +533,9 @@ pub fn bar_clear(nami: &Value) -> bool {
 
 pub fn lens_of(nami: &Value) -> crate::look::Lens {
     let look = &nami["appearance"];
-    crate::look::Lens::read(look["lens"].as_str(), look["reduce-transparency"].as_bool() == Some(true), look["theme"].as_str() == Some(crate::themes::HIGH_CONTRAST))
+    // (The Clear design is this glass, medium unless a step is picked.)
+    let clear = crate::designs::of(look["design"].as_str()).surface == crate::designs::Surface::Clear;
+    crate::look::Lens::read(look["lens"].as_str().filter(|w| !clear || *w != "off").or(clear.then_some("medium")), crate::designs::solid(look["design"].as_str(), look["reduce-transparency"].as_bool()), look["theme"].as_str() == Some(crate::themes::HIGH_CONTRAST))
 }
 
 impl Settings {
@@ -605,6 +625,21 @@ fn dconf_of(nami: &Value) -> Vec<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_s_items_from_the_file() {
+        let bar = |text: &str| super::from_file(&crate::nami::yaml(text).unwrap()).bar;
+        let own = bar("namios: {}");
+        assert!(own.clipboard && !own.processor && own.live.on);
+        assert_eq!((own.side_of("app"), own.side_of("sound"), own.side_of("departures")), (0, 2, 2));
+        assert!(bar("namios: { bar: { processor: true, clipboard: false } }").names("processor"));
+        let listed = bar("namios: { bar: { left: [menu, departures], right: [sound, memory], processor: true } }");
+        assert!(listed.memory && !listed.processor && !listed.clipboard);
+        assert_eq!((listed.side_of("departures"), listed.side_of("memory")), (0, 2));
+        assert!(listed.names("clock") && !listed.names("app") && !listed.names("components"));
+        // Without the clock there's no island.
+        assert!(!bar("namios: { bar: { center: [] } }").live.on);
+    }
 
     #[test]
     fn a_without_that_is_the_default_is_taken_out_not_written() {
@@ -816,7 +851,7 @@ mod tests {
         let strong = kdl("appearance: { glass: strong }\nbar: { style: solid }");
         assert!(strong.contains("offset 6.0") && strong.matches("xray false").count() == 3, "{strong}");
         assert!(kdl("appearance: { blur: wallpaper }").contains("offset 4.5"));
-        for solid in ["appearance: { glass: off }", "appearance: { blur: off }", "appearance: { glass: strong, reduce-transparency: true }", "appearance: { theme: high-contrast }"] {
+        for solid in ["appearance: { glass: strong, design: material }", "appearance: { glass: medium, design: terminal }", "appearance: { glass: off }", "appearance: { blur: off }", "appearance: { glass: strong, reduce-transparency: true }", "appearance: { theme: high-contrast }"] {
             assert!(!kdl(solid).contains("blur") && !kdl(solid).contains("tooltips-only"), "{solid}");
         }
     }
@@ -827,7 +862,7 @@ mod tests {
         let clear = kdl("appearance: { glass: off, lens: strong }\nbar: { style: solid }");
         assert!(clear.contains("blur {\n    passes 1\n    offset 1.0\n    saturation 1.2\n}") && !clear.contains("tooltips-only") && !clear.contains("draw-border-with-background"), "{clear}");
         assert!(clear.contains("match namespace=\"^nami-desktop:bar$\"\n    background-effect {\n        blur true\n        glass 1.00\n        xray false\n    }"), "{clear}");
-        assert!(clear.contains("app-menu|about|capture|switcher|keys|emoji|level|meters|share|connect|plugin)$\"\n    background-effect {\n        blur true\n        glass 1.00\n        blur-input-region true\n        xray false"), "{clear}");
+        assert!(clear.contains("app-menu|about|capture|switcher|keys|emoji|level|meters|share|connect|component)$\"\n    background-effect {\n        blur true\n        glass 1.00\n        blur-input-region true\n        xray false"), "{clear}");
         assert!(clear.contains("match app-id=\"^nami-\"\n    popups {\n        background-effect {\n            blur true\n            glass 1.00\n            blur-input-region true"), "{clear}");
         let both = kdl("appearance: { glass: medium, lens: subtle, glass-in-apps: true }\nbar: { style: solid }");
         assert!(both.contains("offset 4.5") && both.matches("glass 0.40").count() == 5 && both.contains("tooltips-only"), "{both}");
@@ -835,7 +870,7 @@ mod tests {
         assert!(kdl("appearance: { text-size: large, lens: medium }").contains("geometry-corner-radius 25.3\n"));
         assert!(both.contains("^nami-desktop:(launcher|all-apps|clipboard|") && !both.contains("all-apps$"), "{both}");
         assert!(both.contains("draw-border-with-background false\n    background-effect {\n        blur true\n        xray false\n    }"), "{both}");
-        for solid in ["appearance: { lens: strong, reduce-transparency: true }", "appearance: { lens: strong, theme: high-contrast }", "appearance: { glass: off, lens: off }"] {
+        for solid in ["appearance: { lens: strong, design: material }", "appearance: { lens: strong, reduce-transparency: true }", "appearance: { lens: strong, theme: high-contrast }", "appearance: { glass: off, lens: off }"] {
             assert!(!kdl(solid).contains("glass") && !kdl(solid).contains("background-effect"), "{solid}");
         }
         let material = |yaml: &str| of_text(yaml).unwrap().material();
@@ -981,6 +1016,17 @@ pub fn file() -> PathBuf {
     crate::nami::user_file()
 }
 
+static AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The next look reads the settings though the file is the same: something they go by has changed.
+pub fn read_again() {
+    AGAIN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn asked_again() -> bool {
+    AGAIN.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn modified() -> Option<SystemTime> {
     std::fs::metadata(file()).ok()?.modified().ok()
 }
@@ -1014,6 +1060,10 @@ fn from_file(top: &Value) -> Settings {
     let word = |v: &Value| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string()));
     let bar = &nami["bar"];
     let shown = |key: &str| bar[key].as_bool().unwrap_or(true);
+    let lists = crate::bar_items::SIDES.map(|side| bar[side].as_sequence().map(|l| l.iter().filter_map(|n| n.as_str().map(String::from)).collect()));
+    // (The processor and the memory are off by default; namios-shell's first-login.sh keeps them for users who had them on.)
+    let sides = crate::bar_items::sides(lists, |item| bar[item].as_bool().unwrap_or(item == "clipboard"));
+    let has = |item: &str| sides.iter().flatten().any(|n| n == item);
     let still = nami["appearance"]["animations"].as_bool() == Some(false);
     Settings {
         dock: Dock {
@@ -1041,18 +1091,20 @@ fn from_file(top: &Value) -> Settings {
             clock: word(&bar["clock"]).unwrap_or_else(|| "auto".into()),
             seconds: bar["seconds"].as_bool().unwrap_or(false),
             date: shown("date"),
-            // Off by default; namios-shell's first-login.sh keeps them for users who had them on.
-            processor: bar["processor"].as_bool().unwrap_or(false),
-            memory: bar["memory"].as_bool().unwrap_or(false),
-            clipboard: shown("clipboard"),
+            processor: has("processor"),
+            memory: has("memory"),
+            clipboard: has("clipboard"),
             battery_percent: shown("battery-percent"),
             clear: bar_clear(nami),
+            sides: sides.clone(),
+            bottom: bar["position"].as_str() == Some("bottom"),
             always_clear: bar_clear(nami) && bar["style"].as_str() == Some("always-clear"),
             live: {
                 let live = &bar["live"];
                 let shown = |key: &str| live[key].as_bool().unwrap_or(true);
                 Live {
-                    on: shown("on"),
+                    // (The island is the clock, grown.)
+                    on: shown("on") && has("clock"),
                     playing: shown("playing"),
                     levels: shown("levels"),
                     recording: shown("recording"),
@@ -1076,7 +1128,7 @@ fn from_file(top: &Value) -> Settings {
         niri: [niri_text(nami, false), niri_text(nami, true)],
         default_apps: nami["default-apps"].as_mapping().into_iter().flatten().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.as_str()?.to_string()))).collect(),
         wallpaper: crate::wall::with_effect(
-            &word(&nami["appearance"]["wallpaper"]).map(|w| crate::wall::named(&w)).unwrap_or_else(|| crate::wall::default().to_string()),
+            &word(&nami["appearance"]["wallpaper"]).or_else(|| crate::designs::of(nami["appearance"]["design"].as_str()).wallpaper).map(|w| crate::wall::named(&w)).unwrap_or_else(|| crate::wall::default().to_string()),
             word(&nami["appearance"]["wallpaper-effect"]).as_deref(),
         ),
         power: Power {
@@ -1111,6 +1163,7 @@ fn from_file(top: &Value) -> Settings {
         battery_saver: nami["power"]["battery-saver"].as_bool().unwrap_or(false),
         critical_battery: word(&nami["power"]["critical-battery"]).filter(|w| ["sleep", "off", "nothing"].contains(&w.as_str())).unwrap_or_else(|| "sleep".into()),
         theme: word(&nami["appearance"]["theme"]),
+        design: word(&nami["appearance"]["design"]),
         accent: word(&nami["appearance"]["accent"]),
         glass: glass_of(nami),
         apps_glass: apps_glass_of(nami),
@@ -1122,7 +1175,7 @@ fn from_file(top: &Value) -> Settings {
             let said = serde_json::to_value(&nami["widgets"]).unwrap_or_default();
             Widgets { layout: crate::widget_layout::read(&said), right: crate::widget_layout::on_the_right(&said), legacy: said.is_object() && said["items"].is_null() }
         },
-        plugins: nami["plugins"].as_sequence().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect(),
+        components: crate::settings_index::components_on(&serde_json::json!({ "components": nami["components"], "plugins": nami["plugins"] })),
         launcher_suggestions: nami["launcher"]["suggestions"].as_bool().unwrap_or(false),
         launcher_favourites: favourites_of(&nami["launcher"]["favourites"]),
         lid: word(&nami["power"]["lid"]).unwrap_or_else(|| "sleep".into()),
@@ -1176,7 +1229,7 @@ pub fn favourites_of(said: &Value) -> Vec<String> {
 
 /// Keeps comments. Writes go through `nami config json`, in order, off the UI thread.
 pub fn set(path: &[&str], value: serde_json::Value) {
-    send(set_op(path, value).to_string());
+    send(crate::settings_index::renamed(path, set_op(path, value)).to_string());
 }
 
 /// Unsets when `value` equals the absent-key default (`settings_index::without`).
@@ -1294,17 +1347,17 @@ pub fn tell_gtk3() {
 }
 
 /// `changed`: a real change (not startup), so running apps are told to reload.
-pub fn tell_look(theme: Option<&str>, accent: Option<&str>, glass: crate::look::Glass, apps_glass: crate::look::Glass, changed: bool) {
+pub fn tell_look(theme: Option<&str>, accent: Option<&str>, design: Option<&str>, glass: crate::look::Glass, apps_glass: crate::look::Glass, changed: bool) {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
     if let Ok(mut gtk3) = GTK3.lock() {
-        gtk3.0 = crate::themes::chosen(theme, accent).or_else(|| crate::themes::all().first().map(|t| (t.light, t.dark)));
+        gtk3.0 = crate::themes::chosen(theme, accent, design).or_else(|| crate::themes::all().first().map(|t| (t.light, t.dark)));
     }
     tell_gtk3();
     let css = home.join(".config/gtk-4.0/nami-theme.css");
     let ghostty = home.join(".local/state/nami/ghostty-theme");
     // Translucent colours must be written even if unpicked.
-    let picked = theme.is_some() || accent.is_some() || glass.on();
-    let colours = picked.then(|| crate::themes::chosen(theme, accent).or_else(|| crate::themes::all().first().map(|t| (t.light, t.dark)))).flatten();
+    let picked = theme.is_some() || accent.is_some() || crate::designs::of(design).colors.is_some() || glass.on();
+    let colours = picked.then(|| crate::themes::chosen(theme, accent, design).or_else(|| crate::themes::all().first().map(|t| (t.light, t.dark)))).flatten();
     match colours {
         Some((light, dark)) => {
             let _ = std::fs::create_dir_all(css.parent().unwrap_or(&home));

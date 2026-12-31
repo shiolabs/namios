@@ -219,6 +219,29 @@ pub struct Switcher {
     keys: Option<Subscription>,
 }
 
+impl Drop for Switcher {
+    fn drop(&mut self) {
+        for closed in ["switcher.apps", "switcher.windows"] {
+            crate::component_desktop::set(closed, "[]".into());
+        }
+    }
+}
+
+/// A component's press on an app or a window of it.
+pub fn open_told(id: &str, cx: &mut App) {
+    let Some(open) = cx.default_global::<Open>().0 else { return };
+    let _ = open.update(cx, |this, window, cx| {
+        if let Some(i) = this.choices.iter().position(|c| c.app_id == id) {
+            this.select(i);
+        } else if let Some(w) = this.choices.get(this.selected).and_then(|c| c.windows.iter().position(|w| w.id.to_string() == id)) {
+            this.window = Some(w);
+        } else {
+            return;
+        }
+        this.finish(true, window, cx);
+    });
+}
+
 #[derive(Default)]
 struct Open(Option<WindowHandle<Switcher>>);
 impl Global for Open {}
@@ -466,6 +489,18 @@ fn note(said: Option<&str>) {
 }
 
 impl Switcher {
+    /// For a component that draws it (`switcher.apps`).
+    fn tell(&self) {
+        let name = |c: &Choice| known(&c.app_id).map_or_else(|| pretty(&c.app_id), |k| k.0);
+        let apps: Vec<serde_json::Value> = self.choices.iter().enumerate().map(|(i, c)| serde_json::json!({ "id": c.app_id, "name": name(c), "icon": format!("app:{}", c.app_id), "windows": c.windows.len(), "minimized": c.all_minimized(), "selected": i == self.selected })).collect();
+        let windows: Vec<serde_json::Value> = self.choices.get(self.selected).map(|c| {
+            let picked = self.window.unwrap_or_else(|| c.usual());
+            c.windows.iter().enumerate().map(|(i, w)| serde_json::json!({ "id": w.id.to_string(), "title": if w.title.is_empty() { name(c) } else { w.title.clone() }, "minimized": w.minimized, "selected": i == picked })).collect()
+        }).unwrap_or_default();
+        crate::component_desktop::set("switcher.apps", serde_json::Value::from(apps).to_string());
+        crate::component_desktop::set("switcher.windows", serde_json::Value::from(windows).to_string());
+    }
+
     fn said(&self, window: &Window) -> String {
         let app = self.choices.get(self.selected).map_or("", |c| c.app_id.as_str());
         let picked = self.window.map_or("usual".to_string(), |w| w.to_string());
@@ -509,9 +544,17 @@ impl Render for Switcher {
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.finish(false, window, cx)))
             .text_color(rgb(color::text()))
-            .font_family("Geist");
+            .font_family(crate::look::font());
+        // (Told at once, so that it's drawn by the time it's shown.)
+        let drawn = crate::component_screen::drawn_by(|s| s.switcher, cx).filter(|_| !self.done);
+        if drawn.is_some() {
+            self.tell();
+        }
         if !self.shown {
             return root;
+        }
+        if let Some(drawn) = drawn {
+            return root.child(drawn.placed(false, cx));
         }
 
         let n = self.choices.len() as f32;
@@ -588,7 +631,7 @@ impl Render for Switcher {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .cursor_pointer()
                 .press_row()
                 .when(lit, |d| d.bg(color::row_picked()))

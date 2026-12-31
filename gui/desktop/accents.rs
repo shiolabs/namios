@@ -195,7 +195,7 @@ impl Render for Accents {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(gpui::px(crate::look::corner(8.)))
                 .cursor_pointer()
                 .when(on, |d| d.bg(color::row_picked()))
                 .when(!on, |d| d.hover(|s| s.bg(color::row_hover())))
@@ -208,7 +208,7 @@ impl Render for Accents {
         });
         div()
             .size_full()
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .text_color(rgb(color::text()))
             .on_mouse_down(MouseButton::Left, |_, _, cx| close(cx))
             .child(
@@ -220,7 +220,7 @@ impl Render for Accents {
                     .p(px(4.))
                     .flex()
                     .items_center()
-                    .rounded(px(12.))
+                    .rounded(gpui::px(crate::look::corner(12.)))
                     .border_1()
                     .border_color(rgb(color::line()))
                     .bg(rgb(color::panel()))

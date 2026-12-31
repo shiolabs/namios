@@ -1,0 +1,824 @@
+// Every part of namiOS's desktop on niri but the shell: the compositor, portals, keyring, Files, the
+// browser and terminal, online accounts, and the look. A desktop with another shell lists this and
+// the shell's package.
+from nami import {
+	graphical-base
+	namios-niri
+	namios-screen-sharing
+	namios-files
+	namios-accounts
+	nami-gui
+	namios-sleep
+	namios-icons
+}
+from nixpkgs import {
+	xdg-desktop-portal-gnome
+	nautilus
+	gnome-keyring
+	gcr_4
+	brightnessctl
+	firefox
+	evolution-data-server
+	gnome-online-accounts
+	evolution-ews
+	flatpak
+	wlsunset
+	swayidle
+	sound-theme-freedesktop
+	wl-clipboard
+	git
+	geist-font
+	adw-gtk3
+	ghostty
+	xdg-terminal-exec
+}
+
+package namios-session {
+	packages {
+		graphical-base
+		namios-niri
+		xdg-desktop-portal-gnome
+		// Files, and the keyring (GNOME's).
+		nautilus
+		gnome-keyring
+		gcr_4
+		brightnessctl
+		firefox
+		namios-screen-sharing
+		namios-files
+		// Calendars and online accounts for Calendar, the menu bar and widgets; D-Bus activated.
+		evolution-data-server
+		gnome-online-accounts
+		// Microsoft 365 and Exchange calendars (namios-accounts points EDS at it).
+		evolution-ews
+		// Online Accounts sign-in without GNOME Settings.
+		namios-accounts
+		// Each person's own Flathub apps.
+		flatpak
+		// Settings, and what applies its choices.
+		nami-gui
+		wlsunset
+		swayidle
+		namios-sleep
+		sound-theme-freedesktop
+		wl-clipboard
+		// For a config repo, and the person.
+		git
+		geist-font
+		namios-icons
+		adw-gtk3
+		// The terminal for anything that asks (xdg-terminal-exec, GNOME apps).
+		ghostty
+		xdg-terminal-exec
+	}
+	environment {
+		TERMINAL "ghostty"
+		// Qt apps: Wayland where possible, GTK fonts and dialogs.
+		QT_QPA_PLATFORM "wayland;xcb"
+		QT_QPA_PLATFORMTHEME "gtk3"
+		// niri draws no window frames; without this Java apps draw an empty window.
+		_JAVA_AWT_WM_NONREPARENTING "1"
+		// For apps that don't read GTK settings and aren't started by niri (which passes the size).
+		XCURSOR_THEME "WhiteSur-cursors"
+		XCURSOR_SIZE "24"
+	}
+	settings {
+		org.gnome.desktop.default-applications.terminal {
+			exec "ghostty"
+		}
+		// Dark until light is picked (themes::DEFAULT_APPEARANCE).
+		org.gnome.desktop.interface {
+			color-scheme "prefer-dark"
+			gtk-theme "adw-gtk3-dark"
+			icon-theme "nami"
+			cursor-theme "WhiteSur-cursors"
+			cursor-size 24
+			font-name "Geist 11"
+			document-font-name "Geist 11"
+			monospace-font-name "Geist Mono 11"
+			accent-color "slate"
+		}
+		// Close only, as Scrolling's windows can't minimize; Tiling and Floating add the rest.
+		org.gnome.desktop.wm.preferences {
+			button-layout "close:"
+		}
+		org.gnome.desktop.peripherals.touchpad {
+			tap-to-click true
+		}
+		org.gnome.nautilus.icon-view {
+			default-zoom-level "small-plus"
+		}
+		// Skip the first-run tour.
+		org.gnome.Connections {
+			first-run false
+		}
+	}
+	services {
+		// Per admin session: tells them of an app a namiOS update offers.
+		namios-new-apps.service {
+			per-person true
+		}
+		namios-new-apps.path {
+			per-person true
+		}
+		// Per session: says once if the screen is drawn without a GPU.
+		namios-software-graphics.service {
+			per-person true
+		}
+		nami-namios-look.service {
+			per-person true
+		}
+		nami-whats-new.service {
+			per-person true
+		}
+		namios-session.service {
+			per-person true
+		}
+	}
+	files {
+		// Shows each admin once an app an update offers (/var/lib/namios/new-default-apps,
+		// from default_apps.rs). Add It installs it for everyone; Settings › Updates shows it too.
+		/etc/namios/new-apps {
+			mode "0755"
+			content `
+				#!/bin/sh
+				offer=/var/lib/namios/new-default-apps
+				[ -s "$offer" ] || exit 0
+				# Admins only: they can read and add to the system file.
+				sys=/etc/nami/system.nami
+				[ -e "$sys" ] || sys=/etc/nami/system.nami
+				[ -r "$sys" ] || exit 0
+				state=${XDG_STATE_HOME:-$HOME/.local/state}/nami
+				told=$state/default-apps-told
+				later=$state/default-apps-not-now
+				mkdir -p "$state"
+				# Notifications exist only once the desktop is up.
+				shown() {
+				  i=0
+				  until busctl --user status org.freedesktop.Notifications >/dev/null 2>&1; do
+				    i=$((i + 1))
+				    [ $i -lt 120 ] || { echo "no notifications on this desktop"; return 1; }
+				    sleep 1
+				  done
+				}
+				tab=$(printf '\t')
+				while IFS="$tab" read -r app name v; do
+				  case $app in ''|*[!A-Za-z0-9._+-]*) continue ;; esac
+				  grep -qsxF "$app" "$told" "$later" && continue
+				# Listed since.
+				  re=$(printf %s "$app" | sed 's/[.+]/\\&/g')
+				  grep -Eq "^[[:space:]]*-[[:space:]]*$re([[:space:]@:#]|\$)" "$sys" && continue
+				  shown || exit 0
+				  echo "$app" >> "$told"
+				  [ -n "$name" ] || name=$app
+				  ask="Add it for everyone on this computer?"
+				  # (A driver for this computer's hardware: drivers.rs.)
+				  case $v in
+				    driver) said="A driver is available for the $name"; ask="Add it to this computer? It's used after you restart." ;;
+				    '') said="namiOS adds $name" ;;
+				    *) said="namiOS $v adds $name" ;;
+				  esac
+				  echo "$said: telling $(id -un)"
+				  (
+				    a=$(notify-send --app-name="Updates" --icon=system-software-update --hint=string:desktop-entry:nami-software-updates \
+				      --action=add="Add It" --action=later="Not Now" --action=default=Open --wait \
+				      "$said" "$ask")
+				    case $a in
+				      add) exec nami-gui --page "add-default:$app" ;;
+				      later) echo "$app" >> "$later" ;;
+				      default) exec nami-gui --page updates ;;
+				    esac
+				  ) &
+				done < "$offer"
+				wait
+				`
+		}
+		/etc/systemd/user/namios-new-apps.service `
+			[Unit]
+			Description=Tells an admin about an app a namiOS update adds
+			PartOf=graphical-session.target
+			After=graphical-session.target
+			ConditionUser=!@system
+			[Service]
+			ExecStart=/etc/namios/new-apps
+			[Install]
+			WantedBy=graphical-session.target
+			`
+		/etc/systemd/user/namios-new-apps.path `
+			[Unit]
+			Description=Watches for an app a namiOS update adds
+			PartOf=graphical-session.target
+			ConditionUser=!@system
+			[Path]
+			PathModified=/var/lib/namios/new-default-apps
+			Unit=namios-new-apps.service
+			[Install]
+			WantedBy=graphical-session.target
+			`
+		// Says once, when niri draws in software (no GPU driver can: its patch 29), what that means
+		// and, in a VM, what to turn on. Again only if the graphics hardware changes.
+		/etc/namios/software-graphics {
+			mode "0755"
+			content `
+				#!/bin/sh
+				state=${XDG_STATE_HOME:-$HOME/.local/state}/nami
+				told=$state/software-graphics-told
+				gpus=$(cat /sys/bus/pci/devices/*/class 2>/dev/null | grep -c '^0x03'; for d in /sys/bus/pci/devices/*; do grep -qs '^0x03' "$d/class" && cat "$d/vendor" "$d/device"; done | tr '\n' ' ')
+				[ "$(cat "$told" 2>/dev/null)" = "$gpus" ] && exit 0
+				i=0
+				until busctl --user status org.freedesktop.Notifications >/dev/null 2>&1; do
+				  i=$((i + 1)); [ $i -lt 120 ] || exit 0; sleep 1
+				done
+				# (niri has the screen by now.)
+				[ -e "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/niri-software-rendering" ] || exit 0
+				if [ "$(systemd-detect-virt -v 2>/dev/null)" != none ] && [ -n "$(systemd-detect-virt -v 2>/dev/null)" ]; then
+				  body="Turn on 3D acceleration in the virtual machine's settings for smoother graphics."
+				else
+				  body="There's no driver for this computer's graphics card, so the processor draws the screen. Animations may be slower."
+				fi
+				mkdir -p "$state"
+				printf '%s' "$gpus" > "$told"
+				notify-send --app-name="Displays" --icon=video-display "Graphics aren't accelerated" "$body"
+				`
+		}
+		/etc/systemd/user/namios-software-graphics.service `
+			[Unit]
+			Description=Says once when the screen is drawn without a GPU
+			PartOf=graphical-session.target
+			After=graphical-session.target
+			ConditionUser=!@system
+			[Service]
+			Type=oneshot
+			ExecStart=/etc/namios/software-graphics
+			[Install]
+			WantedBy=graphical-session.target
+			`
+		/etc/nami-os/share/applications/gtk3-demo.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=GTK Demo
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/gtk3-icon-browser.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Icon Browser
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/gtk3-widget-factory.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Widget Factory
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/org.gtk.Demo4.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=GTK Demo
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/org.gtk.gtk4.NodeEditor.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Node Editor
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/org.gtk.PrintEditor4.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Print Editor
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/org.gtk.Shaper.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Icon Editor
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/org.gtk.WidgetFactory4.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Widget Factory
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/org.gnome.Zenity.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Zenity
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/cups.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Printers
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/geoclue-where-am-i.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Where Am I
+			NoDisplay=true
+			`
+		// A preview for nami developers; hidden (`nami-gui --as-other-linux` opens it).
+		/etc/nami-os/share/applications/nami-gui-other-linux.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=nami on Other Distributions
+			Exec=nami-gui --as-other-linux
+			Icon=nami-gui
+			NoDisplay=true
+			`
+		// Hidden: printers are in Settings, scanning in Document Scanner (namios-apps).
+		/etc/nami-os/share/applications/hplip.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=HP Device Manager
+			Exec=hp-toolbox
+			Icon=hp_logo
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/hp-uiscan.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=hp-uiscan
+			Exec=hp-uiscan
+			Icon=printer
+			NoDisplay=true
+			`
+		// Hidden but still in Open With: an entry here hides the one underneath from Open With
+		// too, unless its MIME types are in this folder's mimeinfo.cache (below).
+		/etc/nami-os/share/applications/org.gnome.FileRoller.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=File Roller
+			GenericName=Archive Manager
+			Comment=Create and modify an archive
+			Keywords=zip;tar;extract;unpack;
+			TryExec=file-roller
+			Exec=file-roller %U
+			StartupNotify=true
+			Terminal=false
+			Icon=org.gnome.FileRoller
+			Categories=GTK;GNOME;Utility;Archiving;Compression;
+			MimeType=application/bzip2;application/gzip;application/vnd.android.package-archive;application/vnd.ms-cab-compressed;application/vnd.debian.binary-package;application/vnd.rar;application/x-7z-compressed;application/x-7z-compressed-tar;application/x-ace;application/x-alz;application/x-apple-diskimage;application/x-ar;application/x-archive;application/x-arj;application/x-brotli;application/x-bzip-brotli-tar;application/x-bzip;application/x-bzip-compressed-tar;application/x-bzip1;application/x-bzip1-compressed-tar;application/x-bzip3;application/x-bzip3-compressed-tar;application/x-cabinet;application/x-cd-image;application/x-compress;application/x-compressed-tar;application/x-cpio;application/x-chrome-extension;application/x-deb;application/x-ear;application/x-ms-dos-executable;application/x-gtar;application/x-gzip;application/x-gzpostscript;application/x-java-archive;application/x-lha;application/x-lhz;application/x-lrzip;application/x-lrzip-compressed-tar;application/x-lz4;application/x-lzip;application/x-lzip-compressed-tar;application/x-lzma;application/x-lzma-compressed-tar;application/x-lzop;application/x-lz4-compressed-tar;application/x-ms-wim;application/x-rar;application/x-rar-compressed;application/x-rpm;application/x-source-rpm;application/x-rzip;application/x-rzip-compressed-tar;application/x-tar;application/x-tarz;application/x-tzo;application/x-stuffit;application/x-war;application/x-xar;application/x-xz;application/x-xz-compressed-tar;application/x-zip;application/x-zip-compressed;application/x-zstd-compressed-tar;application/x-zoo;application/zip;application/zstd;
+			X-GNOME-UsesNotifications=true
+			NoDisplay=true
+			`
+		/etc/nami-os/share/applications/mimeinfo.cache `
+			[MIME Cache]
+			application/bzip2=org.gnome.FileRoller.desktop;
+			application/gzip=org.gnome.FileRoller.desktop;
+			application/vnd.android.package-archive=org.gnome.FileRoller.desktop;
+			application/vnd.debian.binary-package=org.gnome.FileRoller.desktop;
+			application/vnd.ms-cab-compressed=org.gnome.FileRoller.desktop;
+			application/vnd.rar=org.gnome.FileRoller.desktop;
+			application/x-7z-compressed=org.gnome.FileRoller.desktop;
+			application/x-7z-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-ace=org.gnome.FileRoller.desktop;
+			application/x-alz=org.gnome.FileRoller.desktop;
+			application/x-apple-diskimage=org.gnome.FileRoller.desktop;
+			application/x-ar=org.gnome.FileRoller.desktop;
+			application/x-archive=org.gnome.FileRoller.desktop;
+			application/x-arj=org.gnome.FileRoller.desktop;
+			application/x-brotli=org.gnome.FileRoller.desktop;
+			application/x-bzip=org.gnome.FileRoller.desktop;
+			application/x-bzip-brotli-tar=org.gnome.FileRoller.desktop;
+			application/x-bzip-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-bzip1=org.gnome.FileRoller.desktop;
+			application/x-bzip1-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-bzip3=org.gnome.FileRoller.desktop;
+			application/x-bzip3-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-cabinet=org.gnome.FileRoller.desktop;
+			application/x-cd-image=org.gnome.FileRoller.desktop;
+			application/x-chrome-extension=org.gnome.FileRoller.desktop;
+			application/x-compress=org.gnome.FileRoller.desktop;
+			application/x-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-cpio=org.gnome.FileRoller.desktop;
+			application/x-deb=org.gnome.FileRoller.desktop;
+			application/x-ear=org.gnome.FileRoller.desktop;
+			application/x-gtar=org.gnome.FileRoller.desktop;
+			application/x-gzip=org.gnome.FileRoller.desktop;
+			application/x-gzpostscript=org.gnome.FileRoller.desktop;
+			application/x-java-archive=org.gnome.FileRoller.desktop;
+			application/x-lha=org.gnome.FileRoller.desktop;
+			application/x-lhz=org.gnome.FileRoller.desktop;
+			application/x-lrzip=org.gnome.FileRoller.desktop;
+			application/x-lrzip-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-lz4=org.gnome.FileRoller.desktop;
+			application/x-lz4-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-lzip=org.gnome.FileRoller.desktop;
+			application/x-lzip-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-lzma=org.gnome.FileRoller.desktop;
+			application/x-lzma-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-lzop=org.gnome.FileRoller.desktop;
+			application/x-ms-dos-executable=org.gnome.FileRoller.desktop;
+			application/x-ms-wim=org.gnome.FileRoller.desktop;
+			application/x-rar=org.gnome.FileRoller.desktop;
+			application/x-rar-compressed=org.gnome.FileRoller.desktop;
+			application/x-rpm=org.gnome.FileRoller.desktop;
+			application/x-rzip=org.gnome.FileRoller.desktop;
+			application/x-rzip-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-source-rpm=org.gnome.FileRoller.desktop;
+			application/x-stuffit=org.gnome.FileRoller.desktop;
+			application/x-tar=org.gnome.FileRoller.desktop;
+			application/x-tarz=org.gnome.FileRoller.desktop;
+			application/x-tzo=org.gnome.FileRoller.desktop;
+			application/x-vnc=org.gnome.Connections.desktop;
+			application/x-war=org.gnome.FileRoller.desktop;
+			application/x-xar=org.gnome.FileRoller.desktop;
+			application/x-xz=org.gnome.FileRoller.desktop;
+			application/x-xz-compressed-tar=org.gnome.FileRoller.desktop;
+			application/x-zip=org.gnome.FileRoller.desktop;
+			application/x-zip-compressed=org.gnome.FileRoller.desktop;
+			application/x-zoo=org.gnome.FileRoller.desktop;
+			application/x-zstd-compressed-tar=org.gnome.FileRoller.desktop;
+			application/zip=org.gnome.FileRoller.desktop;
+			application/zstd=org.gnome.FileRoller.desktop;
+			`
+		// Its own app in the bar and Dock, like the welcome.
+		/etc/nami-os/share/applications/nami-whats-new.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=What's New
+			Comment=What changed in this version of namiOS
+			Exec=nami-gui --whats-new
+			Icon=nami-gui
+			NoDisplay=true
+			`
+		// Settings' Apps page as its own app; Settings' window takes this entry while it shows Apps.
+		/etc/nami-os/share/applications/nami-apps.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Apps
+			Comment=Get apps and command-line tools, and keep the ones you have up to date
+			Exec=nami-gui --apps
+			Icon=nami-apps
+			Terminal=false
+			Categories=System;PackageManager;
+			Keywords=get apps;app store;store;shop;install;download;software;programs;applications;packages;flathub;uninstall;remove;
+			`
+		/etc/nami-os/share/applications/vim.desktop `
+			[Desktop Entry]
+			Type=Application
+			Name=Vim
+			NoDisplay=true
+			`
+		/etc/xdg/xdg-terminals.list `
+			com.mitchellh.ghostty.desktop
+			`
+		// Geist for generic font requests (Qt, X11, web pages).
+		/etc/fonts/conf.d/50-namios-fonts.conf `
+			<?xml version='1.0'?>
+			<!DOCTYPE fontconfig SYSTEM 'urn:fontconfig:fonts.dtd'>
+			<fontconfig>
+			  <alias binding="same"><family>sans-serif</family><prefer><family>Geist</family></prefer></alias>
+			  <alias binding="same"><family>system-ui</family><prefer><family>Geist</family></prefer></alias>
+			  <alias binding="same"><family>monospace</family><prefer><family>Geist Mono</family></prefer></alias>
+			</fontconfig>
+			`
+		/etc/namios/mark.svg `
+			<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect x="4.85" y="4.85" width="14.3" height="14.3" rx="3.65" fill="none" stroke="#fff" stroke-width="1.7"/><rect x="11.2" y="11.2" width="5" height="5" rx="1.4" fill="#fff"/></svg>
+			`
+		// Each person's ~/.config/ghostty/config starts as `start` below: this, then their own lines.
+		/etc/namios/ghostty/config `
+			font-family = Geist Mono
+			font-size = 12
+			background = #13161d
+			foreground = #d9d9e0
+			cursor-color = #d9d9e0
+			cursor-style = bar
+			selection-background = #2f3646
+			selection-foreground = #ffffff
+			palette = 0=#212634
+			palette = 1=#e08a8a
+			palette = 2=#9cc4a4
+			palette = 3=#d8bd8a
+			palette = 4=#a9bad6
+			palette = 5=#c2acd6
+			palette = 6=#97c2c9
+			palette = 7=#a1a1aa
+			palette = 8=#5c5f6a
+			palette = 9=#eba3a3
+			palette = 10=#b4d4ba
+			palette = 11=#e5cfa6
+			palette = 12=#c2cfe4
+			palette = 13=#d4c3e3
+			palette = 14=#b2d4d9
+			palette = 15=#f5f5f7
+			window-padding-x = 16
+			window-padding-y = 12
+			window-padding-balance = true
+			gtk-titlebar = false
+			mouse-hide-while-typing = true
+			app-notifications = no-config-reload
+			# The desktop's list of picture formats: Ghostty's wrapper has one of its own, with SVG
+			# alone, and what's started from a terminal would open no WebP or HEIC.
+			env = GDK_PIXBUF_MODULE_FILE=/etc/nami-os/gdk-pixbuf-loaders.cache
+			# Copy and paste never type into the running program, selection or not.
+			keybind = ctrl+shift+c=copy_to_clipboard
+			keybind = ctrl+shift+v=paste_from_clipboard
+			# zsh (namios-dev).
+			config-file = ?/etc/namios/ghostty/dev
+			config-file = ?~/.local/state/nami/ghostty-theme
+			`
+		// Old configs point at tray's path; the login fix below rewrites them.
+		/etc/trayos/ghostty/config `
+			config-file = /etc/namios/ghostty/config
+			`
+		/etc/namios/ghostty/start `
+			config-file = /etc/namios/ghostty/config
+			`
+		// First login: namiOS's Ghostty and GTK look, light or dark as picked at first start
+		// (namios-greeter; light otherwise). libadwaita gets the bar's colours.
+		/etc/namios/gtk-colors.css `
+			:root {
+			  --window-bg-color: #fafafa; --window-fg-color: #18181b;
+			  --view-bg-color: #ffffff; --view-fg-color: #18181b;
+			  --headerbar-bg-color: #ffffff; --headerbar-fg-color: #18181b; --headerbar-backdrop-color: #fafafa;
+			  --sidebar-bg-color: #f4f4f5; --sidebar-fg-color: #18181b; --sidebar-backdrop-color: #fafafa;
+			  --secondary-sidebar-bg-color: #fafafa;
+			  --card-bg-color: #ffffff; --dialog-bg-color: #ffffff; --popover-bg-color: #ffffff;
+			  --accent-bg-color: #18181b; --accent-fg-color: #ffffff; --accent-color: #33394a;
+			}
+			@media (prefers-color-scheme: dark) {
+			  :root {
+			    --window-bg-color: #191d26; --window-fg-color: #e4e6eb;
+			    --view-bg-color: #13161d; --view-fg-color: #e4e6eb;
+			    --headerbar-bg-color: #191d26; --headerbar-fg-color: #e4e6eb; --headerbar-backdrop-color: #161a22;
+			    --sidebar-bg-color: #161a22; --sidebar-fg-color: #e4e6eb; --sidebar-backdrop-color: #13161d;
+			    --secondary-sidebar-bg-color: #161a22;
+			    --card-bg-color: #212634; --dialog-bg-color: #212634; --popover-bg-color: #212634;
+			    --accent-bg-color: #f2f3f6; --accent-fg-color: #13161d; --accent-color: #cdd3de;
+			  }
+			}
+			`
+		/etc/namios/first-login.sh `
+			PATH=/run/current-system/sw/bin
+			# Old tray folders move to nami's, linked from the old names; paths in these files rewritten.
+			for d in .config .local/state .local/share .cache; do
+			  if [ -d "$HOME/$d/tray" ] && [ ! -L "$HOME/$d/tray" ] && [ ! -e "$HOME/$d/nami" ]; then
+			    mv "$HOME/$d/tray" "$HOME/$d/nami" && ln -s nami "$HOME/$d/tray"
+			  fi
+			done
+			for t in "$HOME/.config/gtk-4.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css" "$HOME/.config/ghostty/config" "$HOME"/.local/state/nami/*.kdl; do
+			  if [ -f "$t" ] && [ ! -L "$t" ] && grep -q '/etc/trayos/\|tray-theme\.css' "$t"; then
+			    sed -i 's|/etc/trayos/|/etc/namios/|g; s|tray-theme\.css|nami-theme.css|g; s|trayOS colours|namiOS colours|g' "$t"
+			  fi
+			done
+			# /etc/namios/windows edits these too at desktop start: one at a time, each through its own
+			# temp file, or they clobber each other.
+			exec 9>"${XDG_RUNTIME_DIR:-/tmp}/namios-gtk-css-$(id -u).lock"
+			flock 9 2>/dev/null || true
+			# libadwaita colours: a line at the top, their own styles kept below.
+			f=$HOME/.config/gtk-4.0/gtk.css
+			mkdir -p "${f%/*}"
+			# A gtk.css linked from their home/ (dotfiles) is theirs: never written through.
+			if [ ! -L "$f" ] && ! grep -q namios/gtk-colors.css "$f" 2>/dev/null; then
+			  { echo '@import url("/etc/namios/gtk-colors.css"); /* namiOS colours */'; [ ! -e "$f" ] || cat "$f"; } > "$f.new.$$"
+			  cat "$f.new.$$" > "$f"
+			  rm -f "$f.new.$$"
+			fi
+			# The Settings theme over those (written by nami-desktop).
+			if [ ! -L "$f" ] && ! grep -q nami-theme.css "$f"; then
+			  { head -1 "$f"; echo '@import url("nami-theme.css"); /* the theme in Settings */'; tail -n +2 "$f"; } > "$f.new.$$"
+			  cat "$f.new.$$" > "$f"
+			  rm -f "$f.new.$$"
+			fi
+			f=$HOME/.config/gtk-3.0/gtk.css
+			mkdir -p "${f%/*}"
+			if [ ! -L "$f" ] && ! grep -q nami-theme.css "$f" 2>/dev/null; then
+			  { echo '@import url("nami-theme.css"); /* the theme in Settings */'; [ ! -e "$f" ] || cat "$f"; } > "$f.new.$$"
+			  cat "$f.new.$$" > "$f"
+			  rm -f "$f.new.$$"
+			fi
+			exec 9>&-
+			# A personal niri config that started the old shell: switch it to this desktop, when it's this one.
+			n=$HOME/.config/niri/config.kdl
+			if grep -qsx "shell namios-shell" /etc/nami-os/desktops/niri && [ -w "$n" ] && grep -q '"dms"' "$n"; then
+			  cp "$n" "$n.before-nami-desktop"
+			  d=/run/current-system/sw/bin/nami-desktop
+			  sed -i -E -e "s|spawn-at-startup \"dms\".*|spawn-at-startup \"$d\"|" -e "s|spawn \"dms\" \"ipc\" \"call\" \"spotlight\" \"toggle\"|spawn \"$d\" \"launcher\"|" -e "s|spawn \"dms\" \"ipc\" \"call\" \"clipboard\" \"toggle\"|spawn \"$d\" \"clipboard\"|" -e "s|spawn \"dms\" \"ipc\" \"call\" \"processlist\" \"toggle\"|spawn \"$d\" \"processes\"|" -e "s|spawn \"dms\" \"ipc\" \"call\" \"lock\" \"lock\"|spawn \"$d\" \"lock\"|" -e "s|spawn \"dms\" \"ipc\" \"call\" \"notifications\" \"toggle\"|spawn \"$d\" \"notifications\"|" -e "s|spawn \"dms\" \"ipc\" \"call\" \"settings\" \"toggle\"|spawn \"$d\" \"settings\"|" "$n"
+			fi
+			g=$HOME/.config/ghostty
+			mkdir -p "$g"
+			# Light if picked at first start (dark is the default). Once; Settings owns it after.
+			state=$HOME/.local/state/nami
+			mkdir -p "$state"
+			# Bar CPU and memory now start off; people who logged in before (look-started) keep them
+			# on unless they turned them off. Once.
+			if [ ! -e "$state/bar-meters" ]; then
+			  touch "$state/bar-meters"
+			  mine=$(/nix/var/nami/bin/nami config path --user 2>/dev/null)
+			  if [ -e "$state/look-started" ] && [ -n "$mine" ] && [ -f "$mine" ]; then
+			    for m in processor memory; do
+			      [ "$(/nix/var/nami/bin/nami config get "namios.bar.$m" --json --file "$mine" 2>/dev/null)" != null ] || /nix/var/nami/bin/nami config set "namios.bar.$m" true --file "$mine" >/dev/null 2>&1
+			    done
+			  fi
+			fi
+			if [ ! -e "$state/look-started" ]; then
+			  touch "$state/look-started"
+			  if [ "$(cat "/var/lib/namios-greeter-look/$USER" 2>/dev/null)" = light ]; then
+			    gsettings set org.gnome.desktop.interface color-scheme default
+			    gsettings set org.gnome.desktop.interface gtk-theme adw-gtk3
+			  fi
+			fi
+			[ -e "$g/config" ] || install -m644 /etc/namios/ghostty/start "$g/config"
+			`
+		/etc/systemd/user/nami-namios-look.service `
+			[Unit]
+			Description=namiOS's look for Ghostty and GTK's apps, for someone who has no settings of their own yet
+			Before=graphical-session-pre.target
+			ConditionUser=!@system
+			[Service]
+			Type=oneshot
+			ExecStart=/run/current-system/sw/bin/sh /etc/namios/first-login.sh
+			[Install]
+			WantedBy=graphical-session-pre.target
+			`
+		// Release notes once, at the first login into a new version (built in, nothing fetched).
+		// `--whats-new-due` runs before the welcome, so a very first login shows only the welcome and
+		// marks the version seen; a no skips the unit rather than failing it.
+		/etc/systemd/user/nami-whats-new.service `
+			[Unit]
+			Description=What's new in this version of namiOS, once
+			After=graphical-session.target
+			PartOf=graphical-session.target
+			Before=nami-welcome.service
+			ConditionUser=!@system
+			[Service]
+			ExecCondition=/run/current-system/sw/bin/nami-gui --whats-new-due
+			ExecStart=/run/current-system/sw/bin/sh /etc/namios/open-focused nami-gui --whats-new
+			KillMode=process
+			[Install]
+			WantedBy=graphical-session.target
+			`
+		// Opened by niri so it gets an activation token and the keyboard; without niri's socket, run directly.
+		/etc/namios/open-focused `
+			PATH=/run/current-system/sw/bin
+			[ -S "${NIRI_SOCKET:-}" ] || NIRI_SOCKET=$(ls "$XDG_RUNTIME_DIR"/niri.*.sock 2>/dev/null | head -1)
+			export NIRI_SOCKET
+			if [ -S "$NIRI_SOCKET" ] && niri msg action spawn -- "$@" 2>/dev/null; then
+			  exit 0
+			fi
+			exec "$@"
+			`
+		// Sleep waits until nami-desktop has drawn the lock screen (a delay lock); logind's 5 s can
+		// be too short on a busy machine, which then wakes unlocked.
+		/etc/systemd/logind.conf.d/namios-lock.conf `
+			[Login]
+			InhibitDelayMaxSec=10
+			`
+		// Quiet hours (Settings > Lock & Power): only the CPU speed percentage, for the person at
+		// the computer, without a password.
+		/etc/polkit-1/rules.d/20-namios-cpu-limit.rules `
+			polkit.addRule(function(action, subject) {
+			  if (action.id == "org.freedesktop.policykit.exec" && action.lookup("program") == "/etc/namios/cpu-limit" && subject.local && subject.active) {
+			    return polkit.Result.YES;
+			  }
+			});
+			`
+		/etc/namios/cpu-limit {
+			mode "0755"
+			content `
+				#!/bin/sh
+				# cpu-limit <20..100>: share of max speed, no boost below 100; until reboot.
+				# cpu-limit status: the percentage, or nothing where it can't be set.
+				PATH=/run/current-system/sw/bin
+				# Tests pass another folder; pkexec clears the environment.
+				cpu=${NAMI_CPU_SYS:-/sys/devices/system/cpu}
+				pstate=$cpu/intel_pstate/max_perf_pct
+				first=$cpu/cpufreq/policy0
+				# With boost off the kernel reports a lower max; percentages use the full one, saved here.
+				state=${NAMI_CPU_SYS:+$cpu/.namios}
+				state=${state:-/run/namios/cpu}
+				full() {
+				  now=$(cat "$1/cpuinfo_max_freq"); kept=$(cat "$state/${1##*/}" 2>/dev/null || echo 0)
+				  [ "$kept" -gt "$now" ] && echo "$kept" || echo "$now"
+				}
+				if [ "${1:-}" = status ]; then
+				  if [ -e "$pstate" ]; then cat "$pstate"
+				  elif [ -e "$first/cpuinfo_max_freq" ]; then max=$(full "$first"); echo $(( ($(cat "$first/scaling_max_freq") * 100 + max / 2) / max ))
+				  fi
+				  exit 0
+				fi
+				case ${1:-} in
+				  [2-9][0-9]|100) percent=$1 ;;
+				  *) echo "usage: cpu-limit <20..100>|status" >&2; exit 2 ;;
+				esac
+				if [ -e "$pstate" ]; then
+				  echo "$percent" > "$pstate"
+				  [ "$percent" = 100 ] && turbo=0 || turbo=1
+				  [ ! -e "$cpu/intel_pstate/no_turbo" ] || echo "$turbo" > "$cpu/intel_pstate/no_turbo"
+				elif [ -e "$first/cpuinfo_max_freq" ]; then
+				  # Boost on first so the full max is read; then off below 100; then the limit.
+				  [ ! -e "$cpu/cpufreq/boost" ] || echo 1 > "$cpu/cpufreq/boost"
+				  mkdir -p "$state"
+				  for policy in "$cpu"/cpufreq/policy*; do
+				    full "$policy" > "$state/${policy##*/}.new" && mv "$state/${policy##*/}.new" "$state/${policy##*/}"
+				  done
+				  [ "$percent" = 100 ] || [ ! -e "$cpu/cpufreq/boost" ] || echo 0 > "$cpu/cpufreq/boost"
+				  for policy in "$cpu"/cpufreq/policy*; do
+				    echo $(( $(cat "$state/${policy##*/}") * percent / 100 )) > "$policy/scaling_max_freq"
+				  done
+				else
+				  echo "this computer's processor speed can't be limited" >&2
+				  exit 3
+				fi
+				`
+		}
+		// Slate gradient, nami's mark centred where the boot screen has it: 84 of 2160 (56 px at
+		// 1440p), ring 4.7 (0.42 * sqrt(56) at 1440p, as for the bar's mark), so it stays thin.
+		/etc/backgrounds/tray.svg `
+			<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
+			  <defs>
+			    <linearGradient id="base" x1="0.37" y1="0" x2="0.63" y2="1">
+			      <stop offset="0" stop-color="#45577a"/>
+			      <stop offset="0.52" stop-color="#2a3650"/>
+			      <stop offset="1" stop-color="#2c2f38"/>
+			    </linearGradient>
+			    <radialGradient id="sky" gradientUnits="userSpaceOnUse" cx="691" cy="0" r="2688" gradientTransform="translate(0 0) scale(1 0.723)">
+			      <stop offset="0" stop-color="#8ea3c4" stop-opacity="1"/>
+			      <stop offset="0.12" stop-color="#8ea3c4" stop-opacity="0.9"/>
+			      <stop offset="0.25" stop-color="#8ea3c4" stop-opacity="0.68"/>
+			      <stop offset="0.38" stop-color="#8ea3c4" stop-opacity="0.42"/>
+			      <stop offset="0.5" stop-color="#8ea3c4" stop-opacity="0.2"/>
+			      <stop offset="0.6" stop-color="#8ea3c4" stop-opacity="0.06"/>
+			      <stop offset="0.68" stop-color="#8ea3c4" stop-opacity="0"/>
+			    </radialGradient>
+			    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="3840" cy="3072" r="2304" gradientTransform="scale(1 0.703)">
+			      <stop offset="0" stop-color="#6f84aa" stop-opacity="0.45"/>
+			      <stop offset="0.12" stop-color="#6f84aa" stop-opacity="0.405"/>
+			      <stop offset="0.25" stop-color="#6f84aa" stop-opacity="0.306"/>
+			      <stop offset="0.38" stop-color="#6f84aa" stop-opacity="0.189"/>
+			      <stop offset="0.5" stop-color="#6f84aa" stop-opacity="0.09"/>
+			      <stop offset="0.6" stop-color="#6f84aa" stop-opacity="0.027"/>
+			      <stop offset="0.68" stop-color="#6f84aa" stop-opacity="0.0"/>
+			    </radialGradient>
+			  </defs>
+			  <rect width="3840" height="2160" fill="url(#base)"/>
+			  <rect width="3840" height="2160" fill="url(#sky)"/>
+			  <rect width="3840" height="2160" fill="url(#glow)"/>
+			  <g transform="translate(1878 1038)" fill="#fff" opacity="0.22">
+			    <rect x="2.357" y="2.357" width="79.286" height="79.286" rx="21.163" fill="none" stroke="#fff" stroke-width="4.714"/>
+			    <rect x="37.8" y="37.8" width="26.25" height="26.25" rx="7.35"/>
+			  </g>
+			</svg>
+			`
+		// Light desktop: paler slate, the mark in slate.
+		/etc/backgrounds/tray-light.svg `
+			<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
+			  <defs>
+			    <linearGradient id="base" x1="0.37" y1="0" x2="0.63" y2="1">
+			      <stop offset="0" stop-color="#cfd9e8"/>
+			      <stop offset="0.52" stop-color="#b4c1d6"/>
+			      <stop offset="1" stop-color="#c3c6cf"/>
+			    </linearGradient>
+			    <radialGradient id="sky" gradientUnits="userSpaceOnUse" cx="691" cy="0" r="2688" gradientTransform="translate(0 0) scale(1 0.723)">
+			      <stop offset="0" stop-color="#f3f6fb" stop-opacity="1"/>
+			      <stop offset="0.12" stop-color="#f3f6fb" stop-opacity="0.9"/>
+			      <stop offset="0.25" stop-color="#f3f6fb" stop-opacity="0.68"/>
+			      <stop offset="0.38" stop-color="#f3f6fb" stop-opacity="0.42"/>
+			      <stop offset="0.5" stop-color="#f3f6fb" stop-opacity="0.2"/>
+			      <stop offset="0.6" stop-color="#f3f6fb" stop-opacity="0.06"/>
+			      <stop offset="0.68" stop-color="#f3f6fb" stop-opacity="0"/>
+			    </radialGradient>
+			    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="3840" cy="3072" r="2304" gradientTransform="scale(1 0.703)">
+			      <stop offset="0" stop-color="#8ea3c4" stop-opacity="0.55"/>
+			      <stop offset="0.12" stop-color="#8ea3c4" stop-opacity="0.495"/>
+			      <stop offset="0.25" stop-color="#8ea3c4" stop-opacity="0.374"/>
+			      <stop offset="0.38" stop-color="#8ea3c4" stop-opacity="0.231"/>
+			      <stop offset="0.5" stop-color="#8ea3c4" stop-opacity="0.11"/>
+			      <stop offset="0.6" stop-color="#8ea3c4" stop-opacity="0.033"/>
+			      <stop offset="0.68" stop-color="#8ea3c4" stop-opacity="0.0"/>
+			    </radialGradient>
+			  </defs>
+			  <rect width="3840" height="2160" fill="url(#base)"/>
+			  <rect width="3840" height="2160" fill="url(#sky)"/>
+			  <rect width="3840" height="2160" fill="url(#glow)"/>
+			  <g transform="translate(1878 1038)" fill="#45577a" opacity="0.18">
+			    <rect x="2.357" y="2.357" width="79.286" height="79.286" rx="21.163" fill="none" stroke="#45577a" stroke-width="4.714"/>
+			    <rect x="37.8" y="37.8" width="26.25" height="26.25" rx="7.35"/>
+			  </g>
+			</svg>
+			`
+		// Settings' part of the session when the shell isn't namiOS's own, which does this itself:
+		// niri's settings, the theme, night light, idle, the lid and locking before sleep, with the
+		// desktop's own lock screen (/etc/nami-os/desktops, from its packages' roles).
+		/etc/systemd/user/namios-session.service `
+			[Unit]
+			Description=namiOS's settings, for another package's shell
+			PartOf=graphical-session.target
+			After=graphical-session.target
+			ConditionUser=!@system
+			StartLimitIntervalSec=0
+			[Service]
+			Slice=session.slice
+			ExecCondition=/run/current-system/sw/bin/nami-desktop session --wanted
+			ExecStart=/run/current-system/sw/bin/nami-desktop session
+			Restart=on-failure
+			RestartSec=1
+			[Install]
+			WantedBy=niri.service
+			`
+	}
+}

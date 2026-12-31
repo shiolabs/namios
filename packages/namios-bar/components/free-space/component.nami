@@ -1,0 +1,22 @@
+from ./functions import disk
+
+component "Free Space" {
+	about "The space left on the disk, in the bar."
+	places {
+		bar
+	}
+	every "60s"
+	data {
+		now disk.space
+	}
+	view {
+		section {
+			row "Free" now.free
+			row "Size" now.size
+		}
+	}
+	bar {
+		icon "disk"
+		text now.free
+	}
+}

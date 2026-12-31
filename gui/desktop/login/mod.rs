@@ -6,6 +6,7 @@ pub mod face;
 pub mod greetd;
 pub mod greeter;
 pub mod lock;
+pub mod lock_component;
 pub mod pam;
 pub mod setup;
 pub mod setup_draw;

@@ -1,0 +1,31 @@
+from std import time
+from ui import shape
+
+component "Big Clock" {
+	about "The time in very large figures on the desktop, under the windows."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		clock time.now
+		day time.day clock
+	}
+	screen {
+		at bottom-left
+		x 48
+		y -40
+		shape.box {
+			shape.text day {
+				size 32
+				weight medium
+				color white
+			}
+			shape.text "{clock}" {
+				size 200
+				weight light
+				color white
+			}
+		}
+	}
+}

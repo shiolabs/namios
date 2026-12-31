@@ -364,7 +364,7 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
     let used = usage.size.saturating_sub(usage.free);
     let total = usage.size.max(1) as f32;
     let shown: Vec<&Piece> = usage.pieces.iter().filter(|p| p.bytes > 0 && !p.elsewhere).collect();
-    let bar = div().flex().w_full().h(px(14.)).rounded(px(4.)).overflow_hidden().bg(color::level_track()).children(shown.iter().map(|p| div().h_full().w(relative((p.bytes as f32 / total).min(1.))).bg(rgb(p.kind.colour()))));
+    let bar = div().flex().w_full().h(px(14.)).rounded(crate::look::round(4.)).overflow_hidden().bg(color::level_track()).children(shown.iter().map(|p| div().h_full().w(relative((p.bytes as f32 / total).min(1.))).bg(rgb(p.kind.colour()))));
     let legend = div().flex().flex_wrap().gap(px(14.)).children(shown.iter().map(|p| div().flex().items_center().gap(px(6.)).child(div().size(px(9.)).rounded_full().bg(rgb(p.kind.colour()))).child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(p.kind.said().0))));
     let top = div()
         .flex()

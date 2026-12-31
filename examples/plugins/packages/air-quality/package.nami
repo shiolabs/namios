@@ -1,8 +1,0 @@
-// The European air quality index at one place.
-package air-quality {
-	files {
-		~/.local/share/nami/plugins/air-quality {
-			source ./plugin
-		}
-	}
-}

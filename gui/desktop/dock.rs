@@ -183,7 +183,8 @@ pub struct Shelf {
 impl Shelf {
     fn open(display: &dyn PlatformDisplay, position: Position, cx: &mut App) -> Option<WindowHandle<Shelf>> {
         let screen = display.bounds();
-        let deep = px(settings::DOCK_LARGEST + PADDING * 2. + EDGE);
+        // (With room for a bar at the bottom, which it stands above.)
+        let deep = px(settings::DOCK_LARGEST + PADDING * 2. + EDGE + crate::bar::HEIGHT);
         let (anchor, size_of) = match position {
             Position::Bottom => (Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, size(screen.size.width, deep)),
             Position::Left => (Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM, size(deep, screen.size.height)),
@@ -218,9 +219,10 @@ impl Shelf {
 }
 
 /// Where the background is on its surface, `across` by `along`: at the edge, slid out by `aside`.
-fn shelf_bounds(position: Position, (at, long, thick, aside): (f32, f32, f32, f32), across: f32, before: f32) -> (f32, f32, f32, f32) {
+/// `bar`: what a bar at that edge takes.
+fn shelf_bounds(position: Position, (at, long, thick, aside): (f32, f32, f32, f32), across: f32, before: f32, bar: f32) -> (f32, f32, f32, f32) {
     match position {
-        Position::Bottom => (before + at, across - EDGE - thick + aside, long, thick),
+        Position::Bottom => (before + at, across - bar - EDGE - thick + aside, long, thick),
         Position::Left => (EDGE - aside, before + at, thick, long),
         Position::Right => (across - EDGE - thick + aside, before + at, thick, long),
     }
@@ -231,7 +233,8 @@ impl Render for Shelf {
         let all = window.viewport_size();
         let (wide, tall) = (f32::from(all.width) / crate::look::scale(), f32::from(all.height) / crate::look::scale());
         let (across, own) = if self.position == Position::Bottom { (tall, wide) } else { (wide, tall) };
-        let (x, y, w, h) = shelf_bounds(self.position, self.at, across, own - self.length);
+        let low = crate::bar::at_bottom();
+        let (x, y, w, h) = shelf_bounds(self.position, self.at, across, if low { 0. } else { own - self.length }, if low { crate::bar::HEIGHT } else { 0. });
         let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
         let region = if self.gone { Vec::new() } else { crate::surface::rounded(bounds, RADIUS) };
         window.set_input_region(Some(&region));
@@ -244,7 +247,7 @@ impl Render for Shelf {
                     .w(px(w))
                     .h(px(h))
                     // No drop shadow: the surface ends a few pixels below and would clip it.
-                    .rounded(px(RADIUS))
+                    .rounded(crate::look::round(RADIUS))
                     .border_1()
                     .border_color(crate::surface::dock_border(cx))
                     .bg(crate::surface::dock_fill(cx))
@@ -448,6 +451,25 @@ fn items_of(pinned: &[String], windows: &[(u64, String, String)], known: &mut Ap
         }
     }
     items
+}
+
+fn windows_of(state: &State) -> Vec<(u64, String, String)> {
+    state.windows.iter().map(|w| (w.id, w.app_id.clone(), w.title.clone())).collect()
+}
+
+/// For components: `dock.apps`.
+pub fn told(pinned: &[String], state: &State, known: &mut Apps) -> serde_json::Value {
+    items_of(pinned, &windows_of(state), known).into_iter().map(|i| serde_json::json!({
+        "id": i.id, "name": i.name, "icon": format!("app:{}", i.id), "windows": i.windows.len(), "open": !i.windows.is_empty(), "pinned": i.pinned,
+        "focused": i.windows.iter().any(|w| state.focused == Some(w.0)),
+    })).collect()
+}
+
+/// As a press on its icon does.
+pub fn open_app(id: &str, state: &State) {
+    let items = items_of(&[], &windows_of(state), &mut Apps::default());
+    let windows: Vec<u64> = items.iter().filter(|i| i.id == id).flat_map(|i| i.windows.iter().map(|w| w.0)).collect();
+    press(id, &windows, state.focused);
 }
 
 /// `nami-desktop dock`: `id<TAB>name<TAB>x<TAB>y` per tile (unmagnified centre), for scripts and tests.
@@ -1216,7 +1238,7 @@ impl Render for Dock {
             .gap(px(GAP))
             .p(px(PADDING))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .when(moving == Moving::Fades && self.out < 1., |d| d.opacity(self.out))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                 this.hovered = None;
@@ -1335,10 +1357,12 @@ mod tests {
         // The Trash is past the divider.
         let trash = icons_region(0., 300., thick, &[36., 36., 50.]);
         assert_eq!(trash[1].0, PADDING + 2. * (36. + GAP) + SEPARATOR - GAP / 2.);
-        assert_eq!(shelf_bounds(Position::Bottom, (100., 300., thick, 0.), 116., 0.), (100., 116. - EDGE - thick, 300., thick));
+        assert_eq!(shelf_bounds(Position::Bottom, (100., 300., thick, 0.), 116., 0., 0.), (100., 116. - EDGE - thick, 300., thick));
+        // Above a bar at the bottom.
+        assert_eq!(shelf_bounds(Position::Bottom, (100., 300., thick, 0.), 116., 0., 30.).1, 116. - 30. - EDGE - thick);
         // Beside, a bar on top leaves the icons' surface 30 less.
-        assert_eq!(shelf_bounds(Position::Left, (100., 300., thick, 0.), 116., 30.), (EDGE, 130., thick, 300.));
-        assert_eq!(shelf_bounds(Position::Right, (100., 300., thick, 20.), 116., 30.), (116. - EDGE - thick + 20., 130., thick, 300.));
+        assert_eq!(shelf_bounds(Position::Left, (100., 300., thick, 0.), 116., 30., 0.), (EDGE, 130., thick, 300.));
+        assert_eq!(shelf_bounds(Position::Right, (100., 300., thick, 20.), 116., 30., 0.), (116. - EDGE - thick + 20., 130., thick, 300.));
     }
 
     #[test]

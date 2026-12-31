@@ -18,6 +18,7 @@ pub fn follow_theme(window: &mut Window, _cx: &mut App) {
         let says_dark = matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
         let dark = scheme_dark(ask).unwrap_or(says_dark);
         crate::look::color::DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+        crate::component_desktop::set("appearance.dark", dark.to_string());
         crate::settings::tell_gtk3();
         crate::settings::retell_niri();
         window.refresh();
@@ -42,6 +43,15 @@ fn scheme_dark(ask: bool) -> Option<bool> {
             dark
         }
     }
+}
+
+/// Without a window to hear it: reads the scheme again, and says whether it changed.
+pub fn scheme_again() -> bool {
+    let was = crate::look::color::DARK.load(std::sync::atomic::Ordering::Relaxed);
+    let Some(dark) = scheme_dark(true) else { return false };
+    crate::look::color::DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+    crate::component_desktop::set("appearance.dark", dark.to_string());
+    was != dark
 }
 
 /// dconf lags a moment behind a scheme we just set.
@@ -121,6 +131,12 @@ pub const DIM: u32 = 0x00000047;
 
 pub const RADIUS: f32 = crate::look::shape::PANEL;
 
+/// A panel that's opened from the bar: at its edge, this far from it.
+pub fn by_the_bar(d: gpui::Div, margin: f32) -> gpui::Div {
+    let margin = crate::look::px(margin);
+    if crate::bar::at_bottom() { d.items_end().pb(margin) } else { d.items_start().pt(margin) }
+}
+
 /// With glass on, only the panel takes the pointer. Clicks inside don't propagate.
 pub fn panel(id: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
     panel_round(id, RADIUS, cx)
@@ -128,12 +144,11 @@ pub fn panel(id: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
 
 /// The blur region follows `radius`.
 pub fn panel_round(id: &'static str, radius: f32, cx: &App) -> gpui::Stateful<gpui::Div> {
-    use crate::look::px;
     div()
         .id(id)
         .relative()
         .children(glass_region(radius, cx))
-        .rounded(px(radius))
+        .rounded(crate::look::round(radius))
         .border_1()
         .border_color(crate::look::glass_line())
         .bg(panel_fill(cx))
@@ -209,7 +224,7 @@ impl Grown {
         let p = shown.open;
         let grows = self.opening.grows();
         // With blur, the blur shows at once, so start at half opacity.
-        let (wide, tall, rise) = if grows { (0.94 + 0.06 * p, 0.90 + 0.10 * p, -4. * (1. - p)) } else { (1., 1., 0.) };
+        let (wide, tall, rise) = if grows { (0.94 + 0.06 * p, 0.90 + 0.10 * p, if crate::bar::at_bottom() { 4. } else { -4. } * (1. - p)) } else { (1., 1., 0.) };
 
         let w = width * wide;
         let measured = self.tall.clone();
@@ -347,7 +362,7 @@ fn small_look(id: impl Into<gpui::ElementId>, what: impl Into<gpui::SharedString
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(SMALL_RADIUS))
+        .rounded(crate::look::round(SMALL_RADIUS))
         .cursor_pointer()
         .hover(|s| s.bg(well(0x14)))
         .active(|s| s.bg(well(0x26)))
@@ -437,7 +452,7 @@ pub fn list_row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
         .items_center()
         .gap(px(10.))
         .px(px(10.))
-        .rounded(px(crate::look::shape::ROW))
+        .rounded(crate::look::round(crate::look::shape::ROW))
         .cursor_pointer()
         .press_row()
         .hover(|s| s.bg(color::row_hover()))
@@ -478,19 +493,7 @@ pub fn foot_row(id: &'static str, label: impl Into<gpui::SharedString>, keys: Op
 
 /// Display only; the parent handles the press.
 pub fn switch(id: impl Into<gpui::SharedString>, on: bool) -> gpui::Div {
-    use crate::look::{color, px};
-    use gpui::AnimationExt;
-    let id = id.into();
-    let t = if on { 1f32 } else { 0f32 };
-    div()
-        .relative()
-        .w(px(34.))
-        .h(px(20.))
-        .flex_none()
-        .rounded_full()
-        .bg(well(0x2e))
-        .child(div().absolute().top_0().left_0().size_full().rounded_full().bg(rgb(color::accent_fill())).with_spring(gpui::ElementId::NamedInteger(id.clone(), 1), crate::motion::spring(crate::motion::SNAP).to(t), |el, t| el.opacity(t.clamp(0., 1.))))
-        .child(div().absolute().top(px(2.)).size(px(16.)).rounded_full().bg(rgb(color::level_knob())).shadow(crate::look::knob_shadow()).with_spring(gpui::ElementId::NamedInteger(id, 2), crate::motion::spring(crate::motion::SNAP).to(t), |el, t| el.left(px(2. + 14. * t))))
+    crate::look::switch_drawn(id.into(), on, well(0x2e))
 }
 
 /// niri blurs where a surface accepts input, so this is both input and blur region.
@@ -500,7 +503,7 @@ pub fn rounded(bounds: Bounds<Pixels>, radius: f32) -> Vec<Bounds<Pixels>> {
 
 /// Call with `.relative()`.
 pub fn glass_region(radius: f32, cx: &App) -> Option<impl IntoElement> {
-    glass(cx).then(|| canvas(move |bounds, window, _| window.set_input_region(Some(&rounded(bounds, radius))), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+    glass(cx).then(|| canvas(move |bounds, window, _| window.set_input_region(Some(&rounded(bounds, crate::look::corner(radius)))), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
 }
 
 /// Under a blurred panel, which only takes input where it is.

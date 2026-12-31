@@ -127,7 +127,7 @@ fn muted(t: impl Into<String>) -> Div {
 }
 
 fn problem(t: impl Into<String>) -> Div {
-    div().p(px(12.)).rounded(px(crate::look::shape::CONTROL)).bg(rgb(color::bad_soft())).text_color(rgb(color::bad())).text_size(px(text::CALLOUT)).child(t.into())
+    div().p(px(12.)).rounded(crate::look::round(crate::look::shape::CONTROL)).bg(rgb(color::bad_soft())).text_color(rgb(color::bad())).text_size(px(text::CALLOUT)).child(t.into())
 }
 
 /// As Settings left them.
@@ -528,7 +528,7 @@ impl InstallNamios {
             .items_center()
             .gap(px(10.))
             .p(px(24.))
-            .rounded(px(crate::look::shape::MODULE))
+            .rounded(crate::look::round(crate::look::shape::MODULE))
             .border_1()
             .border_color(rgb(color::line()))
             .bg(rgb(color::panel()))
@@ -538,7 +538,7 @@ impl InstallNamios {
             .stop(cx)
             .relative()
             .child(crate::look::placed(id))
-            .child(div().size(px(64.)).rounded(px(16.)).bg(rgb(color::soft())).flex().items_center().justify_center().child(crate::icons::glyph(icon, 30., color::text())))
+            .child(div().size(px(64.)).rounded(crate::look::round(16.)).bg(rgb(color::soft())).flex().items_center().justify_center().child(crate::icons::glyph(icon, 30., color::text())))
             .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
             .child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).text_center().child(about))
     }
@@ -579,12 +579,13 @@ impl InstallNamios {
         };
         let bar = div()
             .id("split")
+            .touch_drags()
             .relative()
             .child(crate::look::placed("install-split"))
             .h(px(56.))
             .w_full()
             .flex()
-            .rounded(px(crate::look::shape::CONTROL))
+            .rounded(crate::look::round(crate::look::shape::CONTROL))
             .overflow_hidden()
             .border_1()
             .border_color(rgb(color::line()))
@@ -665,7 +666,7 @@ impl InstallNamios {
                     .flex_col()
                     .gap(px(12.))
                     .p(px(22.))
-                    .rounded(px(crate::look::shape::MODULE))
+                    .rounded(crate::look::round(crate::look::shape::MODULE))
                     .border_1()
                     .border_color(rgb(color::line()))
                     .bg(rgb(color::panel()))
@@ -868,9 +869,9 @@ impl InstallNamios {
                     .items_center()
                     .gap(px(12.))
                     .p(px(14.))
-                    .rounded(px(crate::look::shape::CONTROL))
+                    .rounded(crate::look::round(crate::look::shape::CONTROL))
                     .bg(rgb(color::soft()))
-                    .child(div().size(px(36.)).flex_none().rounded(px(10.)).bg(rgb(color::panel())).flex().items_center().justify_center().child(crate::icons::glyph("lock", 18., color::text())))
+                    .child(div().size(px(36.)).flex_none().rounded(crate::look::round(10.)).bg(rgb(color::panel())).flex().items_center().justify_center().child(crate::icons::glyph("lock", 18., color::text())))
                     .child(
                         div()
                             .flex_1()
@@ -921,7 +922,7 @@ impl InstallNamios {
         let typed = self.find.read(cx).content.to_lowercase();
         let all = self.choices.as_ref().map(|c| c[pick as usize].clone()).unwrap_or_default();
         let shown: Vec<(String, String)> = all.into_iter().filter(|(id, name)| typed.is_empty() || name.to_lowercase().contains(&typed) || id.to_lowercase().contains(&typed)).take(200).collect();
-        let mut list = div().id("picker-list").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().rounded(px(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::line()));
+        let mut list = div().id("picker-list").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().rounded(crate::look::round(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::line()));
         if self.choices.is_none() {
             list = list.child(div().p(px(12.)).child(muted("Loading…")));
         }
@@ -1088,7 +1089,7 @@ impl Render for InstallNamios {
             }))
             .bg(rgb(color::panel()))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .p(px(28.))
             .flex()
             .flex_col()

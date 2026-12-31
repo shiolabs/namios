@@ -37,6 +37,7 @@ pub struct Form {
     pub reading_ahead: Vec<super::preferences::Part>,
     pub overview_picture: Option<(String, std::sync::Arc<gpui::RenderImage>)>,
     pub previews: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
+    pub previews_dark: Option<bool>,
     pub asking: Option<String>,
     pub wifi_password: Entity<TextInput>,
     /// An 802.1X network's name and domain (its certificate's check).
@@ -54,7 +55,7 @@ pub struct Form {
     pub capturing: Option<&'static str>,
     pub capture: gpui::FocusHandle,
     pub weather_place: Entity<TextInput>,
-    pub plugin_address: Entity<TextInput>,
+    pub component_address: Entity<TextInput>,
     /// UDP if `port_udp`, else TCP.
     pub port: Entity<TextInput>,
     pub port_udp: bool,
@@ -205,7 +206,7 @@ impl Form {
         let another_layout = cx.new(|cx| Picker::action(cx, "Add Layout…", "Search for a keyboard layout", keyboards_and_variants()));
         cx.subscribe(&another_layout, |g, _, Chosen(layout): &Chosen, cx| super::preferences::add_layout(g, layout, cx)).detach();
         let dns = super::dns::Form::new(cx);
-        Form { dns, zone, zone_seen: String::new(), tailscale_busy: false, another_layout, search, live: Default::default(), trying: None, screen_drag: None, storage_busy: None, battery_days: false, balance_dragged: None, listening: None, live_part: super::preferences::Part::Appearance, lives: Vec::new(), sliding: None, slid: None, glance: None, reading_ahead: Vec::new(), overview_picture: None, previews: Default::default(), asking: None, wifi_password, wifi_identity, wifi_domain, wifi_joining: None, wifi_said: None, bluetooth_looking: false, bluetooth_said: None, bluetooth_asks: None, pods_pairing: None, airpods_name: cx.new(|cx| TextInput::new(cx, "Name", "", false)), capturing: None, capture: cx.focus_handle(), weather_place: cx.new(|cx| TextInput::new(cx, "City", "", false)), plugin_address: cx.new(|cx| TextInput::new(cx, "github:owner/repo/packages/name", "", false)), port, port_udp: false, removing: None, name, pickers, known_name: String::new() }
+        Form { dns, zone, zone_seen: String::new(), tailscale_busy: false, another_layout, search, live: Default::default(), trying: None, screen_drag: None, storage_busy: None, battery_days: false, balance_dragged: None, listening: None, live_part: super::preferences::Part::Appearance, lives: Vec::new(), sliding: None, slid: None, glance: None, reading_ahead: Vec::new(), overview_picture: None, previews: Default::default(), previews_dark: None, asking: None, wifi_password, wifi_identity, wifi_domain, wifi_joining: None, wifi_said: None, bluetooth_looking: false, bluetooth_said: None, bluetooth_asks: None, pods_pairing: None, airpods_name: cx.new(|cx| TextInput::new(cx, "Name", "", false)), capturing: None, capture: cx.focus_handle(), weather_place: cx.new(|cx| TextInput::new(cx, "City", "", false)), component_address: cx.new(|cx| TextInput::new(cx, "github:owner/repo/packages/name", "", false)), port, port_udp: false, removing: None, name, pickers, known_name: String::new() }
     }
 }
 
@@ -287,8 +288,8 @@ fn header(g: &Shell, cx: &mut Context<Shell>) -> Div {
         line.push(super::home::backed_up(h, twelve, now));
     }
     let picture = match g.os.settings.overview_picture.as_ref().map(|(_, p)| p.clone()) {
-        Some(p) => img(p).w(px(88.)).h(px(56.)).rounded(px(crate::look::shape::ROW)).flex_none().into_any_element(),
-        None => div().w(px(88.)).h(px(56.)).rounded(px(crate::look::shape::ROW)).bg(color::push()).flex().flex_none().items_center().justify_center().child(crate::icons::glyph("computer", 24., color::faint())).into_any_element(),
+        Some(p) => img(p).w(px(88.)).h(px(56.)).rounded(crate::look::round(crate::look::shape::ROW)).flex_none().into_any_element(),
+        None => div().w(px(88.)).h(px(56.)).rounded(crate::look::round(crate::look::shape::ROW)).bg(color::push()).flex().flex_none().items_center().justify_center().child(crate::icons::glyph("computer", 24., color::faint())).into_any_element(),
     };
     let row = div()
         .id("general-header")
@@ -296,7 +297,7 @@ fn header(g: &Shell, cx: &mut Context<Shell>) -> Div {
         .items_center()
         .gap(px(14.))
         .p(px(12.))
-        .rounded(px(crate::look::shape::CARD))
+        .rounded(crate::look::round(crate::look::shape::CARD))
         .cursor_pointer()
         .press_row()
         .hover(|s| s.bg(color::hover_pill()))
@@ -311,7 +312,7 @@ fn header(g: &Shell, cx: &mut Context<Shell>) -> Div {
                 .flex_1()
                 .min_w_0()
                 .gap(px(3.))
-                .child(div().text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).truncate().child(crate::tip::cut(host)))
+                .child(div().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).truncate().child(crate::tip::cut(host)))
                 .child(div().text_size(px(text::META)).text_color(rgb(color::muted())).truncate().child(line.join(" · "))),
         )
         .child(crate::ui::chevron(""));
@@ -352,24 +353,19 @@ pub fn computer(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
     use super::preferences::{Part, card, row};
     let may = g.may_change();
     let waiting = g.updates.count();
-    let updates_hint = if waiting > 0 { format!("{waiting} available") } else { "Keep this computer and its apps up to date".to_string() };
-    let last = g.history.as_ref().and_then(|h| h.as_ref().ok()).and_then(|h| h.first().cloned()).filter(|s| !s.date.is_empty());
-    let history_hint = match last {
-        Some(step) => format!("Last change: {}, {}", crate::pages::history::summary(&step, |a| g.app_name(a)), step.when()),
-        None => "Changes to this computer, and undoing them".into(),
-    };
+    let updates_hint = if waiting > 0 { format!("{waiting} available") } else { String::new() };
     let lines: Vec<(&'static str, &'static str, &'static str, String, To, bool)> = vec![
-        ("general-about", "cpu", "About", "Hardware, version and status".into(), To::Page(crate::Page::Os(OsPage::Computer)), true),
+        ("general-about", "cpu", "About", String::new(), To::Page(crate::Page::Os(OsPage::Computer)), true),
         ("general-updates", "updates", "Updates", updates_hint, To::Page(crate::Page::Updates), true),
-        ("general-storage", "disk", "Storage", "See what uses disk space and free some up".into(), To::Part(Part::Storage), true),
-        ("general-backups", "backups", "Backups", if g.user["namios"]["backups"]["on"].as_bool() == Some(false) { "Backups are off".into() } else { "Back up your files every hour".into() }, To::Page(crate::Page::Os(OsPage::Backups)), true),
-        ("general-history", "history", "History", history_hint, To::Page(crate::Page::History), true),
-        ("general-transfer", "folder", "Transfer Your Files", "Copy your files from another computer's disk".into(), To::Page(crate::Page::Os(OsPage::Moving)), true),
-        ("general-datetime", "clock", "Date & Time", "Time zone and menu bar clock".into(), To::Part(Part::DateTime), true),
-        ("general-startup", "startup", "Startup Apps", "Apps that open when you log in".into(), To::Part(Part::Startup), true),
-        ("general-default-apps", "default-apps", "Default Apps", "Apps for web pages, mail, pictures and more".into(), To::Part(Part::DefaultApps), true),
-        ("general-sharing", "screen-share", "Sharing", "Receive files nearby and share this screen".into(), To::Part(Part::Sharing), true),
-        ("general-how", "file", "How namiOS Works", "Your setup is a few files that Settings writes for you".into(), To::How, true),
+        ("general-storage", "disk", "Storage", String::new(), To::Part(Part::Storage), true),
+        ("general-backups", "backups", "Backups", if g.user["namios"]["backups"]["on"].as_bool() == Some(false) { "Backups are off".into() } else { String::new() }, To::Page(crate::Page::Os(OsPage::Backups)), true),
+        ("general-history", "history", "History", String::new(), To::Page(crate::Page::History), true),
+        ("general-transfer", "folder", "Transfer Your Files", String::new(), To::Page(crate::Page::Os(OsPage::Moving)), true),
+        ("general-datetime", "clock", "Date & Time", String::new(), To::Part(Part::DateTime), true),
+        ("general-startup", "startup", "Startup Apps", String::new(), To::Part(Part::Startup), true),
+        ("general-default-apps", "default-apps", "Default Apps", String::new(), To::Part(Part::DefaultApps), true),
+        ("general-sharing", "screen-share", "Sharing", String::new(), To::Part(Part::Sharing), true),
+        ("general-how", "file", "How namiOS Works", String::new(), To::How, true),
     ];
     // Date & Time, Startup, Default Apps and Sharing only exist on namiOS's desktop.
     let lines: Vec<_> = lines.into_iter().filter(|l| !matches!(l.4, To::Part(Part::DateTime | Part::Startup | Part::DefaultApps | Part::Sharing)) || super::setup::windows_switch().is_some()).collect();
@@ -397,7 +393,7 @@ pub fn computer(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                         .flex_1()
                         .min_w_0()
                         .child(div().text_size(px(text::BODY)).when(!may, |d| d.text_color(rgb(color::faint()))).child(label))
-                        .child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(if may { hint } else { "Requires an administrator".to_string() })),
+                        .when(!may || !hint.is_empty(), |d| d.child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(if may { hint } else { "Requires an administrator".to_string() }))),
                 )
                 .when(id == "general-updates" && waiting > 0, |d| d.child(crate::ui::badge(waiting)))
                 .child(crate::ui::chevron("")),

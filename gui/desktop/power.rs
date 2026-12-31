@@ -126,7 +126,8 @@ fn lock_screen_pids() -> Vec<u32> {
         .collect()
 }
 
-fn start_lock() -> Option<Guarding> {
+/// `plain`: the last one ended without being unlocked, so without the component it may have had.
+fn start_lock(plain: bool) -> Option<Guarding> {
     let _ = std::fs::remove_file(unlocked_mark());
     let _ = std::fs::remove_file(shown_mark());
     let _ = std::fs::write(locked_mark(), this_niri());
@@ -139,6 +140,8 @@ fn start_lock() -> Option<Guarding> {
         .env("NAMI_WALLPAPER", crate::wall::shown(&settings.wallpaper))
         .env("NAMI_LOCK_NOTIFICATIONS", &settings.power.lock_notes)
         .env("NAMI_LOCKED_AT", now.to_string())
+        .env("NAMI_LOCK_PLAIN", if plain { "1" } else { "0" })
+        .env("NAMI_CLOCK", &settings.bar.clock)
         .env("NAMI_STILL", if settings.still { "1" } else { "0" })
         .env("NAMI_LOOK", if crate::look::color::DARK.load(std::sync::atomic::Ordering::Relaxed) { "dark" } else { "light" })
         .spawn()
@@ -146,10 +149,40 @@ fn start_lock() -> Option<Guarding> {
         .map(Guarding::Started)
 }
 
+/// Another package's lock screen, by the command it gives; it looks after itself.
+fn lock_with(command: &str) {
+    if !hinted_locked() {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", command]).stdin(std::process::Stdio::null());
+        use std::os::unix::process::CommandExt;
+        // Its own group: one that stays until it's unlocked outlives this.
+        c.process_group(0);
+        match c.spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+            }
+            Err(e) => return crate::system::say("The screen couldn't be locked", &format!("{command}: {e}")),
+        }
+    }
+    // For who waits on this before sleep. (Not every lock screen tells logind it's up.)
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    while !hinted_locked() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn hinted_locked() -> bool {
+    let id = std::env::var("XDG_SESSION_ID").unwrap_or_else(|_| "auto".into());
+    bounded::text("loginctl", &["show-session", &id, "-p", "LockedHint", "--value"], std::time::Duration::from_secs(1)).trim() == "yes"
+}
+
 pub fn lock() {
+    if let Some(command) = crate::roles::others_lock() {
+        return lock_with(command);
+    }
     let Ok(mut held) = LOCK.lock() else { return };
     if !held.as_mut().is_some_and(Guarding::running) {
-        *held = start_lock();
+        *held = start_lock(false);
     }
     crate::running::wake();
 }
@@ -160,11 +193,14 @@ pub fn guarding() -> bool {
 
 /// If the previous one died without unlocking (same niri), starts a new one.
 pub fn find_lock() {
+    if crate::roles::others_lock().is_some() {
+        return;
+    }
     let Ok(mut held) = LOCK.lock() else { return };
     if let Some(pid) = lock_screen_pids().first() {
         *held = Some(Guarding::Found(*pid));
     } else if std::fs::read_to_string(locked_mark()).is_ok_and(|niri| niri == this_niri()) && std::fs::remove_file(unlocked_mark()).is_err() {
-        *held = start_lock();
+        *held = start_lock(true);
     } else {
         let _ = std::fs::remove_file(locked_mark());
     }
@@ -180,7 +216,7 @@ pub fn keep_locked() {
             let _ = std::fs::remove_file(shown_mark());
             None
         } else {
-            start_lock()
+            start_lock(true)
         };
     }
 }
@@ -208,7 +244,7 @@ fn guard_sleep_once() -> zbus::Result<()> {
         if going {
             if crate::settings::read().power.lock_on_sleep {
                 lock();
-                if !wait_locked_for(SLEEP_LOCK_WAIT) {
+                if crate::roles::others_lock().is_none() && !wait_locked_for(SLEEP_LOCK_WAIT) {
                     // Not drawn in time: blank the screens so the computer never wakes showing the desktop.
                     eprintln!("nami-desktop: going to sleep before the screen was locked: the screens are off");
                     crate::niri::ask(&serde_json::json!({ "Action": { "PowerOffMonitors": {} } }));
@@ -413,7 +449,7 @@ fn choice<T: Chooses>(action: usize, label: String, cx: &mut Context<T>) -> gpui
         .items_center()
         .gap(px(10.))
         .px(px(10.))
-        .rounded(px(crate::look::shape::ROW))
+        .rounded(crate::look::round(crate::look::shape::ROW))
         .cursor_pointer()
         .press_row()
         .hover(|s| s.bg(color::row_hover()))
@@ -457,7 +493,7 @@ fn asked<T: Chooses>(action: usize, cx: &mut Context<T>) -> gpui::AnyElement {
         .flex_col()
         .gap(px(4.))
         .p(px(10.))
-        .rounded(px(crate::look::shape::ROW))
+        .rounded(crate::look::round(crate::look::shape::ROW))
         .bg(color::row_hover())
         .role(gpui::Role::Group)
         .aria_label(asks)
@@ -587,15 +623,14 @@ impl Render for Power {
             .size_full()
             .flex()
             .justify_end()
-            .items_start()
+            .map(|d| surface::by_the_bar(d, MARGIN))
             .pr(px(MARGIN))
-            .pt(px(MARGIN))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.grown.leave(window, cx)))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(panel)
     }
 }

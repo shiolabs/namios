@@ -1,0 +1,18 @@
+from desktop import memory
+
+component "Memory" {
+	about "The memory in use, in percent. A press opens its panel."
+	places {
+		bar
+	}
+	data {
+		now memory.now
+	}
+	bar {
+		icon "memory"
+		text "{now}%"
+		click {
+			memory.show
+		}
+	}
+}

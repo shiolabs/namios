@@ -509,7 +509,7 @@ impl Welcome {
                 .child(div().flex_1().text_size(px(text::CALLOUT)).when(done, |d| d.font_weight(FontWeight::MEDIUM)).child(row.what.name()))
                 .child(div().flex().gap(px(4.)).children(caps))
         });
-        picture_ground().child(div().w(px(400.)).flex().flex_col().overflow_hidden().rounded(px(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::field_line())).bg(rgb(color::panel())).shadow(crate::look::soft_shadow()).children(rows))
+        picture_ground().child(div().w(px(400.)).flex().flex_col().overflow_hidden().rounded(crate::look::round(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::field_line())).bg(rgb(color::panel())).shadow(crate::look::soft_shadow()).children(rows))
     }
 
     fn try_said(&self) -> String {
@@ -588,7 +588,7 @@ impl Welcome {
                 .stop(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_lesson(lesson, cx)))
         });
-        let list = div().w(px(372.)).flex().flex_col().overflow_hidden().rounded(px(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::field_line())).bg(rgb(color::panel())).shadow(crate::look::soft_shadow()).children(rows);
+        let list = div().w(px(372.)).flex().flex_col().overflow_hidden().rounded(crate::look::round(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::field_line())).bg(rgb(color::panel())).shadow(crate::look::soft_shadow()).children(rows);
         picture_ground().gap(px(24.)).children(screen).child(list)
     }
 
@@ -615,7 +615,7 @@ impl Welcome {
                 .flex()
                 .items_end()
                 .p(px(8.))
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .border(px(if lit { 2. } else { 1. }))
                 .border_b(px(if lit { 3. } else { 2. }))
                 .border_color(rgb(if lit { color::text() } else { color::field_line() }))
@@ -652,7 +652,10 @@ impl Welcome {
     fn set_accent(&mut self, accent: &'static str, cx: &mut Context<Self>) {
         self.accent = accent.to_string();
         set_mine(&["namios", "appearance", "accent"], accent);
-        crate::themes::apply(own_file()["namios"]["appearance"]["theme"].as_str(), Some(accent));
+        {
+            let look = &own_file()["namios"]["appearance"];
+            crate::themes::apply(look["theme"].as_str(), Some(accent), look["design"].as_str());
+        }
         cx.notify();
     }
 
@@ -731,7 +734,7 @@ impl Welcome {
             .top(px(18.))
             .w(px(160.))
             .h(px(76.))
-            .rounded(px(7.))
+            .rounded(crate::look::round(7.))
             .bg(rgb(color::panel()))
             .border_1()
             .border_color(rgb(color::field_line()))
@@ -742,20 +745,20 @@ impl Welcome {
             .gap(px(5.))
             .child(div().text_size(px(words)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color::text())).child("Ada's Notes"))
             .child(div().text_size(px(words - 2.)).text_color(rgb(color::muted())).child("Today"))
-            .child(div().mt_auto().h(px(16.)).w(px(54.)).rounded(px(5.)).bg(rgb(color::default_fill())));
-        let panel = pane(div().absolute().right(px(18.)).top(px(18.)).w(px(106.)).h(px(66.)).rounded(px(10.)).p(px(9.)).flex().flex_col().gap(px(6.)))
+            .child(div().mt_auto().h(px(16.)).w(px(54.)).rounded(crate::look::round(5.)).bg(rgb(color::default_fill())));
+        let panel = pane(div().absolute().right(px(18.)).top(px(18.)).w(px(106.)).h(px(66.)).rounded(crate::look::round(10.)).p(px(9.)).flex().flex_col().gap(px(6.)))
             .child(div().flex().gap(px(6.)).child(div().size(px(22.)).rounded_full().bg(rgb(color::accent_fill()))).child(div().size(px(22.)).rounded_full().bg(rgb(color::soft()))).child(div().size(px(22.)).rounded_full().bg(rgb(color::soft()))))
-            .child(div().h(px(6.)).w(px(80.)).rounded(px(3.)).bg(rgb(color::line())))
-            .child(div().h(px(6.)).w(px(60.)).rounded(px(3.)).bg(rgb(color::line())));
-        let dock = pane(div().absolute().bottom(px(5.)).left(px(105.)).w(px(120.)).h(px(20.)).rounded(px(7.)).flex().items_center().justify_center().gap(px(5.)))
-            .children((0..5).map(|_| div().size(px(11.)).rounded(px(3.)).bg(rgb(0x7d8aa3))));
+            .child(div().h(px(6.)).w(px(80.)).rounded(crate::look::round(3.)).bg(rgb(color::line())))
+            .child(div().h(px(6.)).w(px(60.)).rounded(crate::look::round(3.)).bg(rgb(color::line())));
+        let dock = pane(div().absolute().bottom(px(5.)).left(px(105.)).w(px(120.)).h(px(20.)).rounded(crate::look::round(7.)).flex().items_center().justify_center().gap(px(5.)))
+            .children((0..5).map(|_| div().size(px(11.)).rounded(crate::look::round(3.)).bg(rgb(0x7d8aa3))));
         let ground = div()
             .relative()
             .w(px(w))
             .h(px(h))
             .flex_none()
             .overflow_hidden()
-            .rounded(px(crate::look::shape::CONTROL))
+            .rounded(crate::look::round(crate::look::shape::CONTROL))
             .bg(rgb(0x5b6f93))
             .border_1()
             .border_color(rgb(color::field_line()))
@@ -780,7 +783,7 @@ impl Welcome {
     fn look_rows(&self, cx: &mut Context<Self>) -> Div {
         let wall = self.previews.get(&self.wallpaper).cloned();
         let ground = move || {
-            div().relative().w(px(48.)).h(px(28.)).overflow_hidden().rounded(px(5.)).bg(rgb(0x5b6f93)).when_some(wall.clone(), |d, p| d.child(gpui::img(p).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover)))
+            div().relative().w(px(48.)).h(px(28.)).overflow_hidden().rounded(crate::look::round(5.)).bg(rgb(0x5b6f93)).when_some(wall.clone(), |d, p| d.child(gpui::img(p).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover)))
         };
         let looks = [("light", "Light"), ("dark", "Dark"), ("auto", "Auto")].map(|(id, name)| {
             let (paper, ink) = match id {
@@ -788,8 +791,8 @@ impl Welcome {
                 "dark" => (0x27272a, 0xc9d2e3),
                 _ => (0xffffff, 0x45577a),
             };
-            let picture = ground().child(div().absolute().left(px(6.)).top(px(5.)).w(px(36.)).h(px(18.)).rounded(px(3.)).bg(rgb(paper)).p(px(4.)).child(div().h(px(3.)).w(px(20.)).rounded(px(2.)).bg(rgb(ink))))
-                .when(id == "auto", |d| d.child(div().absolute().left(px(24.)).top(px(5.)).w(px(18.)).h(px(18.)).rounded_r(px(3.)).bg(rgb(0x27272a))));
+            let picture = ground().child(div().absolute().left(px(6.)).top(px(5.)).w(px(36.)).h(px(18.)).rounded(crate::look::round(3.)).bg(rgb(paper)).p(px(4.)).child(div().h(px(3.)).w(px(20.)).rounded(crate::look::round(2.)).bg(rgb(ink))))
+                .when(id == "auto", |d| d.child(div().absolute().left(px(24.)).top(px(5.)).w(px(18.)).h(px(18.)).rounded_r(crate::look::round(3.)).bg(rgb(0x27272a))));
             let on = self.look == id;
             mini(("look", id), picture, name, on).relative().child(crate::look::placed(match id { "light" => "welcome-light", "dark" => "welcome-dark", _ => "welcome-auto" })).stop(cx).on_click(cx.listener(move |this, _, window, cx| this.set_look(id, window, cx))).into_any_element()
         });
@@ -824,7 +827,7 @@ impl Welcome {
                     .right(px(6.))
                     .top(px(7.))
                     .h(px(14.))
-                    .rounded(px(5.))
+                    .rounded(crate::look::round(5.))
                     .bg(gpui::Rgba { a: frost, ..rgb(color::panel()) })
                     .border_1()
                     .border_color(gpui::Rgba { a: rim, ..rgb(0xffffff) }),
@@ -843,7 +846,7 @@ impl Welcome {
         let sizes = TEXT_SIZES.iter().map(|(id, name)| {
             let id = *id;
             let on = self.text_size == id;
-            let picture = div().w(px(48.)).h(px(28.)).rounded(px(5.)).bg(rgb(color::soft())).flex().items_center().justify_center().child(div().text_size(px(text_px(id) + 3.)).font_weight(FontWeight::MEDIUM).child("Aa"));
+            let picture = div().w(px(48.)).h(px(28.)).rounded(crate::look::round(5.)).bg(rgb(color::soft())).flex().items_center().justify_center().child(div().text_size(px(text_px(id) + 3.)).font_weight(FontWeight::MEDIUM).child("Aa"));
             mini(("text", id), picture, name, on).stop(cx).on_click(cx.listener(move |this, _, _, cx| this.set_text_size(id, cx))).into_any_element()
         });
         div()
@@ -948,7 +951,7 @@ impl Welcome {
             div()
                 .id(ElementId::Name(format!("wall-{wall}").into()))
                 .p(px(3.))
-                .rounded(px(crate::look::shape::ROW + 3.))
+                .rounded(crate::look::round(crate::look::shape::ROW + 3.))
                 .border_2()
                 .border_color(if on { rgb(color::accent()) } else { gpui::rgba(0) })
                 .cursor_pointer()
@@ -956,7 +959,7 @@ impl Welcome {
                 .role(gpui::Role::RadioButton)
                 .aria_label(format!("Wallpaper: {name}"))
                 .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
-                .child(div().w(px(92.)).h(px(56.)).overflow_hidden().rounded(px(crate::look::shape::ROW)).bg(color::push()).when_some(picture, |d, p| d.child(gpui::img(p).size_full().object_fit(gpui::ObjectFit::Cover))))
+                .child(div().w(px(92.)).h(px(56.)).overflow_hidden().rounded(crate::look::round(crate::look::shape::ROW)).bg(color::push()).when_some(picture, |d, p| d.child(gpui::img(p).size_full().object_fit(gpui::ObjectFit::Cover))))
                 .stop(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_wallpaper(value.clone(), cx)))
         });
@@ -1001,9 +1004,9 @@ impl Welcome {
                         .flex()
                         .items_center()
                         .gap(px(26.))
-                        .child(div().w(px(44.)).h(px(84.)).rounded(px(crate::look::shape::ROW)).border_2().border_color(rgb(color::text())).flex().justify_center().pt(px(10.)).child(div().w(px(20.)).h(px(10.)).rounded(px(2.)).bg(rgb(color::text()))))
+                        .child(div().w(px(44.)).h(px(84.)).rounded(crate::look::round(crate::look::shape::ROW)).border_2().border_color(rgb(color::text())).flex().justify_center().pt(px(10.)).child(div().w(px(20.)).h(px(10.)).rounded(crate::look::round(2.)).bg(rgb(color::text()))))
                         .child(div().text_size(px(26.)).text_color(rgb(color::muted())).child("→"))
-                        .child(div().flex().flex_col().items_center().child(div().w(px(170.)).h(px(110.)).rounded(px(crate::look::shape::ROW)).border_2().border_color(rgb(color::text())).flex().items_center().justify_center().child(mark(40.))).child(div().w(px(200.)).h(px(10.)).rounded(px(4.)).bg(rgb(color::text())))),
+                        .child(div().flex().flex_col().items_center().child(div().w(px(170.)).h(px(110.)).rounded(crate::look::round(crate::look::shape::ROW)).border_2().border_color(rgb(color::text())).flex().items_center().justify_center().child(mark(40.))).child(div().w(px(200.)).h(px(10.)).rounded(crate::look::round(4.)).bg(rgb(color::text())))),
                 )
                 .into_any_element(),
         }
@@ -1039,7 +1042,7 @@ impl Welcome {
                             .w(px(190.))
                             .flex()
                             .flex_col()
-                            .rounded(px(crate::look::shape::CONTROL))
+                            .rounded(crate::look::round(crate::look::shape::CONTROL))
                             .border_1()
                             .border_color(rgb(color::field_line()))
                             .bg(rgb(color::panel()))
@@ -1056,7 +1059,7 @@ impl Welcome {
                     .items_center()
                     .gap(px(18.))
                     .child(computer(150.))
-                    .child(div().flex().items_center().gap(px(8.)).child(div().w(px(26.)).h(px(1.)).bg(rgb(color::field_line()))).child(div().size(px(46.)).flex().items_center().justify_center().rounded(px(10.)).border_1().border_color(rgb(color::field_line())).bg(rgb(color::panel())).shadow(crate::look::soft_shadow()).child(crate::icons::glyph("file", 22., color::text()))).child(div().w(px(26.)).h(px(1.)).bg(rgb(color::field_line()))))
+                    .child(div().flex().items_center().gap(px(8.)).child(div().w(px(26.)).h(px(1.)).bg(rgb(color::field_line()))).child(div().size(px(46.)).flex().items_center().justify_center().rounded(crate::look::round(10.)).border_1().border_color(rgb(color::field_line())).bg(rgb(color::panel())).shadow(crate::look::soft_shadow()).child(crate::icons::glyph("file", 22., color::text()))).child(div().w(px(26.)).h(px(1.)).bg(rgb(color::field_line()))))
                     .child(computer(150.)),
             ),
         }
@@ -1074,7 +1077,7 @@ impl Welcome {
                 let stick = if live() { "Running without installing. Nothing here is kept unless you install namiOS." } else { "Running from a USB drive. Changes are saved on the drive." };
                 col.child(title("Welcome to namiOS"))
                     .child(line("Set up how it works and looks. It takes a minute."))
-                    .when(self.from_stick, |d| d.child(div().mt(px(6.)).px(px(10.)).py(px(4.)).rounded(px(6.)).bg(rgb(color::soft())).text_size(px(text::META)).text_color(rgb(color::muted())).child(stick)))
+                    .when(self.from_stick, |d| d.child(div().mt(px(6.)).px(px(10.)).py(px(4.)).rounded(crate::look::round(6.)).bg(rgb(color::soft())).text_size(px(text::META)).text_color(rgb(color::muted())).child(stick)))
             }
             Page::Windows => col.child(title("Window Layout")).child(line(format!("Choose how windows open and move. You can switch anytime with {}.", if self.mac { "Super+Alt+W" } else { "Super+Shift+T" }))),
             Page::Keys => {
@@ -1088,7 +1091,7 @@ impl Welcome {
                         .gap(px(3.))
                         .px(px(14.))
                         .py(px(10.))
-                        .rounded(px(crate::look::shape::CONTROL))
+                        .rounded(crate::look::round(crate::look::shape::CONTROL))
                         .border(px(if on { 2. } else { 1. }))
                         .border_color(rgb(if on { color::accent() } else { color::field_line() }))
                         .bg(rgb(color::panel()))
@@ -1111,7 +1114,7 @@ impl Welcome {
                     .aria_label("Swap Alt and Super")
                     .aria_toggled(if self.swap { gpui::Toggled::True } else { gpui::Toggled::False })
                     .text_size(px(text::CALLOUT))
-                    .child(div().size(px(16.)).flex().items_center().justify_center().rounded(px(4.)).border_1().border_color(rgb(color::field_line())).when(self.swap, |d| d.bg(rgb(color::accent_fill())).border_color(rgb(color::accent_fill())).child(crate::icons::glyph("check", 12., color::on_accent()))))
+                    .child(div().size(px(16.)).flex().items_center().justify_center().rounded(crate::look::round(4.)).border_1().border_color(rgb(color::field_line())).when(self.swap, |d| d.bg(rgb(color::accent_fill())).border_color(rgb(color::accent_fill())).child(crate::icons::glyph("check", 12., color::on_accent()))))
                     .child("Swap Alt and Super, if Alt is next to the space bar")
                     .stop(cx)
                     .on_click(cx.listener(|this, _, _, cx| this.swap_keys(cx)));
@@ -1158,7 +1161,7 @@ impl Welcome {
                 col.child(title("Workspaces"))
                     .child(line("Keep different tasks on their own screens."))
                     .child(div().mt(px(2.)).child(ways))
-                    .child(div().w(px(440.)).flex().flex_col().rounded(px(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::line())).bg(rgb(color::panel())).children(rows))
+                    .child(div().w(px(440.)).flex().flex_col().rounded(crate::look::round(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::line())).bg(rgb(color::panel())).children(rows))
             }
             Page::Appearance => col.child(title("Appearance")).child(div().mt(px(2.)).child(self.look_rows(cx))),
             Page::Wallpaper => col.child(title("Wallpaper")).child(line("Choose a picture for your desktop.")),
@@ -1179,7 +1182,7 @@ impl Welcome {
                     .w(px(400.))
                     .flex()
                     .flex_col()
-                    .rounded(px(crate::look::shape::CONTROL))
+                    .rounded(crate::look::round(crate::look::shape::CONTROL))
                     .border_1()
                     .border_color(rgb(color::line()))
                     .bg(rgb(color::panel()))
@@ -1292,7 +1295,7 @@ fn mini(id: (&'static str, &'static str), picture: Div, name: &'static str, on: 
             _ => "Text size",
         }))
         .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
-        .child(div().p(px(2.)).rounded(px(7.)).border_2().border_color(if on { rgb(color::accent()) } else { gpui::rgba(0) }).child(picture))
+        .child(div().p(px(2.)).rounded(crate::look::round(7.)).border_2().border_color(if on { rgb(color::accent()) } else { gpui::rgba(0) }).child(picture))
         .child(div().text_size(px(text::CAPTION)).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).text_color(rgb(if on { color::text() } else { color::muted() })).child(name))
 }
 
@@ -1308,7 +1311,7 @@ fn pick_tile(id: (&'static str, &'static str), picture: Div, name: &'static str,
         .items_center()
         .gap(px(6.))
         .p(px(8.))
-        .rounded(px(crate::look::shape::CARD))
+        .rounded(crate::look::round(crate::look::shape::CARD))
         .cursor_pointer()
         .press_row()
         .border_2()
@@ -1398,7 +1401,7 @@ fn file_card(name: &str, lines: Vec<Div>) -> Div {
         .flex()
         .flex_col()
         .overflow_hidden()
-        .rounded(px(crate::look::shape::CONTROL))
+        .rounded(crate::look::round(crate::look::shape::CONTROL))
         .border_1()
         .border_color(rgb(color::field_line()))
         .bg(rgb(color::panel()))
@@ -1426,7 +1429,7 @@ fn control(name: &str, value: Div) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .rounded(px(crate::look::shape::CONTROL))
+        .rounded(crate::look::round(crate::look::shape::CONTROL))
         .border_1()
         .border_color(rgb(color::field_line()))
         .bg(rgb(color::panel()))
@@ -1460,7 +1463,7 @@ fn step(when: &str, what: &str, now: bool, last: bool) -> Div {
                 .when(!last, |d| d.child(div().w(px(2.)).h(px(30.)).bg(rgb(color::field_line())))),
         )
         .child(div().flex().flex_col().child(div().text_size(px(text::CALLOUT)).font_weight(FontWeight::MEDIUM).child(what.to_string())).child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(when.to_string())))
-        .when(!now, |d| d.child(div().ml_auto().px(px(8.)).h(px(22.)).flex().items_center().rounded(px(crate::look::shape::SMALL)).border_1().border_color(rgb(color::line())).bg(rgb(color::panel())).text_size(px(text::CAPTION)).child("Go Back")))
+        .when(!now, |d| d.child(div().ml_auto().px(px(8.)).h(px(22.)).flex().items_center().rounded(crate::look::round(crate::look::shape::SMALL)).border_1().border_color(rgb(color::line())).bg(rgb(color::panel())).text_size(px(text::CAPTION)).child("Go Back")))
 }
 
 fn computer(size: f32) -> Div {
@@ -1475,22 +1478,22 @@ fn computer(size: f32) -> Div {
                 .w(px(w))
                 .h(px(h))
                 .p(px(4.))
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .border_2()
                 .border_color(rgb(color::text()))
                 .child(
                     div()
                         .size_full()
                         .relative()
-                        .rounded(px(3.))
+                        .rounded(crate::look::round(3.))
                         .overflow_hidden()
                         .bg(rgb(0x45577a))
                         .child(div().absolute().top_0().left_0().right_0().h(px(5.)).bg(gpui::rgba(0xffffff66)))
-                        .child(div().absolute().left(px(w * 0.18)).top(px(h * 0.22)).w(px(w * 0.42)).h(px(h * 0.42)).rounded(px(2.)).bg(rgb(0xffffff)))
-                        .child(div().absolute().bottom(px(3.)).left(px(w * 0.3)).right(px(w * 0.3)).h(px(5.)).rounded(px(2.)).bg(gpui::rgba(0xffffff80))),
+                        .child(div().absolute().left(px(w * 0.18)).top(px(h * 0.22)).w(px(w * 0.42)).h(px(h * 0.42)).rounded(crate::look::round(2.)).bg(rgb(0xffffff)))
+                        .child(div().absolute().bottom(px(3.)).left(px(w * 0.3)).right(px(w * 0.3)).h(px(5.)).rounded(crate::look::round(2.)).bg(gpui::rgba(0xffffff80))),
                 ),
         )
-        .child(div().w(px(w * 0.3)).h(px(5.)).rounded_b(px(2.)).bg(rgb(color::text())))
+        .child(div().w(px(w * 0.3)).h(px(5.)).rounded_b(crate::look::round(2.)).bg(rgb(color::text())))
 }
 
 fn tile(id: &'static str, icon: &'static str, name: &'static str, about: String) -> gpui::Stateful<Div> {
@@ -1502,7 +1505,7 @@ fn tile(id: &'static str, icon: &'static str, name: &'static str, about: String)
         .flex()
         .flex_col()
         .gap(px(4.))
-        .rounded(px(crate::look::shape::CARD))
+        .rounded(crate::look::round(crate::look::shape::CARD))
         .border_1()
         .border_color(rgb(color::line()))
         .bg(rgb(color::panel()))
@@ -1525,7 +1528,7 @@ fn keycap(name: String, lit: bool) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
+        .rounded(crate::look::round(5.))
         .border_1()
         .border_b(px(2.))
         .border_color(rgb(color::field_line()))
@@ -1607,7 +1610,7 @@ impl Render for Welcome {
                 div()
                     .id(("dot", i))
                     .h(px(6.))
-                    .rounded(px(3.))
+                    .rounded(crate::look::round(3.))
                     .cursor_pointer()
                     .press()
                     .on_click(cx.listener(move |this, _, window, cx| this.go(i, window, cx)))
@@ -1698,7 +1701,7 @@ impl Render for Welcome {
                 }
             }))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(div().h(px(if page == Page::Appearance { APPEARANCE_PICTURE } else { PICTURE })).flex_none().relative().overflow_hidden().bg(crate::look::sidebar_fill(glass())).child(arrive(("welcome-picture", self.page), self.dir, 0, div().child(self.picture(page, cx)))))
             .child(div().flex_1().bg(rgb(color::panel())).flex().flex_col().items_center().px(px(40.)).pt(px(22.)).child(arrive(("welcome-words", self.page), self.dir, 40, self.words(page, cx))))
             .child(

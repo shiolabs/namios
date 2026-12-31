@@ -1,0 +1,8 @@
+// All Apps as a list with large names.
+package index {
+	files {
+		~/.local/share/nami/components/index {
+			source ./component
+		}
+	}
+}

@@ -1,0 +1,8 @@
+// The time in a circle, with the processor as its edge.
+package halo {
+	files {
+		~/.local/share/nami/components/halo {
+			source ./component
+		}
+	}
+}

@@ -1,8 +1,0 @@
-// Installs of an app on Flathub.
-package flathub-installs {
-	files {
-		~/.local/share/nami/plugins/flathub-installs {
-			source ./plugin
-		}
-	}
-}

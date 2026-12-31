@@ -485,6 +485,41 @@ impl Notes {
         }
     }
 
+    /// For components, newest first: all, or those shown as they arrive.
+    pub fn told(&self, new: bool) -> serde_json::Value {
+        let all: Vec<&Note> = if new { self.showing() } else { self.list.iter().collect() };
+        all.into_iter().map(|n| {
+            let icon = match &n.picture {
+                Some(Picture::File(path)) if path.is_file() => Some(format!("note:{}", path.display())),
+                _ => n.entry.as_deref().map(|e| format!("app:{}", e.trim_end_matches(".desktop"))),
+            };
+            let buttons: Vec<_> = n.actions.iter().filter(|(k, _)| k != "default").map(|(k, l)| serde_json::json!({ "key": k, "label": l })).collect();
+            serde_json::json!({ "id": n.id.to_string(), "app": n.app, "title": n.summary, "text": n.body, "urgent": n.critical, "buttons": buttons, "time": Some(n.at).filter(|at| *at > 0), "icon": icon })
+        }).collect()
+    }
+
+    pub fn pictures(&self) -> Vec<PathBuf> {
+        self.list.iter().filter_map(|n| match &n.picture { Some(Picture::File(p)) => Some(p.clone()), _ => None }).collect()
+    }
+
+    /// As a press on its banner.
+    pub fn open(&mut self, id: u32, cx: &mut Context<Self>) {
+        let Some(n) = self.list.iter().find(|n| n.id == id) else { return };
+        if n.actions.iter().any(|(k, _)| k == "default") { self.act(id, "default".into(), cx) } else { self.open_app(id, cx) }
+    }
+
+    /// One of its own buttons.
+    pub fn press(&mut self, id: u32, key: &str, cx: &mut Context<Self>) {
+        if self.list.iter().any(|n| n.id == id && n.actions.iter().any(|(k, _)| k == key)) {
+            self.act(id, key.into(), cx);
+        }
+    }
+
+    /// The pointer is over them: none goes while it is.
+    pub fn hold(&mut self, over: bool) {
+        self.held = over;
+    }
+
     pub fn dismiss(&mut self, id: u32, cx: &mut Context<Self>) {
         if !self.list.iter().any(|n| n.id == id) {
             return;
@@ -579,7 +614,7 @@ fn body_lines(note: &Note, window: &Window) -> u32 {
     if note.body.is_empty() {
         return 0;
     }
-    let run = TextRun { len: note.body.len(), font: font("Geist"), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+    let run = TextRun { len: note.body.len(), font: font(crate::look::font()), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
     let wide = f32::from(window.text_system().shape_line(SharedString::from(note.body.clone()), px(text::BODY), &[run], None).width) / crate::look::scale();
     if wide > WIDTH - PADDING * 2. - 2. - PICTURE - 10. { 2 } else { 1 }
 }
@@ -629,10 +664,20 @@ fn reconcile(popups: &mut Vec<Popup>, showing: &[&Note]) {
 /// `motion::OPEN`'s natural frequency, so it settles without overshoot.
 const ARRIVING: f32 = 2. * std::f32::consts::PI / 0.35;
 
+/// A component began to draw them, or stopped.
+pub fn drawn_by_another(cx: &mut App) {
+    let Some(notes) = cx.try_global::<Shared>().map(|n| n.0.clone()) else { return };
+    notes.update(cx, |n, cx| {
+        n.held = false;
+        cx.notify();
+    });
+    sync_corner(&notes, cx);
+}
+
 /// Stays open while empty: opening a surface takes a moment.
 fn sync_corner(notes: &Entity<Notes>, cx: &mut App) {
     note_corner(notes.read(cx).showing().len());
-    if notes.read(cx).showing().is_empty() {
+    if notes.read(cx).showing().is_empty() || crate::component_screen::in_place_of_notifications(cx) {
         return;
     }
     let Some(display) = crate::surface::display_in_use(cx) else { return };
@@ -678,11 +723,11 @@ fn sync_corner(notes: &Entity<Notes>, cx: &mut App) {
 }
 
 fn picture(note: &Note, size_px: f32) -> impl IntoElement {
-    let bell = move || div().size(px(size_px)).rounded(px(crate::look::shape::CONTROL)).bg(color::round_off()).flex().items_center().justify_center().child(icons::glyph("bell", size_px * 0.5, color::muted())).into_any_element();
+    let bell = move || div().size(px(size_px)).rounded(crate::look::round(crate::look::shape::CONTROL)).bg(color::round_off()).flex().items_center().justify_center().child(icons::glyph("bell", size_px * 0.5, color::muted())).into_any_element();
     div().size(px(size_px)).flex().flex_none().items_center().justify_center().child(match &note.picture {
         // Missing file (an app's old icon after an update): fall back to the bell.
         Some(Picture::File(path)) => img(crate::pictures::sharp(path, size_px)).size(px(size_px)).with_fallback(bell).into_any_element(),
-        Some(Picture::Pixels(image)) => img(image.clone()).size(px(size_px)).rounded(px(crate::look::shape::ROW)).into_any_element(),
+        Some(Picture::Pixels(image)) => img(image.clone()).size(px(size_px)).rounded(crate::look::round(crate::look::shape::ROW)).into_any_element(),
         None => bell(),
     })
 }
@@ -768,7 +813,7 @@ fn card(note: &Note, notes: &Entity<Notes>, pressed: Pressed, more: usize, time:
             .items_center()
             .justify_center()
             // Kept light enough for AA text contrast on a frosted card (checked in look's tests).
-            .rounded(px(crate::look::shape::ROW))
+            .rounded(crate::look::round(crate::look::shape::ROW))
             .bg(crate::surface::well(0x14))
             .font_weight(FontWeight::MEDIUM)
             .text_size(px(text::CALLOUT))
@@ -796,7 +841,7 @@ fn card(note: &Note, notes: &Entity<Notes>, pressed: Pressed, more: usize, time:
         .flex_none()
         .gap(px(8.))
         .p(px(PADDING))
-        .rounded(px(crate::look::shape::MODULE))
+        .rounded(crate::look::round(crate::look::shape::MODULE))
         .border_1()
         .border_color(if note.critical { rgb(color::bad()) } else if banner { crate::look::glass_line() } else { color::module_line() })
         .when(!banner, |d| d.bg(rgb(color::module_solid())).shadow(crate::look::module_edge()))
@@ -919,8 +964,7 @@ impl Corner {
         let Some(popup) = self.popups.iter_mut().find(|p| p.note.id == id) else { return };
         if !track.dragging() {
             if track.way.is_none() && !popup.thrown {
-                let has_default = popup.note.actions.iter().any(|(k, _)| k == "default");
-                self.notes.update(cx, |n, cx| if has_default { n.act(id, "default".into(), cx) } else { n.open_app(id, cx) });
+                self.notes.update(cx, |n, cx| n.open(id, cx));
             }
             return;
         }
@@ -942,8 +986,9 @@ impl Render for Corner {
         let now = Instant::now();
         let dt = self.frame.map_or(0., |f| (now - f).as_secs_f32().min(0.05));
         self.frame = Some(now);
-        reconcile(&mut self.popups, &self.notes.read(cx).showing());
-        if self.popups.is_empty() && self.notes.read(cx).held {
+        let others = crate::component_screen::in_place_of_notifications(cx);
+        reconcile(&mut self.popups, &if others { Vec::new() } else { self.notes.read(cx).showing() });
+        if !others && self.popups.is_empty() && self.notes.read(cx).held {
             let notes = self.notes.clone();
             window.defer(cx, move |_, cx| notes.update(cx, |n, _| n.held = false));
         }
@@ -990,7 +1035,7 @@ impl Render for Corner {
                             .h(px(height))
                             .opacity(opacity)
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| this.pressed(id, e.position, cx)))
-                            .child(card(&popup.note, &self.notes, Pressed::Corner, 0, None, None, cx).h_full().bg(fill).shadow(crate::look::material(crate::look::Depth::Panel))),
+                            .child(card(&popup.note, &self.notes, Pressed::Corner, 0, None, None, cx).h_full().bg(fill).shadow(crate::look::banner_shadow())),
                     )
                     .into_any_element(),
             );
@@ -1035,7 +1080,7 @@ impl Render for Corner {
             .pr(px(MARGIN))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             // Real pointer movement only; gpui's hover state can be stale.
             .on_mouse_move(move |_, _, cx| held.update(cx, |n, _| n.held = true))
             .on_hover(move |over, _, cx| {
@@ -1203,9 +1248,8 @@ impl Render for List {
             .size_full()
             .flex()
             .justify_end()
-            .items_start()
             .p(px(MARGIN))
-            .pt(px(MARGIN))
+            .map(|d| crate::surface::by_the_bar(d, MARGIN))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, window, cx| {
                 // Ignore Esc auto-repeat (from closing something just before) and all keys while closing.
@@ -1224,7 +1268,7 @@ impl Render for List {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.grown.leave(window, cx)))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child({
                 let content = div()
                     .max_h(px(620.))
@@ -1289,7 +1333,7 @@ impl Render for List {
 }
 
 fn stacked(top: gpui::Stateful<gpui::Div>, more: usize, tile: gpui::Rgba) -> gpui::Div {
-    let edge = |inset: f32, below: f32, opaque: f32| div().absolute().bottom(px(below)).left(px(inset)).right(px(inset)).h(px(24.)).rounded_b(px(crate::look::shape::MODULE)).border_1().border_color(color::module_line()).bg(tile).opacity(opaque);
+    let edge = |inset: f32, below: f32, opaque: f32| div().absolute().bottom(px(below)).left(px(inset)).right(px(inset)).h(px(24.)).rounded_b(crate::look::round(crate::look::shape::MODULE)).border_1().border_color(color::module_line()).bg(tile).opacity(opaque);
     div()
         .relative()
         .flex_none()

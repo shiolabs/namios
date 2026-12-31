@@ -173,7 +173,7 @@ pub fn open(tab: Tab, display: Option<DisplayId>, cx: &mut App) {
         kind: WindowKind::LayerShell(LayerShellOptions {
             namespace: "nami-desktop:island".into(),
             layer: Layer::Overlay,
-            anchor: Anchor::TOP,
+            anchor: if crate::bar::at_bottom() { Anchor::BOTTOM } else { Anchor::TOP },
             exclusive_zone: Some(gpui::px(-1.)),
             keyboard_interactivity: KeyboardInteractivity::Exclusive,
             ..Default::default()
@@ -285,11 +285,11 @@ impl Render for Dragged {
             .flex()
             .items_center()
             .gap(px(6.))
-            .rounded(px(shape::CONTROL))
+            .rounded(crate::look::round(shape::CONTROL))
             .bg(rgb(color::island()))
             .text_color(rgb(color::on_island()))
             .text_size(px(text::META))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(glyph(if self.file.is_dir() { "folder" } else { "file" }, 14., color::on_island()))
             .child(div().max_w(px(180.)).child(crate::tip::cut(name)))
     }
@@ -307,7 +307,7 @@ fn button(id: &'static str, label: &'static str, cx: &gpui::App) -> gpui::Statef
         .px(px(12.))
         .flex()
         .items_center()
-        .rounded(px(shape::ROW))
+        .rounded(crate::look::round(shape::ROW))
         .bg(rgb(color::island_raised()))
         .hover(|s| s.bg(rgb(color::island_pressed())))
         .active(|s| s.bg(rgb(color::island_track())))
@@ -506,10 +506,11 @@ impl Render for Card {
         super::note_shown(super::shown_open(&now, geometry.resting.get().round() as i32, tab));
 
         let x0 = (WIDTH - w) / 2.;
-        let region = [x0, TOP, w, h];
+        let top = if crate::bar::at_bottom() { HEIGHT - TOP - h } else { TOP };
+        let region = [x0, top, w, h];
         if self.region.is_none_or(|was| was.iter().zip(region).any(|(a, b)| (a - b).abs() > 0.5)) {
             self.region = Some(region);
-            window.set_input_region(Some(&[Bounds::new(point(gpui::px(x0 * scale), gpui::px(TOP * scale)), size(gpui::px(w * scale), gpui::px(h * scale)))]));
+            window.set_input_region(Some(&[Bounds::new(point(gpui::px(x0 * scale), gpui::px(top * scale)), size(gpui::px(w * scale), gpui::px(h * scale)))]));
         }
 
         // The visualiser runs only while the Media tab is shown.
@@ -556,7 +557,7 @@ impl Render for Card {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(shape::ROW))
+                    .rounded(crate::look::round(shape::ROW))
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(color::island_raised())))
                     .when(!on, |d| d.hover(|s| s.bg(rgba((color::island_raised() << 8) | 0x99))))
@@ -583,7 +584,7 @@ impl Render for Card {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(shape::ROW))
+                .rounded(crate::look::round(shape::ROW))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(color::island_raised())))
                 .active(|s| s.bg(rgb(color::island_pressed())))
@@ -627,20 +628,20 @@ impl Render for Card {
         let card = div()
             .id("island-card")
             .absolute()
-            .top(px(TOP))
+            .top(px(top))
             .left(px(x0))
             .w(px(w))
             .h(px(h))
             .opacity(open)
             .overflow_hidden()
-            .rounded(px(ROUND))
+            .rounded(crate::look::round(ROUND))
             .bg(rgb(color::island()))
             // Separates it from a black wallpaper.
             .when(dark, |d| d.border_1().border_color(rgba(0xffffff14)))
             .shadow(shadow)
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::on_island()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll_wheel(cx.listener(Self::scrolled))
             .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(color::island_raised())))
@@ -858,7 +859,7 @@ impl Card {
                 .items_center()
                 .justify_center()
                 .gap(px(6.))
-                .rounded(px(shape::MODULE))
+                .rounded(crate::look::round(shape::MODULE))
                 .border_1()
                 .border_dashed()
                 .border_color(rgb(color::island_track()))
@@ -870,9 +871,9 @@ impl Card {
         let tiles = kept.iter().enumerate().map(|(i, file)| {
             let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let thumb: AnyElement = if picture_like(file) {
-                div().size(px(48.)).rounded(px(shape::CONTROL)).overflow_hidden().child(img(file.clone()).size_full().rounded(px(shape::CONTROL)).object_fit(ObjectFit::Cover)).into_any_element()
+                div().size(px(48.)).rounded(crate::look::round(shape::CONTROL)).overflow_hidden().child(img(file.clone()).size_full().rounded(crate::look::round(shape::CONTROL)).object_fit(ObjectFit::Cover)).into_any_element()
             } else {
-                div().size(px(48.)).rounded(px(shape::CONTROL)).bg(rgb(color::island_raised())).flex().items_center().justify_center().child(glyph(if file.is_dir() { "folder" } else { "file" }, 22., color::on_island())).into_any_element()
+                div().size(px(48.)).rounded(crate::look::round(shape::CONTROL)).bg(rgb(color::island_raised())).flex().items_center().justify_center().child(glyph(if file.is_dir() { "folder" } else { "file" }, 22., color::on_island())).into_any_element()
             };
             let forget = file.clone();
             div()
@@ -886,7 +887,7 @@ impl Card {
                 .items_center()
                 .gap(px(6.))
                 .p(px(6.))
-                .rounded(px(12.))
+                .rounded(crate::look::round(12.))
                 .cursor_grab()
                 .hover(|s| s.bg(rgb(color::island_raised())))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -968,7 +969,7 @@ impl Card {
                         .flex_col()
                         .items_center()
                         .justify_center()
-                        .rounded(px(shape::CONTROL))
+                        .rounded(crate::look::round(shape::CONTROL))
                         .bg(rgb(color::island_raised()))
                         .hover(|s| s.bg(rgb(color::island_pressed())))
                         .active(|s| s.bg(rgb(color::island_track())))

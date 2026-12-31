@@ -1,0 +1,429 @@
+// namiOS's niri as a desktop's compositor: its window rules, animations and window keys, and
+// Settings' choices for it (displays, keyboard, pointer). The shell's keys come from the package that
+// is the shell, in /etc/niri/shell.kdl, and in Mac key mode /etc/niri/shell-mac.kdl; read after these,
+// so they win. Unstable: docs/guide/language.md.
+from nami import {
+	niri
+	namios-screens
+	namios-windows
+	namios-pointer
+}
+from nixpkgs import xwayland-satellite
+
+package namios-niri {
+	provides compositor {
+		session "niri"
+		unit "niri.service"
+	}
+	packages {
+		niri
+		xwayland-satellite
+		namios-screens
+		namios-windows
+		namios-pointer
+	}
+	files {
+		/etc/niri/config.kdl `
+			// namiOS: niri, from namios-niri; the shell's part is /etc/niri/shell.kdl.
+			// To change it, copy it to ~/.config/niri/config.kdl first.
+			input {
+			    focus-follows-mouse max-scroll-amount="0%"
+			}
+
+			layout {
+			    gaps 12
+			    center-focused-column "never"
+			    preset-column-widths {
+			        proportion 0.33333
+			        proportion 0.5
+			        proportion 0.66667
+			    }
+			    default-column-width { proportion 0.5; }
+			    // Shown between the login screen and the desktop's first frame (niri's default is grey).
+			    background-color "#000000"
+			    // These follow light, dark and the accent (desktop.kdl).
+			    focus-ring {
+			        width 2
+			        active-color "#8d95a5"
+			        inactive-color "#3f3f46"
+			    }
+			    border { off; }
+			    shadow { on; }
+			    insert-hint { color "#8d95a566"; }
+			}
+
+			// Open and close from nearly full size (niri's default grows from half).
+			animations {
+			    window-open {
+			        duration-ms 130
+			        curve "ease-out-expo"
+			        custom-shader r"
+			            vec4 open_color(vec3 coords_geo, vec3 size_geo) {
+			                float p = niri_clamped_progress;
+			                float scale = mix(0.95, 1.0, p);
+			                vec3 at = vec3((coords_geo.xy - vec2(0.5)) / scale + vec2(0.5), 1.0);
+			                if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) return vec4(0.0);
+			                return texture2D(niri_tex, (niri_geo_to_tex * at).st) * p;
+			            }
+			        "
+			    }
+			    window-close {
+			        duration-ms 110
+			        curve "ease-out-quad"
+			        custom-shader r"
+			            vec4 close_color(vec3 coords_geo, vec3 size_geo) {
+			                float p = niri_clamped_progress;
+			                float scale = mix(1.0, 0.96, p);
+			                vec3 at = vec3((coords_geo.xy - vec2(0.5)) / scale + vec2(0.5), 1.0);
+			                if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) return vec4(0.0);
+			                return texture2D(niri_tex, (niri_geo_to_tex * at).st) * (1.0 - p);
+			            }
+			        "
+			    }
+			}
+
+			prefer-no-csd
+			screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"
+			hotkey-overlay { skip-at-startup; }
+
+			// Lid closed with a second screen: niri moves windows there; namios-screens turns it on if
+			// it was off or mirrored, and restores the layout on open.
+			switch-events {
+			    lid-close { spawn "/etc/namios/screens" "lid"; }
+			    lid-open { spawn "/etc/namios/screens" "lid"; }
+			}
+
+			cursor {
+			    xcursor-theme "WhiteSur-cursors"
+			    xcursor-size 24
+			}
+
+			// Ring only, never filled: apps with corners rounder than 12 would show grey corners.
+			window-rule {
+			    geometry-corner-radius 12
+			    clip-to-geometry true
+			    draw-border-with-background false
+			}
+
+			window-rule {
+			    match app-id="^nami-gui$"
+			    open-floating true
+			    default-column-width { fixed 980; }
+			    // No height here: one given is used only for the first frame, then the window shrinks
+			    // from the bottom to the height Settings asks for.
+			    max-height 780
+			}
+
+			// Wide enough for the sidebar; narrower, Files overlays it on the folder.
+			window-rule {
+			    match app-id="^org\\.gnome\\.Nautilus$"
+			    default-column-width { fixed 960; }
+			    default-window-height { fixed 600; }
+			}
+
+			// File choosers open over the app that asked.
+			window-rule {
+			    match app-id="^org\\.gnome\\.Nautilus$" title="^(Choose|Open|Save|Select|Pick|Upload|Export|Import)"
+			    open-floating true
+			    default-column-width { fixed 860; }
+			    default-window-height { fixed 560; }
+			}
+			window-rule {
+			    match app-id="^(org\\.gnome\\.)?[Zz]enity$"
+			    open-floating true
+			}
+			window-rule {
+			    match app-id="^org\\.gnome\\.NautilusPreviewer$"
+			    open-floating true
+			}
+			window-rule {
+			    match app-id="^nami-whats-new$"
+			    open-floating true
+			    default-column-width { fixed 600; }
+			    default-window-height { fixed 620; }
+			}
+
+			// Hotkey overlay titles (Super+Shift+/).
+			binds {
+			    Mod+Shift+Space hotkey-overlay-title="Next keyboard layout" { switch-layout "next"; }
+			    Mod+Shift+T hotkey-overlay-title="Windows: Scrolling, Tiling or Floating" { spawn "/etc/namios/windows" "toggle"; }
+			    XF86Display allow-when-locked=true { spawn "/etc/namios/screens" "next"; }
+			    Super+Alt+L hotkey-overlay-title="Lock the screen" { spawn "/run/current-system/sw/bin/nami-desktop" "lock"; }
+
+			    // Apps
+			    Mod+T hotkey-overlay-title="Open a terminal" { spawn "ghostty"; }
+			    Mod+E hotkey-overlay-title="Open Files" { spawn "nautilus"; }
+
+			    // Windows
+			    Mod+O repeat=false hotkey-overlay-title="See all windows" { toggle-overview; }
+			    Mod+Alt+Left  hotkey-overlay-title="Window: the left half" { snap-window "left"; }
+			    Mod+Alt+Right hotkey-overlay-title="Window: the right half" { snap-window "right"; }
+			    Mod+Alt+Up    hotkey-overlay-title="Window: fill the screen, or back" { snap-window "fill"; }
+			    Mod+Alt+Down  hotkey-overlay-title="Window: back where it was" { snap-window "restore"; }
+			    Mod+Alt+8     hotkey-overlay-title="Zoom: on or off" { zoom-toggle; }
+			    Mod+Alt+Equal hotkey-overlay-title="Zoom in" { zoom-in; }
+			    Mod+Alt+Minus hotkey-overlay-title="Zoom out" { zoom-out; }
+			    Mod+Q hotkey-overlay-title="Close the window" { close-window; }
+			    Mod+Left  hotkey-overlay-title="Go to the window on the left" { focus-column-left; }
+			    Mod+Right hotkey-overlay-title="Go to the window on the right" { focus-column-right; }
+			    Mod+Up    { focus-window-up; }
+			    Mod+Down  { focus-window-down; }
+			    Mod+H     { focus-column-left; }
+			    Mod+L     { focus-column-right; }
+			    Mod+K     { focus-window-up; }
+			    Mod+J     { focus-window-down; }
+			    Mod+Ctrl+Left  hotkey-overlay-title="Move the window left" { move-column-left; }
+			    Mod+Ctrl+Right hotkey-overlay-title="Move the window right" { move-column-right; }
+			    Mod+Ctrl+Up    { move-window-up; }
+			    Mod+Ctrl+Down  { move-window-down; }
+			    Mod+Ctrl+H     { move-column-left; }
+			    Mod+Ctrl+L     { move-column-right; }
+			    Mod+Ctrl+K     { move-window-up; }
+			    Mod+Ctrl+J     { move-window-down; }
+			    Mod+Home { focus-column-first; }
+			    Mod+End  { focus-column-last; }
+			    Mod+Ctrl+Home { move-column-to-first; }
+			    Mod+Ctrl+End  { move-column-to-last; }
+			    Mod+Shift+Left  { focus-monitor-left; }
+			    Mod+Shift+Right { focus-monitor-right; }
+			    Mod+Shift+Ctrl+Left  { move-column-to-monitor-left; }
+			    Mod+Shift+Ctrl+Right { move-column-to-monitor-right; }
+
+			    // Workspaces stack vertically (side by side in Floating: namios-windows).
+			    Mod+Page_Down hotkey-overlay-title="Next workspace" { focus-workspace-down; }
+			    Mod+Page_Up   hotkey-overlay-title="Previous workspace" { focus-workspace-up; }
+			    Mod+U         { focus-workspace-down; }
+			    Mod+I         { focus-workspace-up; }
+			    Mod+Ctrl+Page_Down hotkey-overlay-title="Move the window to the next workspace" { move-column-to-workspace-down; }
+			    Mod+Ctrl+Page_Up   hotkey-overlay-title="Move the window to the previous workspace" { move-column-to-workspace-up; }
+			    Mod+Ctrl+U         { move-column-to-workspace-down; }
+			    Mod+Ctrl+I         { move-column-to-workspace-up; }
+			    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
+			    Mod+WheelScrollUp   cooldown-ms=150 { focus-workspace-up; }
+			    Mod+1 { focus-workspace 1; }
+			    Mod+2 { focus-workspace 2; }
+			    Mod+3 { focus-workspace 3; }
+			    Mod+4 { focus-workspace 4; }
+			    Mod+5 { focus-workspace 5; }
+			    Mod+6 { focus-workspace 6; }
+			    Mod+7 { focus-workspace 7; }
+			    Mod+8 { focus-workspace 8; }
+			    Mod+9 { focus-workspace 9; }
+			    Mod+Ctrl+1 { move-column-to-workspace 1; }
+			    Mod+Ctrl+2 { move-column-to-workspace 2; }
+			    Mod+Ctrl+3 { move-column-to-workspace 3; }
+			    Mod+Ctrl+4 { move-column-to-workspace 4; }
+			    Mod+Ctrl+5 { move-column-to-workspace 5; }
+			    Mod+Ctrl+6 { move-column-to-workspace 6; }
+			    Mod+Ctrl+7 { move-column-to-workspace 7; }
+			    Mod+Ctrl+8 { move-column-to-workspace 8; }
+			    Mod+Ctrl+9 { move-column-to-workspace 9; }
+
+			    // Columns
+			    Mod+BracketLeft  hotkey-overlay-title="Stack with the window on the left" { consume-or-expel-window-left; }
+			    Mod+BracketRight hotkey-overlay-title="Stack with the window on the right" { consume-or-expel-window-right; }
+			    Mod+R hotkey-overlay-title="Change the window's width" { switch-preset-column-width; }
+			    Mod+F hotkey-overlay-title="Make the window full width" { maximize-column; }
+			    Mod+Shift+F { fullscreen-window; }
+			    Mod+C { center-column; }
+			    Mod+W { toggle-column-tabbed-display; }
+			    Mod+G hotkey-overlay-title="This window: floating or not" { toggle-window-floating; }
+			    Mod+Shift+G hotkey-overlay-title="Between floating windows and the row" { switch-focus-between-floating-and-tiling; }
+			    Mod+Minus { set-column-width "-10%"; }
+			    Mod+Equal { set-column-width "+10%"; }
+			    Mod+Shift+Minus { set-window-height "-10%"; }
+			    Mod+Shift+Equal { set-window-height "+10%"; }
+
+			    // Screenshots: copied, saved in Pictures/Screenshots, previewed in a corner.
+			    // Super+Shift+3 screen, 4 area, 5 tools; R records.
+			    Print hotkey-overlay-title="Screenshot of selected area" { screenshot show-pointer=false; }
+			    Mod+Shift+3 hotkey-overlay-title="Screenshot of entire screen" { screenshot-screen show-pointer=false; }
+			    Mod+Shift+4 hotkey-overlay-title="Screenshot of selected area" { screenshot show-pointer=false; }
+			    Mod+Shift+W hotkey-overlay-title="Screenshot of window" { screenshot-window; }
+			    Mod+Shift+S { screenshot show-pointer=false; }
+			    Shift+Print { screenshot-screen show-pointer=false; }
+			    Ctrl+Print { screenshot-screen show-pointer=false; }
+			    Alt+Print { screenshot-window; }
+
+			    Mod+Comma hotkey-overlay-title="Settings" { spawn "/run/current-system/sw/bin/nami-desktop" "settings"; }
+			    Mod+B hotkey-overlay-title="Open the web browser" { spawn "/run/current-system/sw/bin/nami-desktop" "browser"; }
+
+			    Mod+Shift+E hotkey-overlay-title="Log out" { quit; }
+			    Mod+Shift+P { power-off-monitors; }
+			}
+
+			// The shell's keys, and what it needs of niri: from the package that provides it.
+			include optional=true "/etc/niri/shell.kdl"
+			// Dictation's, if it's installed (namios-dictation).
+			include optional=true "/etc/niri/dictation.kdl"
+
+			// Tiling or Floating, if picked (namios-windows).
+			include optional=true "~/.local/state/nami/windows.kdl"
+			// Written from `namios` in user.nami; includes keys-mac.kdl in Mac key mode.
+			include optional=true "~/.local/state/nami/desktop.kdl"
+			`
+		// Mac key mode: Super acts as Command. Super with a key niri doesn't bind reaches the app as
+		// Ctrl+key (nami's niri: desktop/niri/11); in terminals Super+C and V are Ctrl+Shift+C and V.
+		// Included in desktop.kdl after Tiling's or Floating's, so it overrides their binds.
+		/etc/namios/keys-mac.kdl `
+			mac-keys {
+			    // Terminals: Super+letter goes as Ctrl+Shift+letter.
+			    terminals "^(com\\.mitchellh\\.ghostty|org\\.gnome\\.Console|org\\.gnome\\.Ptyxis|org\\.gnome\\.Terminal|gnome-terminal-server|kitty|Alacritty|foot|footclient|org\\.wezfurlong\\.wezterm|org\\.kde\\.konsole|xterm|XTerm|UXTerm|URxvt|xfce4-terminal|Xfce4-terminal|com\\.gexperts\\.Tilix)$"
+			    // Line start and end, top and bottom (Shift selects), delete to line start.
+			    key "Super+Left" "Home"
+			    key "Super+Right" "End"
+			    key "Super+Up" "Ctrl+Home"
+			    key "Super+Down" "Ctrl+End"
+			    key "Super+BackSpace" "Shift+Home" "BackSpace"
+			    // Terminals: the shell's line keys; scroll to top and bottom.
+			    key "Super+BackSpace" "Ctrl+u" terminal=true
+			    key "Super+Up" "Shift+Home" terminal=true
+			    key "Super+Down" "Shift+End" terminal=true
+			    key "Super+BracketLeft" "Alt+Left"
+			    key "Super+BracketRight" "Alt+Right"
+			    // Alt word keys (nami's niri: desktop/niri/15): move and delete by word, Shift selects.
+			    // Alt with any other key is the app's; a terminal's Alt is its own.
+			    key "Alt+Left" "Ctrl+Left" terminal=false
+			    key "Alt+Right" "Ctrl+Right" terminal=false
+			    key "Alt+BackSpace" "Ctrl+BackSpace" terminal=false
+			    key "Alt+Delete" "Ctrl+Delete" terminal=false
+			    // Files: Trash (Super+BackSpace; with Alt, delete now), go to folder, up and down, properties,
+			    // Quick Look, hidden files, home, icons and list. Typing a name, Super+BackSpace still trashes.
+			    key "Super+BackSpace" "Delete" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+Alt+BackSpace" "Shift+Delete" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+Shift+G" "Ctrl+L" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+Up" "Alt+Up" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+Down" "Alt+Down" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+I" "Alt+Return" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+Y" "space" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+Shift+Period" "Ctrl+H" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+Shift+H" "Alt+Home" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+1" "Ctrl+2" app="^org\\.gnome\\.Nautilus$"
+			    key "Super+2" "Ctrl+1" app="^org\\.gnome\\.Nautilus$"
+			}
+			binds {
+			    Mod+Q hotkey-overlay-title="Quit the app" { spawn "/etc/namios/windows" "quit"; }
+			    Mod+H hotkey-overlay-title="Hide the app" { hide-app; }
+			    Mod+Alt+H hotkey-overlay-title="Hide the other apps" { hide-others; }
+			    Mod+M hotkey-overlay-title="Minimize" { minimize-window; }
+			    Mod+Ctrl+F hotkey-overlay-title="Full screen" { fullscreen-window; }
+			    Mod+Ctrl+Q hotkey-overlay-title="Lock the screen" { spawn "/run/current-system/sw/bin/nami-desktop" "lock"; }
+			    // Super+Shift+letter goes to the app too (reopen tab, redo).
+			    Mod+Alt+Shift+Q hotkey-overlay-title="Log out" { quit; }
+
+			    Mod+Alt+W hotkey-overlay-title="Windows: Scrolling, Tiling or Floating" { spawn "/etc/namios/windows" "toggle"; }
+			    Mod+Alt+T hotkey-overlay-title="Open a terminal" { spawn "ghostty"; }
+			    Mod+Alt+E hotkey-overlay-title="Open Files" { spawn "nautilus"; }
+			    Mod+Alt+F hotkey-overlay-title="Zoom the window, and back" { maximize-window-to-edges; }
+
+			    // Windows and workspaces: Super+Ctrl (Super+O goes to apps).
+			    Mod+Ctrl+O repeat=false hotkey-overlay-title="See all windows" { toggle-overview; }
+			    Mod+Ctrl+Left  hotkey-overlay-title="Go to the window on the left" { focus-column-left; }
+			    Mod+Ctrl+Right hotkey-overlay-title="Go to the window on the right" { focus-column-right; }
+			    Mod+Ctrl+Up    hotkey-overlay-title="Go to the window above" { focus-window-up; }
+			    Mod+Ctrl+Down  hotkey-overlay-title="Go to the window below" { focus-window-down; }
+			    Mod+Ctrl+Shift+Left  hotkey-overlay-title="Move the window left" { move-column-left; }
+			    Mod+Ctrl+Shift+Right hotkey-overlay-title="Move the window right" { move-column-right; }
+			    Mod+Ctrl+Shift+Up    hotkey-overlay-title="Move the window up" { move-window-up; }
+			    Mod+Ctrl+Shift+Down  hotkey-overlay-title="Move the window down" { move-window-down; }
+			    Mod+Ctrl+Minus hotkey-overlay-title="Narrower" { set-window-width "-10%"; }
+			    Mod+Ctrl+Equal hotkey-overlay-title="Wider" { set-window-width "+10%"; }
+			    Mod+Ctrl+Shift+Minus hotkey-overlay-title="Shorter" { set-window-height "-10%"; }
+			    Mod+Ctrl+Shift+Equal hotkey-overlay-title="Taller" { set-window-height "+10%"; }
+			    Mod+Ctrl+G hotkey-overlay-title="This window: floating or not" { toggle-window-floating; }
+			    Mod+Ctrl+R hotkey-overlay-title="Change the window's width" { switch-preset-column-width; }
+			    Mod+Ctrl+1 hotkey-overlay-title="Workspace 1, 2, 3…" { focus-workspace 1; }
+			    Mod+Ctrl+2 { focus-workspace 2; }
+			    Mod+Ctrl+3 { focus-workspace 3; }
+			    Mod+Ctrl+4 { focus-workspace 4; }
+			    Mod+Ctrl+5 { focus-workspace 5; }
+			    Mod+Ctrl+6 { focus-workspace 6; }
+			    Mod+Ctrl+7 { focus-workspace 7; }
+			    Mod+Ctrl+8 { focus-workspace 8; }
+			    Mod+Ctrl+9 { focus-workspace 9; }
+			    // Ctrl+Left and Right switch workspaces only in Floating (nami's niri: desktop/niri/27);
+			    // elsewhere they're the app's. Alt+Left and Right reach the app as Ctrl+Left and Right unbound.
+			    Ctrl+Left  hotkey-overlay-title="Workspace on the left" { focus-workspace-left; }
+			    Ctrl+Right hotkey-overlay-title="Workspace on the right" { focus-workspace-right; }
+
+			    Mod+Alt+Comma hotkey-overlay-title="Settings" { spawn "/run/current-system/sw/bin/nami-desktop" "settings"; }
+			    Mod+Alt+B hotkey-overlay-title="Open the web browser" { spawn "/run/current-system/sw/bin/nami-desktop" "browser"; }
+
+			    // Sent to the app as Ctrl+key: what namios-shell, Tiling and Floating bind.
+			    Mod+D { unbind; }
+			    Mod+V { unbind; }
+			    Mod+N { unbind; }
+			    Mod+Shift+N { unbind; }
+			    Mod+Comma { unbind; }
+			    Mod+Period { unbind; }
+			    Mod+A { unbind; }
+			    Mod+Shift+C { unbind; }
+			    Mod+Shift+M { unbind; }
+			    Mod+Shift+A { unbind; }
+			    Mod+P { unbind; }
+			    Mod+Shift+T { unbind; }
+			    Mod+T { unbind; }
+			    Mod+E { unbind; }
+			    Mod+B { unbind; }
+			    Mod+O { unbind; }
+			    Mod+Left { unbind; }
+			    Mod+Right { unbind; }
+			    Mod+Up { unbind; }
+			    Mod+Down { unbind; }
+			    Mod+L { unbind; }
+			    Mod+K { unbind; }
+			    Mod+J { unbind; }
+			    Mod+Ctrl+H { unbind; }
+			    Mod+Ctrl+L { unbind; }
+			    Mod+Ctrl+K { unbind; }
+			    Mod+Ctrl+J { unbind; }
+			    Mod+Home { unbind; }
+			    Mod+End { unbind; }
+			    Mod+Shift+Left { unbind; }
+			    Mod+Shift+Right { unbind; }
+			    Mod+Shift+Up { unbind; }
+			    Mod+Shift+Down { unbind; }
+			    Mod+Shift+H { unbind; }
+			    Mod+Shift+L { unbind; }
+			    Mod+Shift+K { unbind; }
+			    Mod+Shift+J { unbind; }
+			    Mod+U { unbind; }
+			    Mod+I { unbind; }
+			    Mod+Ctrl+U { unbind; }
+			    Mod+Ctrl+I { unbind; }
+			    Mod+1 { unbind; }
+			    Mod+2 { unbind; }
+			    Mod+3 { unbind; }
+			    Mod+4 { unbind; }
+			    Mod+5 { unbind; }
+			    Mod+6 { unbind; }
+			    Mod+7 { unbind; }
+			    Mod+8 { unbind; }
+			    Mod+9 { unbind; }
+			    Mod+BracketLeft { unbind; }
+			    Mod+BracketRight { unbind; }
+			    Mod+R { unbind; }
+			    Mod+F { unbind; }
+			    Mod+Shift+F { unbind; }
+			    Mod+C { unbind; }
+			    Mod+W { unbind; }
+			    Mod+G { unbind; }
+			    Mod+Shift+G { unbind; }
+			    Mod+Minus { unbind; }
+			    Mod+Equal { unbind; }
+			    Mod+Shift+Minus { unbind; }
+			    Mod+Shift+Equal { unbind; }
+			    Mod+Shift+W { unbind; }
+			    Mod+Shift+R { unbind; }
+			    Mod+Shift+S { unbind; }
+			    Mod+S { unbind; }
+			    Mod+Shift+O { unbind; }
+			    Mod+Shift+E { unbind; }
+			    Mod+Shift+P { unbind; }
+			}
+			// The shell's own keys in this mode.
+			include optional=true "/etc/niri/shell-mac.kdl"
+			include optional=true "/etc/niri/dictation-mac.kdl"
+			`
+	}
+}

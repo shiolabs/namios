@@ -1,0 +1,8 @@
+// The time, the workspaces and what is in use, at the left in place of the bar.
+package side-rail {
+	files {
+		~/.local/share/nami/components/side-rail {
+			source ./component
+		}
+	}
+}

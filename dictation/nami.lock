@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "system": "x86_64-linux",
+  "by-import": true,
+  "catalog": {
+    "channel": "nixos-unstable",
+    "release": "c4761e97a7a1",
+    "sha256": "08f1b6fbebbdfeb096b711fc74a97922c0d13f5c92e7e6455f258518b2e260bd"
+  },
+  "packages": {
+    "cmake": {
+      "name": "cmake-4.5.1",
+      "paths": [
+        "/nix/store/qx62rvc5zdmfg4dq0a9rxgmj493rh688-cmake-4.5.1"
+      ]
+    },
+    "gcc": {
+      "name": "gcc-wrapper-16.2.0",
+      "paths": [
+        "/nix/store/xpr2di452kmp3a60inpzr51drpfd9gxw-gcc-wrapper-16.2.0"
+      ]
+    },
+    "ninja": {
+      "name": "ninja-1.13.2",
+      "paths": [
+        "/nix/store/13dpfmrvdszfrfkb0piiqwngf66wgba3-ninja-1.13.2"
+      ]
+    },
+    "wayland": {
+      "name": "wayland-1.26.0",
+      "paths": [
+        "/nix/store/p3harsc1m037hbvvf37aqmlcm0mvjv25-wayland-1.26.0"
+      ]
+    },
+    "wayland-scanner": {
+      "name": "wayland-scanner-1.26.0",
+      "paths": [
+        "/nix/store/3nscy767cv629acdpw2q2ahr6sg1kbmx-wayland-scanner-1.26.0-bin"
+      ]
+    }
+  }
+}

@@ -20,6 +20,10 @@ use crate::motion::{self, Sprung};
 pub const WIDTH: f32 = 760.;
 pub const HEIGHT: f32 = 120.;
 pub const BAR: f32 = crate::bar::HEIGHT;
+/// Where the bar is in the window: the peek popover is on its other side.
+pub fn top() -> f32 {
+    if crate::bar::at_bottom() { HEIGHT - BAR } else { 0. }
+}
 pub const PAD: f32 = 10.;
 const REST_PAD: f32 = 8.;
 const GAP: f32 = 10.;
@@ -78,7 +82,7 @@ pub fn open(display: &dyn PlatformDisplay, cx: &mut App) -> Option<WindowHandle<
         kind: WindowKind::LayerShell(LayerShellOptions {
             namespace: "nami-desktop:island-top".into(),
             layer: Layer::Top,
-            anchor: Anchor::TOP,
+            anchor: if crate::bar::at_bottom() { Anchor::BOTTOM } else { Anchor::TOP },
             // -1: ignore the bar's exclusive zone and sit over it.
             exclusive_zone: Some(gpui::px(-1.)),
             keyboard_interactivity: KeyboardInteractivity::None,
@@ -349,11 +353,12 @@ impl Render for Compact {
         let x0 = (WIDTH - w) / 2.;
 
         let bubble_size = BUBBLE * self.bubble.now.clamp(0., 1.);
-        let region = [x0, 0., w + if bubble_size > 1. { 6. + bubble_size } else { 0. }, BAR];
+        let (low, top) = (crate::bar::at_bottom(), top());
+        let region = [x0, top, w + if bubble_size > 1. { 6. + bubble_size } else { 0. }, BAR];
         if self.region.is_none_or(|was| was.iter().zip(region).any(|(a, b)| (a - b).abs() > 0.5)) {
             self.region = Some(region);
             let b = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(gpui::px(x * scale), gpui::px(y * scale)), size(gpui::px(w * scale), gpui::px(h * scale)));
-            window.set_input_region(Some(&[b(x0, 0., w, BAR), b(x0 + w + 6., (BAR - BUBBLE) / 2., bubble_size, bubble_size)]));
+            window.set_input_region(Some(&[b(x0, top, w, BAR), b(x0 + w + 6., top + (BAR - BUBBLE) / 2., bubble_size, bubble_size)]));
         }
 
         // Each part in a full-width box so the island doesn't squeeze it.
@@ -397,7 +402,7 @@ impl Render for Compact {
         let peek = parts.peek.filter(|_| peeking && peek_in > 0.01).map(|el| {
             div()
                 .absolute()
-                .top(px(BAR + 4. - rise * (1. - peek_in)))
+                .top(px(if low { top - 32. + rise * (1. - peek_in) } else { BAR + 4. - rise * (1. - peek_in) }))
                 .left_0()
                 .w(px(WIDTH))
                 .flex()
@@ -409,12 +414,12 @@ impl Render for Compact {
                         .px(px(12.))
                         .flex()
                         .items_center()
-                        .rounded(px(crate::look::shape::ROW))
+                        .rounded(crate::look::round(crate::look::shape::ROW))
                         .border_1()
                         .border_color(rgb(color::line()))
                         .bg(rgb(color::panel()))
                         .shadow(crate::look::lifted_shadow())
-                        .font_family("Geist")
+                        .font_family(crate::look::font())
                         .child(el),
                 )
         });
@@ -430,7 +435,7 @@ impl Render for Compact {
         let body = div()
             .id("island")
             .absolute()
-            .top_0()
+            .top(px(top))
             .left(px(x0))
             .w(px(w))
             .h(px(BAR))
@@ -440,8 +445,8 @@ impl Render for Compact {
             .aria_label(faces::said_of(&face))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
-            .when(lit, |d| d.child(div().absolute().top(px((BAR - 24.) / 2.)).left_0().w_full().h(px(24.)).rounded(px(crate::look::shape::ROW)).bg(crate::bar::lit())))
+            .font_family(crate::look::font())
+            .when(lit, |d| d.child(div().absolute().top(px((BAR - 24.) / 2.)).left_0().w_full().h(px(24.)).rounded(crate::look::round(crate::look::shape::ROW)).bg(crate::bar::lit())))
             .child(div().absolute().top_0().left(px(aside)).w(px(w)).h(px(BAR)).children(layers))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if this.hovered != *hovered {
@@ -468,7 +473,7 @@ impl Render for Compact {
             div()
                 .id("island-bubble")
                 .absolute()
-                .top(px((BAR - bubble_size) / 2.))
+                .top(px(top + (BAR - bubble_size) / 2.))
                 .left(px(x0 + w + 6.))
                 .size(px(bubble_size))
                 .flex()

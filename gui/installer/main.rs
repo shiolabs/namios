@@ -537,7 +537,7 @@ impl Stick {
             Some(Ok(r)) => body = body.child(muted(format!("Download size: {}. You need a USB drive of {} or more. All data on it will be erased.", gb(r.size), whole_gb(r.size)))),
         }
         if self.disks.is_empty() {
-            body = body.child(div().p(px(16.)).rounded(px(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::line())).bg(rgb(color::panel())).text_size(px(text::BODY)).text_color(rgb(color::muted())).child("Plug in a USB drive."));
+            body = body.child(div().p(px(16.)).rounded(crate::look::round(crate::look::shape::CONTROL)).border_1().border_color(rgb(color::line())).bg(rgb(color::panel())).text_size(px(text::BODY)).text_color(rgb(color::muted())).child("Plug in a USB drive."));
         }
         let least = least(&self.release);
         for (i, d) in self.disks.iter().enumerate() {
@@ -549,7 +549,7 @@ impl Stick {
             body = body.child(if fits { card.stop(cx).on_click(cx.listener(move |s, _, _, cx| { s.picked = Some(path.clone()); cx.notify(); })) } else { card.opacity(0.5) });
         }
         if let State::Failed(e) = &self.state {
-            body = body.child(div().p(px(12.)).rounded(px(crate::look::shape::CONTROL)).bg(rgb(color::bad_soft())).text_color(rgb(color::bad())).text_size(px(text::CALLOUT)).child(e.clone()));
+            body = body.child(div().p(px(12.)).rounded(crate::look::round(crate::look::shape::CONTROL)).bg(rgb(color::bad_soft())).text_color(rgb(color::bad())).text_size(px(text::CALLOUT)).child(e.clone()));
         }
         let ready = matches!(self.release, Some(Ok(_))) && self.picked.is_some();
         let label = if matches!(self.state, State::Failed(_)) { "Try Again" } else { "Make USB Drive" };
@@ -603,7 +603,7 @@ impl Render for Stick {
             .track_focus(&self.focus)
             .bg(rgb(color::ground()))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .p(px(28.))
             .flex()
             .flex_col()

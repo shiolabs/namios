@@ -1,81 +1,14 @@
 // Run by tests/usb.sh and tests/vm-quick.sh tests/namios.
-test "niri's config from namios-shell is valid" {
-	command "niri validate -c /etc/niri/config.kdl 2>&1"
-	expect "valid"
-}
-
 // In the newest system: what starts next, even before the restart after an update.
 test "the lock screen and what it needs are there (nami-desktop's own: no Quickshell)" {
 	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); for p in nami-desktop swayidle wlsunset cliphist; do [ -e "$n/sw/bin/$p" ] || exit 1; done; [ -e "$n/etc/pam.d/namios-lock" ] && [ ! -e "$n/sw/bin/quickshell" ] && [ ! -e "$n/etc/namios/lock" ] && [ ! -e "$n/copy/namios/lock" ] && echo there )`
 	expect "^there"
 }
 
-test "nami's fonts: Geist and Geist Mono" {
-	command "fc-list : family | grep -cE '^Geist( Mono)?(,|$)' | sed 's/^/N=/'"
-	expect "N=[1-9]"
-}
-
-test "the dark theme to start with, the icons and the cursor" {
-	command "dconf read /org/gnome/desktop/interface/gtk-theme; dconf read /org/gnome/desktop/interface/icon-theme; ls -d /run/current-system/sw/share/icons/WhiteSur-cursors/cursors/wait /run/current-system/sw/share/themes/adw-gtk3 2>&1"
-	expect "^'adw-gtk3-dark'"
-}
-
-test "in the desktop: the pointer is WhiteSur's in GTK, niri and what niri starts (X11's and Qt's apps read that), its busy ones too, drawn at every size Settings has (24, 32, 48, 64) and twice those" {
-	command `t=/run/current-system/sw/share/icons/WhiteSur-cursors/cursors; n=$(od -An -tu4 -j12 -N4 $t/left_ptr); echo "gtk=$(gsettings get org.gnome.desktop.interface cursor-theme) niri=$(tr '\0' '\n' < /proc/$(pgrep -u "$USER" -xo niri)/environ | sed -n 's/^XCURSOR_THEME=//p')/$(tr '\0' '\n' < /proc/$(pgrep -u "$USER" -xo niri)/environ | sed -n 's/^XCURSOR_SIZE=//p') busy=$(ls $t/watch $t/progress $t/left_ptr 2>/dev/null | wc -l) sizes=$(od -An -tu4 -j16 -N$((n * 12)) $t/left_ptr | tr -s ' ' '\n' | sed '/^$/d' | awk 'NR % 3 == 2' | sort -nu | tr '\n' ' ')"`
-	expect "^gtk='WhiteSur-cursors' niri=WhiteSur-cursors/24 busy=3 sizes=24 30 32 36 48 64 72 96 128 $"
-}
-
-test "the icons: nami's own for its apps, folders and files (in slate), GNOME's for the rest" {
-	command `i=/run/current-system/sw/share/icons/nami/scalable; echo "$(dconf read /org/gnome/desktop/interface/icon-theme) $(grep -c 45577a $i/places/folder.svg) $(ls $i/apps/org.gnome.Nautilus.svg $i/apps/nami-go-back.svg $i/mimetypes/text-x-generic.svg $i/mimetypes/text-x-python.svg | wc -l)"`
-	expect "^'nami' [1-9] 4$"
-}
-
-// A missing icon is drawn as the name's first letter.
-test "namiOS's own apps in the launcher each have an icon that's there" {
-	command `m=; for f in /etc/nami-os/share/applications/*.desktop; do grep -q '^NoDisplay=true' "$f" && continue; i=$(sed -n 's/^Icon=//p' "$f" | head -1); [ -n "$i" ] || continue; case $i in /*) [ -s "$i" ] && continue ;; *) for d in /etc/nami-os/share /run/current-system/sw/share; do ls $d/icons/*/*/*/"$i".* $d/pixmaps/"$i".* 2>/dev/null; done | grep -q . && continue ;; esac; m="$m $i"; done; echo "missing=$m"`
-	expect "^missing=$"
-}
-
-test "in the desktop: niri started, with its config" {
-	command `pgrep -u "$USER" -x niri >/dev/null && NIRI_SOCKET=$(ls /run/user/$(id -u)/niri.*.sock | head -1) niri msg outputs`
-	expect "Output"
-}
-
-test "Ghostty is the terminal ($TERMINAL, xdg-terminal-exec's list)" {
-	command `echo "TERMINAL=$TERMINAL"; cat /etc/xdg/xdg-terminals.list; command -v ghostty xdg-terminal-exec`
-	expect "TERMINAL=ghostty"
-}
-
 // The first login may have been an earlier one, like right after setup.
 test "in the desktop: the welcome opened once, at the first login" {
 	command "for i in $(seq 30); do [ -e ~/.local/state/nami/welcomed ] && break; sleep 2; done; ls ~/.local/state/nami/welcomed"
 	expect "/welcomed$"
-}
-
-// In the newest system: what starts next, even before the restart after an update.
-test "namiOS's own niri runs, not the catalog's" {
-	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); readlink -f "$n/sw/bin/niri" | grep -q "niri-26.04-nami" && echo there )`
-	expect "^there"
-}
-
-test "in the desktop: libadwaita's apps have nami's colours" {
-	command "grep -c namios/gtk-colors.css ~/.config/gtk-4.0/gtk.css"
-	expect "^1$"
-}
-
-test "in the desktop: GTK3's apps have the theme's colours, in light's theme and dark's, for open apps to change cleanly" {
-	command `( t=~/.local/share/themes; l=$(sed -n 's/^@define-color window_bg_color \(.*\);/\1/p' $t/adw-gtk3/gtk-3.0/gtk.css); d=$(sed -n 's/^@define-color window_bg_color \(.*\);/\1/p' $t/adw-gtk3-dark/gtk-3.0/gtk.css); grep -q '@import url("file:///.*/themes/adw-gtk3-dark/gtk-3.0/gtk.css")' $t/adw-gtk3-dark/gtk-3.0/gtk.css && i=imports; [ -n "$l" ] && [ -n "$d" ] && [ "$l" != "$d" ] && c=two; echo "$(grep -c nami-theme.css ~/.config/gtk-3.0/gtk.css) $i $c" )`
-	expect "^1 imports two$"
-}
-
-test "Geist is the font when none is named" {
-	command `echo "$(fc-match -f '%{family}' sans-serif) / $(fc-match -f '%{family}' monospace)"`
-	expect "^Geist.* / Geist Mono"
-}
-
-test "in the desktop: the portal answers light or dark, with no GNOME Shell" {
-	command "busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme"
-	expect "^v u [01]"
 }
 
 test "in the desktop: namiOS's own bar is on each screen, and takes the room at the top" {
@@ -121,11 +54,6 @@ test "in the desktop: what's copied can be got back" {
 test "in the desktop: polkit asks here" {
 	command "journalctl --user -b --no-pager 2>/dev/null | grep -c 'no polkit' | sed 's/^/refused=/'"
 	expect "^refused=0$"
-}
-
-test "joining a Wi-Fi network takes no admin's password" {
-	command `grep -c 'isInGroup("networkmanager") && action.id == "org.freedesktop.NetworkManager.settings.modify.system"' /etc/static/polkit-1/rules.d/20-desktop.rules | sed 's/^/rule=/'`
-	expect "^rule=1$"
 }
 
 test "the shell before nami-desktop is gone" {

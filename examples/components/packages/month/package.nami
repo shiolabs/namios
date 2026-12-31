@@ -1,0 +1,8 @@
+// The menu bar's calendar with the day's events beside the month.
+package month {
+	files {
+		~/.local/share/nami/components/month {
+			source ./component
+		}
+	}
+}

@@ -1,0 +1,10 @@
+// Emoji and symbols by name in Search: a component (share/namios/components/emoji). Its list is
+// Unicode's, which the emoji picker has too. Everything is on the computer.
+package namios-emoji {
+	version 1.0.0
+	source ./component
+	install `
+		mkdir -p $out/share/namios/components
+		cp -r . $out/share/namios/components/emoji
+		`
+}

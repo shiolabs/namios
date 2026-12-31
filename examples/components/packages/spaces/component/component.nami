@@ -1,0 +1,112 @@
+from std import {
+	list
+	logic
+}
+from desktop import {
+	windows
+	workspaces
+}
+from ui import {
+	input
+	motion
+	shape
+}
+
+component "Spaces" {
+	about "A map of the workspaces at the top edge, with their windows live. Drag a window to another one."
+	places {
+		screen
+	}
+	state {
+		open false
+	}
+	data {
+		every_window windows.previews
+		spaces workspaces.all
+	}
+	screen {
+		at top
+		layer top
+		shape.box {
+			align center
+			about "Workspaces"
+			input.hover {
+				set open input.on
+			}
+			shape.box {
+				width 320
+				height 6
+			}
+			if open {
+				shape.box {
+					direction row
+					gap 12
+					padding 14
+					radius 26
+					fill surface
+					shadow deep
+					motion.enter down
+					motion.leave up
+					for s in spaces {
+						data {
+							its list.where every_window workspace s.id
+							many list.count its
+							alone logic.equal many 1
+						}
+						shape.box {
+							width 236
+							height 156
+							padding 10
+							gap 8
+							radius 16
+							about "Workspace {s.number}"
+							fill soft
+							if s.shown {
+								border accent
+							}
+							shape.box {
+								direction row
+								wrap true
+								gap 8
+								for w in its {
+									shape.box {
+										about w.title
+										if alone {
+											shape.image w.picture {
+												width 214
+												height 136
+												radius 10
+												about w.title
+											}
+										}
+										else {
+											shape.image w.picture {
+												width 102
+												height 64
+												radius 8
+												about w.title
+											}
+										}
+										click {
+											windows.focus w.id
+											set open false
+										}
+										input.carry w.id
+										motion.change smooth
+										motion.enter scale
+									}
+								}
+							}
+							click {
+								workspaces.show s.id
+							}
+							input.drop {
+								windows.move input.item s.id
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

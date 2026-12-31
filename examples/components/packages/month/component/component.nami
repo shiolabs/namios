@@ -1,0 +1,173 @@
+from ui import {
+	motion
+	shape
+}
+from desktop import calendar
+
+part turn name icon press {
+	shape.box {
+		width 30
+		height 30
+		radius 15
+		align center
+		justify center
+		about name
+		press-fill soft
+		shape.icon icon {
+			size 14
+		}
+		click {
+			press
+		}
+	}
+}
+
+part date day strength {
+	shape.text "{day}" {
+		size 13
+		opacity strength
+	}
+}
+
+component "Month" {
+	about "The month, with the picked day's events beside it."
+	places {
+		screen
+	}
+	data {
+		month calendar.month
+		weekdays calendar.weekdays
+		days calendar.days
+		events calendar.events
+	}
+	screen {
+		at top
+		y 8
+		replaces calendar
+		shape.box {
+			direction row
+			align start
+			radius 24
+			fill surface
+			shadow deep
+			motion.enter down
+			shape.box {
+				width 292
+				padding 20
+				gap 10
+				shape.box {
+					direction row
+					align center
+					justify between
+					shape.text month {
+						size 17
+						weight semibold
+					}
+					shape.box {
+						direction row
+						turn "Previous Month" "chevron-left" {
+							calendar.move -1
+						}
+						turn "Next Month" "chevron-right" {
+							calendar.move 1
+						}
+					}
+				}
+				shape.box {
+					direction row
+					for w in weekdays {
+						shape.box {
+							width 36
+							align center
+							shape.text w {
+								size 11
+								color muted
+							}
+						}
+					}
+				}
+				shape.box {
+					direction row
+					wrap true
+					for d in days {
+						shape.box {
+							width 36
+							height 36
+							radius 18
+							align center
+							justify center
+							about "{d.day}, {d.events} events"
+							press-fill soft
+							if d.today {
+								shape.box {
+									width 30
+									height 30
+									radius 15
+									align center
+									justify center
+									fill accent
+									shape.text "{d.day}" {
+										size 13
+										weight semibold
+										color on-accent
+									}
+								}
+							}
+							else {
+								if d.picked {
+									shape.box {
+										width 30
+										height 30
+										radius 15
+										align center
+										justify center
+										fill soft
+										date d.day 1
+									}
+								}
+								else {
+									if d.inside {
+										date d.day 1
+									}
+									else {
+										date d.day 0.35
+									}
+								}
+							}
+							click {
+								calendar.pick d.id
+							}
+						}
+					}
+				}
+			}
+			shape.box {
+				width 220
+				padding 24
+				gap 14
+				for e in events {
+					shape.box {
+						gap 2
+						shape.text e.time {
+							size 11
+							color muted
+						}
+						shape.text e.title {
+							size 13
+							weight semibold
+							max-width 180
+						}
+						if e.place {
+							shape.text e.place {
+								size 11
+								color muted
+								max-width 180
+							}
+						}
+					}
+					empty "No events"
+				}
+			}
+		}
+	}
+}

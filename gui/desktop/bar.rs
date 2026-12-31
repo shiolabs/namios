@@ -25,6 +25,27 @@ use crate::system::{self, Online};
 
 pub const HEIGHT: f32 = 30.;
 
+static BOTTOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The edge it's at (`position`): what opens from it opens away from that edge.
+pub fn at_bottom() -> bool {
+    BOTTOM.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether it was at the other.
+pub fn put_at_bottom(bottom: bool) -> bool {
+    BOTTOM.swap(bottom, std::sync::atomic::Ordering::Relaxed) != bottom
+}
+
+/// What it takes of the top of the screen.
+pub fn top_room() -> f32 {
+    if at_bottom() { 0. } else { HEIGHT }
+}
+
+pub fn anchor() -> Anchor {
+    Anchor::LEFT | Anchor::RIGHT | if at_bottom() { Anchor::BOTTOM } else { Anchor::TOP }
+}
+
 pub struct Bar {
     state: Entity<State>,
     output: String,
@@ -61,7 +82,7 @@ pub fn open(state: Entity<State>, display: &dyn PlatformDisplay, cx: &mut App) -
         kind: WindowKind::LayerShell(LayerShellOptions {
             namespace: "nami-desktop:bar".into(),
             layer: Layer::Top,
-            anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            anchor: anchor(),
             exclusive_zone: Some(px(HEIGHT)),
             keyboard_interactivity: KeyboardInteractivity::None,
             ..Default::default()
@@ -351,7 +372,7 @@ fn press(id: &'static str) -> gpui::Stateful<gpui::Div> {
         .flex_none()
         .items_center()
         .gap(px(6.))
-        .rounded(px(crate::look::shape::ROW))
+        .rounded(crate::look::round(crate::look::shape::ROW))
         .cursor_pointer()
         .press_row()
         .relative()
@@ -388,29 +409,21 @@ fn note_name(name: &str, bounds: Bounds<gpui::Pixels>) {
     *last = said;
 }
 
-fn meter<E: IntoElement>(which: crate::meters::Meter, icon: &'static str, percent: u32, keyed: &impl Fn(&'static str, std::rc::Rc<dyn Fn(f32, &mut App)>) -> E) -> gpui::Stateful<gpui::Div> {
-    let (id, name) = match which {
-        crate::meters::Meter::Processor => ("processor", "Processor"),
-        crate::meters::Meter::Memory => ("memory", "Memory"),
-    };
-    let pressed = move |e: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App| crate::meters::toggle(which, Some(f32::from(e.position.x)), true, cx);
-    press(id)
-        .child(keyed(id, std::rc::Rc::new(move |x: f32, cx: &mut App| crate::meters::toggle(which, Some(x), false, cx))))
-        .role(gpui::Role::Button)
-        .aria_label(crate::meters::said(which, percent))
-        .tip(name)
-        .on_mouse_down(MouseButton::Left, pressed)
-        .on_mouse_down(MouseButton::Right, pressed)
-        .child(glyph(icon, 15., color::text()))
-        .child(format!("{percent}%"))
+fn under(position: gpui::Point<gpui::Pixels>) -> Bounds<gpui::Pixels> {
+    beside(position.x, 0.)
 }
 
-fn under(position: gpui::Point<gpui::Pixels>) -> Bounds<gpui::Pixels> {
-    Bounds::new(gpui::point(position.x, px(HEIGHT - 4.)), size(px(1.), px(1.)))
+/// What a menu of something in the bar is opened from, with `side`. `top`: the bar's, in its window.
+pub fn beside(x: gpui::Pixels, top: f32) -> Bounds<gpui::Pixels> {
+    Bounds::new(gpui::point(x, px(top + if at_bottom() { 7. } else { HEIGHT - 4. })), size(px(1.), px(1.)))
+}
+
+pub fn side() -> menu::Place {
+    if at_bottom() { menu::Place::Above } else { menu::Place::Below }
 }
 
 /// Its code if picked in Settings, else niri's name.
-fn layout_name(picked: &[String], names: &[String], now: usize) -> String {
+pub fn layout_name(picked: &[String], names: &[String], now: usize) -> String {
     match picked.get(now).filter(|_| picked.len() == names.len()) {
         Some(code) => code.split('(').next().unwrap_or(code).to_uppercase(),
         None => names.get(now).map_or(String::new(), |n| n.chars().take(2).collect::<String>().to_uppercase()),
@@ -442,7 +455,8 @@ impl Render for Bar {
         self.screen = crate::screen::now(f32::from(surface.viewport_size().width), display, self.screen);
         crate::bar_keys::start(&self.output);
         let out = self.output.clone();
-        let keyed = move |name: &'static str, press: std::rc::Rc<dyn Fn(f32, &mut App)>| crate::bar_keys::mark(out.clone(), name, press);
+        let mark_key = move |name: gpui::SharedString, press: std::rc::Rc<dyn Fn(f32, &mut App)>| crate::bar_keys::mark(out.clone(), name, press);
+        let keyed = |name: &'static str, press| mark_key(name.into(), press);
         let shown = cx.global::<crate::settings::Now>().0.read(cx).bar.clone();
         // Record the screen size so window checks use niri's geometry.
         if !self.output.is_empty() {
@@ -456,7 +470,7 @@ impl Render for Bar {
         let wall = crate::wallpaper::under_bar_now();
         let right_has_words = {
             let state = self.state.read(cx);
-            (shown.battery_percent && state.battery.is_some()) || state.layouts.len() > 1 || shown.processor || shown.memory || state.capture.any() || !cx.global::<crate::extras::Shared>().0.read(cx).bar.is_empty()
+            shown.side_of("app") == 2 || (shown.battery_percent && state.battery.is_some()) || state.capture.any() || !cx.global::<crate::extras::Shared>().0.read(cx).bar.is_empty()
         };
         let spans = self.spans.get();
         let on_wall = |i: usize| crate::wallpaper::under_span(&wall, spans[i].0, spans[i].1);
@@ -502,11 +516,8 @@ impl Render for Bar {
         };
         let (place_in, width) = (self.places.clone(), self.screen.0);
         let place = |key: &str| placed(place_in.clone(), key.to_string(), width);
-        let left_part = drawing(part(0));
-        let text = color::text();
-
         // Captured now, as the pill animates.
-        let (faint, fill) = inked(ink("workspaces", 0, 3.), || (color::faint(), color::fill()));
+        let (faint, fill) = inked(ink("workspaces", shown.side_of("workspaces"), 3.), || (color::faint(), color::fill()));
         let workspaces: Vec<_> = state.workspaces.iter().filter(|w| self.output.is_empty() || w.output == self.output).map(|w| {
             let id = w.id;
             div()
@@ -524,7 +535,7 @@ impl Render for Bar {
                 .child(
                     div()
                         .h(px(10.))
-                        .rounded(px(crate::look::shape::SMALL))
+                        .rounded(crate::look::round(crate::look::shape::SMALL))
                         .with_spring("pill", crate::motion::spring(crate::motion::WORKSPACE).to(if w.active { 1f32 } else { 0f32 }), move |el, t| {
                             el.w(px(18. + 10. * t)).bg(crate::motion::mix(faint, fill, t))
                         }),
@@ -557,7 +568,7 @@ impl Render for Bar {
                 .items_center()
                 .gap(px(4.))
                 .pl(px(4.))
-                .child(inked(ink("app-name", 0, 4.5), || {
+                .child(inked(ink("app-name", shown.side_of("app"), 4.5), || {
                     press("app-name")
                         .relative()
                         .text_color(rgb(color::text()))
@@ -587,7 +598,7 @@ impl Render for Bar {
                                     note_name(&said, bounds);
                                 },
                                 |_, _, window, _| {
-                                    let below = |at: gpui::Point<gpui::Pixels>| gpui::point(at.x, at.y - px(HEIGHT));
+                                    let below = |at: gpui::Point<gpui::Pixels>| gpui::point(at.x, at.y - px(top_room()));
                                     window.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, _, cx| {
                                         if phase == gpui::DispatchPhase::Bubble {
                                             crate::app_menu::dragged(below(e.position), cx);
@@ -606,23 +617,17 @@ impl Render for Bar {
                             .size_full(),
                         )
                 }))
-                .when_some(title, |d, title| d.child(inked(ink("title", 0, 4.5), || div().relative().min_w_0().pl(px(4.)).text_color(rgb(color::muted())).child(crate::tip::cut(title)).child(place("title")))))
-                .child(measured(self.spans.clone(), 0, true, self.screen.0))
+                .when_some(title, |d, title| d.child(inked(ink("title", shown.side_of("app"), 4.5), || div().relative().min_w_0().pl(px(4.)).text_color(rgb(color::muted())).child(crate::tip::cut(title)).child(place("title")))))
         };
-        let mark = inked(ink("mark", 0, 3.), || press("mark").child(place("mark")).child(keyed("mark", std::rc::Rc::new(|_: f32, cx: &mut App| crate::all_apps::toggle(cx)))).role(gpui::Role::Button).aria_label("All Apps").tip_keys("All Apps", crate::app_menu::key_for_desktop("all-apps")).on_mouse_down(MouseButton::Left, |_, _, cx| crate::all_apps::toggle(cx)).on_mouse_down(MouseButton::Right, |_, _, cx| crate::all_apps::toggle(cx)).child(glyph("mark", 17., color::text())));
-        let left_text = text;
-        drop(left_part);
-        let right_part = drawing(part(2));
-        let text = color::text();
-
+        let mark = inked(ink("mark", shown.side_of("menu"), 3.), || press("mark").child(place("mark")).child(keyed("mark", std::rc::Rc::new(|_: f32, cx: &mut App| crate::all_apps::toggle(cx)))).role(gpui::Role::Button).aria_label("All Apps").tip_keys("All Apps", crate::app_menu::key_for_desktop("all-apps")).on_mouse_down(MouseButton::Left, |_, _, cx| crate::all_apps::toggle(cx)).on_mouse_down(MouseButton::Right, |_, _, cx| crate::all_apps::toggle(cx)).child(glyph("mark", 17., color::text())));
         let items = state.tray.iter().map(|item| {
             let key = format!("tray-{}", item.key);
-            let _ink = ink(&key, 2, 3.);
+            let _ink = ink(&key, shown.side_of("tray"), 3.);
             let left = item.clone();
             let right = item.clone();
             let open_menu = |item: &crate::tray_items::Item, position, window: &mut Window, cx: &mut App| {
                 let key = item.key.clone();
-                menu::open(window.window_handle(), under(position), menu::Place::Below, entries(&item.menu), std::rc::Rc::new(move |id, cx: &mut App| {
+                menu::open(window.window_handle(), under(position), side(), entries(&item.menu), std::rc::Rc::new(move |id, cx: &mut App| {
                     let _ = cx.global::<Asking>().0.send(Do::MenuClicked(key.clone(), id));
                 }), cx);
             };
@@ -633,7 +638,7 @@ impl Render for Bar {
                 .flex()
                 .flex_none()
                 .items_center()
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .cursor_pointer()
                 .press_row()
                 .hover(|s| s.bg(lit()))
@@ -664,7 +669,7 @@ impl Render for Bar {
         });
 
         let battery = state.battery.map(|b| {
-            let _ink = ink("battery", 2, if shown.battery_percent { 4.5 } else { 3. });
+            let _ink = ink("battery", shown.side_of("battery"), if shown.battery_percent { 4.5 } else { 3. });
             let text = color::text();
             press("battery").text_color(rgb(text)).child(place("battery")).child(keyed("battery", std::rc::Rc::new(|x: f32, cx: &mut App| crate::controls::menu(crate::controls::Menu::Battery, Some(x), false, cx))))
                 .role(gpui::Role::Button)
@@ -674,8 +679,6 @@ impl Render for Bar {
                 .child(glyph(if b.charging { "battery-charging" } else { "battery" }, 15., text))
                 .when(shown.battery_percent, |d| d.child(format!("{}%", b.percent)))
         });
-        let picked = &cx.global::<crate::settings::Now>().0.read(cx).layouts;
-        let layout = (state.layouts.len() > 1).then(|| layout_name(picked, &state.layouts, state.layout));
         let sound = state.sound;
         let sound_glyph = sound.and_then(|s| crate::airpods::glyph_on(s.bluez, cx));
         let unread = cx.global::<crate::notifications::Shared>().0.read(cx).unread;
@@ -688,7 +691,7 @@ impl Render for Bar {
         };
         let moon = focus.map(|f| {
             let sleep = f.kind == crate::focus::Kind::Sleep;
-            let _ink = ink("focus", 2, 3.);
+            let _ink = ink("focus", shown.side_of("focus"), 3.);
             let text = color::text();
             press("focus").text_color(rgb(text)).child(place("focus")).child(keyed("focus", std::rc::Rc::new(|x: f32, cx: &mut App| crate::controls::menu(crate::controls::Menu::Focus, Some(x), false, cx))))
                 .role(gpui::Role::Button)
@@ -709,12 +712,22 @@ impl Render for Bar {
             let symbol = if cx.global::<crate::settings::Now>().0.read(cx).weather_fahrenheit { "°F" } else { "°C" };
             cx.global::<crate::extras::Shared>().0.read(cx).weather.as_ref().map(|w| (crate::extras::weather_icon(w.code), format!("{}{symbol}", w.now)))
         };
-        let plugin_lines: Vec<_> = cx.global::<crate::extras::Shared>().0.read(cx).bar.iter().filter(|l| !l.text.is_empty() || l.panel).map(|line| {
-            let (click, panel, id) = (line.click.clone(), line.panel, line.id.clone());
-            let key = format!("plugin-{}", line.id);
-            let _ink = ink(&key, 2, 4.5);
+        let component_lines: Vec<(String, gpui::AnyElement)> = cx.global::<crate::extras::Shared>().0.read(cx).bar.iter().filter(|l| !l.text.is_empty() || l.panel || !l.press.is_empty()).map(|line| {
+            let does: std::rc::Rc<dyn Fn(f32, bool, &mut App)> = {
+                let (press, panel, id) = (line.press.clone(), line.panel, line.id.clone());
+                std::rc::Rc::new(move |x, mouse, cx| {
+                    if panel {
+                        crate::component_panel::toggle(&id, Some(x), mouse, cx);
+                    } else if !press.is_empty() {
+                        crate::extras::pressed(&id, &press, x, mouse);
+                    }
+                })
+            };
+            let can = line.panel || !line.press.is_empty();
+            let key = format!("component-{}", line.id);
+            let _ink = ink(&key, shown.side_of(&line.id), 4.5);
             let text = color::text();
-            div()
+            let shown = div()
                 .id(gpui::ElementId::Name(key.clone().into()))
                 .relative()
                 .child(place(&key))
@@ -725,19 +738,20 @@ impl Render for Bar {
                 .flex_none()
                 .items_center()
                 .gap(px(6.))
-                .rounded(px(crate::look::shape::ROW))
-                .when(panel || !click.is_empty(), |d| d.cursor_pointer().press_row().hover(|s| s.bg(lit())))
-                .when(panel, |d| d.role(gpui::Role::Button).aria_label(line.text.clone()))
-                .on_click(move |e, _, cx| {
-                    if panel {
-                        crate::plugin_panel::toggle(&id, Some(f32::from(e.position().x)), true, cx);
-                    } else if !click.is_empty() {
-                        niri::spawn(&click);
-                    }
+                .rounded(crate::look::round(crate::look::shape::ROW))
+                .when(can, |d| {
+                    let by_key = does.clone();
+                    d.child(mark_key(key.clone().into(), std::rc::Rc::new(move |x: f32, cx: &mut App| by_key(x, false, cx))))
+                        .cursor_pointer().press_row().hover(|s| s.bg(lit()))
+                        .role(gpui::Role::Button)
+                        .aria_label(if line.text.is_empty() { line.name.clone() } else { format!("{}, {}", line.name, line.text) })
+                        .tip(line.name.clone())
+                        .on_click(move |e, _, cx| does(f32::from(e.position().x), true, cx))
                 })
                 .when(!line.icon.is_empty(), |d| d.child(glyph(&line.icon, 15., text)))
                 .max_w(px(240.))
-                .child(crate::tip::cut(line.text.clone()))
+                .child(crate::tip::cut(line.text.clone()));
+            (line.id.clone(), shown.into_any_element())
         }).collect();
 
         // Recording and capture indicators move to the island while it's active.
@@ -774,7 +788,7 @@ impl Render for Bar {
                     list.extend(capture.microphone.iter().map(|app| line(format!("Microphone: {app}"))));
                     list.push(menu::Entry { separator: true, ..line(String::new()) });
                     list.push(menu::Entry { enabled: true, id: 1, ..line("Privacy & Security…".to_string()) });
-                    menu::open(window.window_handle(), under(e.position), menu::Place::Below, list, std::rc::Rc::new(|id, _| {
+                    menu::open(window.window_handle(), under(e.position), side(), list, std::rc::Rc::new(|id, _| {
                         if id == 1 {
                             niri::open_settings("privacy");
                         }
@@ -799,7 +813,7 @@ impl Render for Bar {
                     list.push(menu::Entry { separator: true, ..line(String::new()) });
                     list.push(menu::Entry { enabled: true, id: 1, ..line(if viewers.len() == 1 { "Disconnect".to_string() } else { "Disconnect All".to_string() }) });
                     list.push(menu::Entry { enabled: true, id: 2, ..line("Sharing Settings…".to_string()) });
-                    menu::open(window.window_handle(), under(e.position), menu::Place::Below, list, std::rc::Rc::new(|id, _| match id {
+                    menu::open(window.window_handle(), under(e.position), side(), list, std::rc::Rc::new(|id, _| match id {
                         1 => niri::spawn("/etc/namios/screen-sharing disconnect"),
                         2 => niri::open_settings("sharing"),
                         _ => {}
@@ -808,23 +822,36 @@ impl Render for Bar {
                 .child(glyph("screen-share", 15., color::accent()))
         });
 
-        let right_side = div()
+        // Every item that's in the bar now, by its name; the lists say where.
+        let mut made: std::collections::HashMap<String, Vec<gpui::AnyElement>> = Default::default();
+        let mut put = |name: &str, item: gpui::AnyElement| made.entry(name.to_string()).or_default().push(item);
+        put("menu", mark.into_any_element());
+        put("workspaces", div()
+            .id("workspaces")
+            .relative()
+            .child(place("workspaces"))
             .flex()
             .flex_none()
-            .relative()
             .items_center()
-            .child(measured(self.spans.clone(), 2, false, self.screen.0))
-            .children(in_use)
-            .children(sharing)
-            .children(recording)
-            .children(items)
-            .children(plugin_lines)
-            .when(shown.clipboard, |d| d.child(inked(ink("clipboard", 2, 3.), || press("clipboard").text_color(rgb(color::text())).child(place("clipboard")).child(keyed("clipboard", std::rc::Rc::new(|x: f32, cx: &mut App| crate::clipboard::toggle(Some(x), false, cx)))).role(gpui::Role::Button).aria_label("Clipboard").tip_keys("Clipboard", crate::app_menu::key_for_desktop("clipboard")).on_mouse_down(MouseButton::Left, |e, _, cx| crate::clipboard::toggle(Some(f32::from(e.position.x)), true, cx)).on_mouse_down(MouseButton::Right, |e, _, cx| crate::clipboard::toggle(Some(f32::from(e.position.x)), true, cx)).child(glyph("clipboard", 15., color::text())))))
-            .when(shown.processor, |d| d.child(inked(ink("processor", 2, 4.5), || meter(crate::meters::Meter::Processor, "cpu", state.processor, &keyed).text_color(rgb(color::text())).child(place("processor")))))
-            .when(shown.memory, |d| d.child(inked(ink("memory", 2, 4.5), || meter(crate::meters::Meter::Memory, "memory", state.memory, &keyed).text_color(rgb(color::text())).child(place("memory")))))
-            .children(moon)
-            .when(state.update, |d| d.child(inked(ink("update", 2, 3.), || press("update").child(place("update")).role(gpui::Role::Button).aria_label("Restart to Finish Updating").tip("Restart to Finish Updating").on_mouse_down(MouseButton::Left, |_, _, _| niri::open_settings("updates")).child(glyph("update", 15., color::text())))))
-            .child(inked(ink("notifications", 2, 3.), || {
+            .pl(px(4.))
+            .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, _| {
+                this.scroll(e.delta.pixel_delta(window.line_height()).y, |up| niri::focus_workspace_along(up));
+            }))
+            .children(workspaces)
+            .into_any_element());
+        put("app", window.into_any_element());
+        items.for_each(|item| put("tray", item.into_any_element()));
+        for (id, line) in component_lines {
+            put(if shown.names(&id) { &id } else { crate::bar_items::COMPONENTS }, line);
+        }
+        if shown.clipboard {
+            put("clipboard", inked(ink("clipboard", shown.side_of("clipboard"), 3.), || press("clipboard").text_color(rgb(color::text())).child(place("clipboard")).child(keyed("clipboard", std::rc::Rc::new(|x: f32, cx: &mut App| crate::clipboard::toggle(Some(x), false, cx)))).role(gpui::Role::Button).aria_label("Clipboard").tip_keys("Clipboard", crate::app_menu::key_for_desktop("clipboard")).on_mouse_down(MouseButton::Left, |e, _, cx| crate::clipboard::toggle(Some(f32::from(e.position.x)), true, cx)).on_mouse_down(MouseButton::Right, |e, _, cx| crate::clipboard::toggle(Some(f32::from(e.position.x)), true, cx)).child(glyph("clipboard", 15., color::text()))).into_any_element());
+        }
+        moon.into_iter().for_each(|m| put("focus", m.into_any_element()));
+        if state.update {
+            put("update", inked(ink("update", shown.side_of("update"), 3.), || press("update").child(place("update")).role(gpui::Role::Button).aria_label("Restart to Finish Updating").tip("Restart to Finish Updating").on_mouse_down(MouseButton::Left, |_, _, _| niri::open_settings("updates")).child(glyph("update", 15., color::text()))).into_any_element());
+        }
+        put("notifications", inked(ink("notifications", shown.side_of("notifications"), 3.), || {
                 press("notifications").child(place("notifications")).child(keyed("notifications", std::rc::Rc::new(|_: f32, cx: &mut App| crate::notifications::toggle_list(cx, false))))
                     .relative()
                     .role(gpui::Role::Button)
@@ -833,21 +860,19 @@ impl Render for Bar {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| crate::notifications::toggle_list(cx, true)).on_mouse_down(MouseButton::Right, |_, _, cx| crate::notifications::toggle_list(cx, true))
                     .child(glyph("bell", 15., color::text()))
                     .when(unread && !hushed, |d| d.child(div().absolute().top(px(4.)).right(px(6.)).size(px(6.)).rounded_full().bg(rgb(color::accent()))))
-            }))
-            .children(battery)
-            .when_some(layout, |d, name| d.child(inked(ink("layout", 2, 4.5), || press("layout").text_color(rgb(color::text())).child(place("layout")).child(keyed("layout", std::rc::Rc::new(|_: f32, _: &mut App| niri::next_layout()))).font_weight(FontWeight::MEDIUM).tip("Next Keyboard Layout").on_mouse_down(MouseButton::Left, |_, _, _| niri::next_layout()).on_mouse_down(MouseButton::Right, |_, _, _| niri::next_layout()).child(name))))
-            .child(inked(ink("network", 2, 3.), || {
+            }).into_any_element());
+        battery.into_iter().for_each(|b| put("battery", b.into_any_element()));
+        put("network", inked(ink("network", shown.side_of("network"), 3.), || {
                 press("network").child(place("network")).child(keyed("network", std::rc::Rc::new(|x: f32, cx: &mut App| crate::controls::menu(crate::controls::Menu::Network, Some(x), false, cx))))
                     .role(gpui::Role::Button)
                     .aria_label("Network")
                     .tip(match online { "wifi" => "Wi-Fi", "network" => "Ethernet", _ => "Not Connected" })
                     .on_mouse_down(MouseButton::Left, |e, _, cx| crate::controls::menu(crate::controls::Menu::Network, Some(f32::from(e.position.x)), true, cx)).on_mouse_down(MouseButton::Right, |e, _, cx| crate::controls::menu(crate::controls::Menu::Network, Some(f32::from(e.position.x)), true, cx))
                     .child(glyph(online, 15., color::text()))
-            }))
-            .when_some(sound, |d, s| {
-                let _ink = ink("sound", 2, 3.);
-                d.child(
-                    press("sound").child(place("sound")).child(keyed("sound", std::rc::Rc::new(|x: f32, cx: &mut App| crate::controls::menu(crate::controls::Menu::Sound, Some(x), false, cx))))
+            }).into_any_element());
+        if let Some(s) = sound {
+            let _ink = ink("sound", shown.side_of("sound"), 3.);
+            let item = press("sound").child(place("sound")).child(keyed("sound", std::rc::Rc::new(|x: f32, cx: &mut App| crate::controls::menu(crate::controls::Menu::Sound, Some(x), false, cx))))
                         .role(gpui::Role::Button)
                         .aria_label("Sound")
                         .tip(if s.muted { "Muted".to_string() } else { format!("Volume {}%", s.percent) })
@@ -855,23 +880,23 @@ impl Render for Bar {
                         .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, _| {
                             this.scroll(e.delta.pixel_delta(window.line_height()).y, |up| system::change_sound(if up { 3 } else { -3 }));
                         }))
-                        .child(glyph(sound_glyph.filter(|_| !s.muted && s.percent > 0).unwrap_or_else(|| crate::levels::sound_glyph(s.percent, s.muted)), 15., color::text())),
-                )
-            })
-            .child(inked(ink("controls", 2, 3.), || {
-                press("controls").child(place("controls")).child(keyed("controls", std::rc::Rc::new(|_: f32, cx: &mut App| crate::controls::toggle(cx, false))))
+                        .child(glyph(sound_glyph.filter(|_| !s.muted && s.percent > 0).unwrap_or_else(|| crate::levels::sound_glyph(s.percent, s.muted)), 15., color::text()));
+            put("sound", item.into_any_element());
+        }
+        put("controls", inked(ink("controls", shown.side_of("controls"), 3.), || {
+                press("controls").child(place("controls")).child(crate::look::placed("bar-controls")).child(keyed("controls", std::rc::Rc::new(|_: f32, cx: &mut App| crate::controls::toggle(cx, false))))
                     .role(gpui::Role::Button)
                     .aria_label("Control Center")
                     .tip_keys("Control Center", crate::app_menu::key_for_desktop("controls"))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| crate::controls::toggle(cx, true)).on_mouse_down(MouseButton::Right, |_, _, cx| crate::controls::toggle(cx, true))
                     .child(glyph("controls", 15., color::text()))
-            }))
-            .text_color(rgb(text));
-        drop(right_part);
+            }).into_any_element());
+        // These say that something listens, watches or records: before the lists, whatever they name.
+        let always: Vec<gpui::AnyElement> = in_use.into_iter().chain(sharing).chain(recording).map(IntoElement::into_any_element).collect();
         let middle_part = drawing(part(1));
         let text = color::text();
         let muted = color::muted();
-        let middle = {
+        let middle = shown.names("clock").then(|| {
             let clock = crate::island::Clock { time: state.time.clone(), date: shown.date.then(|| state.date.clone()), weather: weather.clone() };
             // The island's surface draws the clock over this and grows from it.
             if live.on {
@@ -886,13 +911,19 @@ impl Render for Bar {
                     .when_some(clock.weather, |d, (icon, temperature)| d.child(div().flex().items_center().gap(px(5.)).font_weight(FontWeight::NORMAL).child(glyph(icon, 15., text)).child(temperature)))
                     .into_any_element()
             }
-        };
-        let middle_text = text;
+        });
         drop(middle_part);
+        middle.into_iter().for_each(|clock| put("clock", clock));
+        let mut listed = |side: usize| -> Vec<gpui::AnyElement> { shown.sides[side].iter().filter_map(|name| made.remove(name)).flatten().collect() };
+        let [left, middle, right] = [listed(0), listed(1), listed(2)];
+        let [left_text, middle_text, right_text] = [0, 1, 2].map(|i| {
+            let _part = drawing(part(i));
+            color::text()
+        });
         let done = marked.get();
         let mut marks = marks.into_inner();
         if let Some(looks) = looks {
-            marks.extend(part_marks(looks, spans).into_iter().enumerate().filter(|(i, _)| *i == 1 || !done[*i]).map(|(_, mark)| mark));
+            marks.extend(part_marks(looks, spans).into_iter().enumerate().filter(|(i, _)| !done[*i]).map(|(_, mark)| mark));
         }
 
         div()
@@ -913,7 +944,7 @@ impl Render for Bar {
                 (false, _) => d.bg(crate::look::frosted(color::panel(), crate::look::Pane::Bar)),
             })
             .text_size(px(text::CALLOUT))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(
                 div()
                     .flex()
@@ -922,25 +953,12 @@ impl Render for Bar {
                     .pr(px(16.))
                     .items_center()
                     .text_color(rgb(left_text))
-                    .child(mark)
-                    .child(
-                        div()
-                            .id("workspaces")
-                            .relative()
-                            .child(place("workspaces"))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .pl(px(4.))
-                            .on_scroll_wheel(cx.listener(|this, e: &ScrollWheelEvent, window, _| {
-                                this.scroll(e.delta.pixel_delta(window.line_height()).y, |up| niri::focus_workspace_along(up));
-                            }))
-                            .children(workspaces),
-                    )
-                    .child(window),
+                    .child(div().flex().min_w_0().relative().items_center().children(left).child(measured(self.spans.clone(), 0, true, self.screen.0))),
             )
-            .child(div().flex_none().h_full().relative().flex().items_center().text_color(rgb(middle_text)).child(middle).child(measured(self.spans.clone(), 1, false, self.screen.0)).child(measured(self.spans.clone(), 1, true, self.screen.0)))
-            .child(div().flex().flex_1().min_w_0().justify_end().child(right_side))
+            .child(div().flex_none().h_full().relative().flex().items_center().text_color(rgb(middle_text)).children(middle).child(measured(self.spans.clone(), 1, false, self.screen.0)).child(measured(self.spans.clone(), 1, true, self.screen.0)))
+            .child(div().flex().flex_1().min_w_0().justify_end().text_color(rgb(right_text)).child(
+                div().flex().min_w_0().relative().items_center().child(measured(self.spans.clone(), 2, false, self.screen.0)).children(always).children(right),
+            ))
     }
 }
 

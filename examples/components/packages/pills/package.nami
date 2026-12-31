@@ -1,0 +1,8 @@
+// Separate glass pills in place of the bar: workspaces, the time, what plays and what is in use.
+package pills {
+	files {
+		~/.local/share/nami/components/pills {
+			source ./component
+		}
+	}
+}

@@ -1,0 +1,8 @@
+// The page you are on in a book.
+package reading {
+	files {
+		~/.local/share/nami/components/reading {
+			source ./component
+		}
+	}
+}

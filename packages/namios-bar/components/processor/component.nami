@@ -1,0 +1,18 @@
+from desktop import processor
+
+component "Processor" {
+	about "The processor in use, in percent. A press opens its panel."
+	places {
+		bar
+	}
+	data {
+		now processor.now
+	}
+	bar {
+		icon "cpu"
+		text "{now}%"
+		click {
+			processor.show
+		}
+	}
+}

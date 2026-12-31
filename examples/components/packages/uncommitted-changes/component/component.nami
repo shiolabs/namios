@@ -1,0 +1,46 @@
+from std import list
+from ./functions import repositories
+
+component "Uncommitted changes" {
+	about "Git repositories in a folder with changes that are not committed."
+	places {
+		widget
+		settings
+	}
+	every "10m"
+	state {
+		folder "~/Projects"
+	}
+	data {
+		found repositories.changed folder
+		sorted list.sort-down found files
+		count list.count found
+		top list.first sorted 5
+	}
+	view {
+		section {
+			text-field "Folder" folder
+		}
+		section "Changed files" {
+			for r in sorted {
+				row r.name r.files {
+					detail r.branch
+				}
+				empty "Everything is committed."
+			}
+		}
+	}
+	widget {
+		size large
+		text "Uncommitted changes, files"
+		text "{count}" {
+			headline true
+		}
+		for r in top {
+			row r.name r.files {
+				detail r.branch
+			}
+			empty "Everything is committed."
+		}
+	}
+}

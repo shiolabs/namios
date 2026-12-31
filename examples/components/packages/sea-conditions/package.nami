@@ -1,0 +1,8 @@
+// Waves and water temperature at one place.
+package sea-conditions {
+	files {
+		~/.local/share/nami/components/sea-conditions {
+			source ./component
+		}
+	}
+}

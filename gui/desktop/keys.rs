@@ -424,7 +424,7 @@ impl Keys {
             .justify_between()
             .px(px(5.))
             .py(px(if small { 3. } else { 4. }))
-            .rounded(px(7.))
+            .rounded(crate::look::round(7.))
             .bg(fill)
             .border_1()
             .border_color(line)
@@ -469,7 +469,7 @@ impl Keys {
                 parts.push(key.to_string());
                 div().flex().flex_wrap().items_center().gap(px(4.)).children(parts.into_iter().enumerate().flat_map(|(i, p)| {
                     let plus = (i > 0).then(|| div().text_color(rgb(color::faint())).child("+").into_any_element());
-                    let cap = div().px(px(7.)).h(px(24.)).flex().items_center().rounded(px(6.)).bg(surface::well(0x14)).border_1().border_color(rgba((color::text() << 8) | 0x1a)).text_size(px(text::CALLOUT)).font_weight(FontWeight::MEDIUM).child(p).into_any_element();
+                    let cap = div().px(px(7.)).h(px(24.)).flex().items_center().rounded(crate::look::round(6.)).bg(surface::well(0x14)).border_1().border_color(rgba((color::text() << 8) | 0x1a)).text_size(px(text::CALLOUT)).font_weight(FontWeight::MEDIUM).child(p).into_any_element();
                     plus.into_iter().chain(std::iter::once(cap))
                 }))
             };
@@ -511,7 +511,7 @@ impl Keys {
                 .gap(px(8.))
                 .h(px(26.))
                 .px(px(6.))
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .when(!found, |d| d.opacity(0.4))
                 .hover(|s| s.bg(color::row_hover()))
                 .when(entry.run.is_some(), |d| d.cursor_pointer())
@@ -559,7 +559,7 @@ impl Keys {
     }
 
     fn field(&self) -> gpui::Div {
-        div().h(px(30.)).flex().items_center().gap(px(8.)).px(px(10.)).rounded(px(crate::look::shape::ROW)).bg(color::steadied(color::round_off())).child(glyph("search", 14., color::muted())).child(div().flex_1().min_w_0().child(self.search.clone()))
+        div().h(px(30.)).flex().items_center().gap(px(8.)).px(px(10.)).rounded(crate::look::round(crate::look::shape::ROW)).bg(color::steadied(color::round_off())).child(glyph("search", 14., color::muted())).child(div().flex_1().min_w_0().child(self.search.clone()))
     }
 
     fn list(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -583,7 +583,7 @@ impl Keys {
                     .items_center()
                     .gap(px(10.))
                     .px(px(10.))
-                    .rounded(px(crate::look::shape::ROW))
+                    .rounded(crate::look::round(crate::look::shape::ROW))
                     .cursor_pointer()
                     .press_row()
                     .min_h(px(28.))
@@ -682,7 +682,7 @@ impl Keys {
         }).collect();
         let about = if self.mac { "Mac keys: Super+C copies. Super+Q quits." } else { "Linux keys: Ctrl+C copies. Super controls the desktop." };
         let swatch = |dashed: bool| {
-            let key = div().w(px(14.)).h(px(10.)).rounded(px(3.)).border_1().border_color(rgba((color::text() << 8) | 0x2e));
+            let key = div().w(px(14.)).h(px(10.)).rounded(crate::look::round(3.)).border_1().border_color(rgba((color::text() << 8) | 0x2e));
             if dashed { key.bg(surface::well(0x0a)).border_dashed() } else { key.bg(raised()) }
         };
         let legend = [(false, "Desktop"), (true, Kind::InApps.name())].map(|(dashed, name)| div().flex().items_center().gap(px(6.)).child(swatch(dashed)).child(name));
@@ -734,7 +734,7 @@ impl Keys {
                                     .h(px(24.))
                                     .flex()
                                     .items_center()
-                                    .rounded(px(6.))
+                                    .rounded(crate::look::round(6.))
                                     .cursor_pointer()
                                     .text_color(rgb(color::accent()))
                                     .hover(|s| s.bg(color::row_hover()))
@@ -771,7 +771,7 @@ impl Render for Keys {
             .bg(rgba(surface::DIM))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(div().relative().child(panel));
         if self.closing {
             root.with_animation("keys-going", Animation::new(crate::motion::ms(OUT)).with_easing(crate::motion::ease_out()), |el, t| el.opacity(1. - t)).into_any_element()

@@ -1,8 +1,0 @@
-// The newest release of a public GitHub repository.
-package github-releases {
-	files {
-		~/.local/share/nami/plugins/github-releases {
-			source ./plugin
-		}
-	}
-}

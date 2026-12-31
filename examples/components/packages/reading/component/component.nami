@@ -1,0 +1,52 @@
+from std import {
+	logic
+	math
+}
+
+component "Reading" {
+	about "The page you are on in a book."
+	places {
+		widget
+		settings
+	}
+	state {
+		title "Notes on the Analytical Engine"
+		page 142
+		pages 320
+	}
+	data {
+		part math.divide page pages
+		hundred math.multiply part 100
+		percent math.round hundred 0
+		left math.subtract pages page
+		next math.add page 10
+		over logic.greater next pages
+		after logic.choose over pages next
+	}
+	view {
+		section {
+			text-field "Book" title
+			text-field "Pages" pages
+			text-field "On page" page
+			progress "Read" percent {
+				detail "{percent} %"
+			}
+			row "Pages left" left
+		}
+	}
+	widget {
+		size medium
+		text title
+		text "Page {page}" {
+			headline true
+		}
+		progress "{left} pages left" percent {
+			detail "{percent} %"
+		}
+		button "10 pages" {
+			click {
+				set page after
+			}
+		}
+	}
+}

@@ -591,7 +591,7 @@ impl Monitor {
             .gap(px(6.))
             .px(px(12.))
             .py(px(10.))
-            .rounded(px(crate::look::shape::CONTROL))
+            .rounded(crate::look::round(crate::look::shape::CONTROL))
             .cursor_pointer()
             .press_row()
             .when(on, |d| d.bg(color::picked_pill()))
@@ -643,7 +643,7 @@ impl Monitor {
         let share = (g.processor / self.now.cores.len().max(1) as f32 / 100.).clamp(0., 1.);
         let icon: AnyElement = match &g.icon {
             Some(path) => img(crate::pictures::sharp(path, 22.)).size(px(22.)).into_any_element(),
-            None => div().size(px(22.)).flex().items_center().justify_center().rounded(px(6.)).bg(rgb(color::soft())).text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).child(g.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()).into_any_element(),
+            None => div().size(px(22.)).flex().items_center().justify_center().rounded(crate::look::round(6.)).bg(rgb(color::soft())).text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).child(g.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()).into_any_element(),
         };
         div()
             .id(gpui::ElementId::Name(format!("row-{}-{}", g.name, g.user).into()))
@@ -654,7 +654,7 @@ impl Monitor {
             .flex_none()
             .items_center()
             .gap(px(10.))
-            .rounded(px(9.))
+            .rounded(crate::look::round(9.))
             .cursor_pointer()
             .press_row()
             .when(on, |d| d.bg(rgb(color::line())))
@@ -706,7 +706,7 @@ impl Monitor {
                 .id(id)
                 .px(px(14.))
                 .py(px(6.))
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .cursor_pointer()
                 .press()
                 .font_weight(FontWeight::MEDIUM)
@@ -822,7 +822,7 @@ impl Monitor {
                         .flex_col()
                         .gap(px(4.))
                         .p(px(10.))
-                        .rounded(px(crate::look::shape::CONTROL))
+                        .rounded(crate::look::round(crate::look::shape::CONTROL))
                         .bg(rgb(color::soft()))
                         .child(div().flex().justify_between().text_size(px(text::CAPTION)).text_color(rgb(color::muted())).child(format!("Core {}", i + 1)).child(format!("{:.0}%", history.back().copied().unwrap_or(0.))))
                         .child(div().h(px(34.)).w_full().child(chart(vec![(values(history), color::fill())], Some(100.), false)))
@@ -949,7 +949,7 @@ impl Render for Monitor {
             .on_key_down(cx.listener(Self::key))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(sidebar)
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().bg(rgb(color::panel())).child(top).child(body))
     }

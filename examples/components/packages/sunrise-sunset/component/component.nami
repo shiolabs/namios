@@ -1,0 +1,46 @@
+from ./functions import sun
+from std import time
+
+component "Sunrise and sunset" {
+	about "Sunrise, sunset and the length of the day at one place."
+	places {
+		bar
+		widget
+	}
+	every "10m"
+	state {
+		place "Copenhagen"
+		latitude 55.68
+		longitude 12.57
+	}
+	data {
+		today sun.today latitude longitude
+		left time.until today.set
+	}
+	view {
+		section {
+			row "Sunrise" today.rise
+			row "Sunset" today.set {
+				detail "In {left}"
+			}
+			row "Daylight" today.daylight
+		}
+		section {
+			text-field "Place" place
+			text-field "Latitude" latitude
+			text-field "Longitude" longitude
+		}
+	}
+	widget {
+		size small
+		text "Sunset in {place}"
+		text today.set {
+			headline true
+		}
+		text "Sunrise {today.rise}"
+	}
+	bar {
+		icon "sun"
+		text today.set
+	}
+}

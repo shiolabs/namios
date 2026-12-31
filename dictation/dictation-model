@@ -1,0 +1,101 @@
+#!/bin/sh
+# dictation-model: downloads the speech model transcribe reads, once: Parakeet Ultra, 740 MB, for
+# 25 European languages. Moondream trained it from NVIDIA's parakeet-tdt-0.6b-v3; its licence is CC BY 4.0.
+#
+#     dictation-model            download it, unless it's there; a stopped download goes on
+#     dictation-model path       where it is; exit code 3 if it isn't there
+#     dictation-model remove     delete it
+#     dictation-model ask WORD   have the service download, stop, remove, or say its state
+#     dictation-model watch      its state, now and at each change: a line of JSON each
+#     dictation-model serve      the service: does what's asked, and ends
+#
+# The file's checksum is checked before it's used.
+#
+# ask and watch are for a component, whose sandbox has no network and none of the person's files. They
+# reach only $XDG_RUNTIME_DIR/nami-dictation-model: `ask`, a pipe systemd listens to, which starts
+# the service (nami-dictation-model.socket), and `state`, which the service adds lines to.
+#
+# Exit codes: 0; 1 it failed; 2 the arguments are wrong; 3 the model isn't there.
+set -eu
+# (Another place and file, for the tests.)
+url=${DICTATION_MODEL_URL:-https://huggingface.co/handy-computer/parakeet-ultra-gguf/resolve/a1539be1b849ea7463b88343e5277b373d0c4ea9/parakeet-ultra-Q8_0.gguf}
+sum=${DICTATION_MODEL_SHA256:-007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59}
+size=${DICTATION_MODEL_SIZE:-740363168}
+folder=${XDG_DATA_HOME:-$HOME/.local/share}/nami/dictation
+model=$folder/model.gguf
+part=$model.part
+run=${XDG_RUNTIME_DIR:-/nonexistent}/nami-dictation-model
+usage() { echo "usage: dictation-model [path|remove|ask download|ask stop|ask remove|ask state|watch|serve]" >&2; exit 2; }
+fail() { echo "$1" >&2; exit 1; }
+say() { notify-send -a Dictation -i audio-input-microphone -- "$1" "$2" 2> /dev/null || true; }
+ask() { [ -p "$run/ask" ] || fail "The download service isn't running."; echo "$1" > "$run/ask"; }
+right() { [ "$(sha256sum < "$part" | cut -d ' ' -f 1)" = "$sum" ]; }
+bytes() { stat -c %s "$1" 2> /dev/null || echo 0; }
+
+download() {
+  [ ! -s "$model" ] || return 0
+  mkdir -p "$folder"
+  # One at a time.
+  exec 9> "$folder/lock"
+  flock -n 9 || fail "The speech model is being downloaded already."
+  # (A part that is whole already: curl would ask for what's after its end, and fail.)
+  if [ ! -s "$part" ] || ! right; then
+    free=$(df -B1 --output=avail "$folder" | tail -n 1)
+    [ "$free" -gt $((size - $(bytes "$part"))) ] || fail "There isn't enough free space for the speech model."
+    curl -fL --proto '=https,file' --retry 3 --connect-timeout 20 -C - -# -o "$part" "$url" & curl=$!
+    trap 'kill "$curl" 2> /dev/null; exit 1' TERM
+    wait "$curl" || fail "The speech model couldn't be downloaded. Check the connection and try again."
+    trap - TERM
+    right || { rm -f "$part"; fail "The downloaded file isn't the one expected (its checksum differs), so it was deleted."; }
+  fi
+  mv "$part" "$model"
+}
+
+serve() {
+  child='' failed='' last=''
+  mkdir -p "$run"
+  : > "$run/state"
+  while :; do
+    # (systemd holds the pipe open: what comes after the last look starts the service again.)
+    for what in $(timeout 0.3 cat <&3 || true); do
+      case $what in
+        download) [ -n "$child" ] || { failed=''; "$0" 2> "$run/error" 3<&- & child=$!; } ;;
+        stop | remove)
+          if [ -n "$child" ]; then kill "$child" 2> /dev/null || true; wait "$child" 2> /dev/null || true; child=''; fi
+          failed=''
+          [ "$what" = stop ] || rm -f "$model" "$part" ;;
+      esac
+    done
+    if [ -n "$child" ] && ! kill -0 "$child" 2> /dev/null; then
+      if wait "$child"; then
+        say "Dictation Is Ready" "The speech model is downloaded."
+      else
+        failed=$(tail -n 1 "$run/error" | tr -d '"\\')
+        say "The Speech Model Wasn't Downloaded" "$failed"
+      fi
+      child=''
+    fi
+    there=false going=false
+    [ ! -s "$model" ] || there=true
+    [ -z "$child" ] || going=true
+    now="{\"there\": $there, \"downloading\": $going, \"done\": $(bytes "$part"), \"size\": $size, \"failed\": \"$failed\"}"
+    [ "$now" = "$last" ] || { echo "$now" >> "$run/state"; last=$now; }
+    [ -n "$child" ] || break
+  done
+  rm -f "$run/error"
+}
+
+case ${1:-} in
+  ask) [ $# = 2 ] || usage ;;
+  *) [ $# -le 1 ] || usage ;;
+esac
+case ${1:-} in
+  '') download ;;
+  path) [ -s "$model" ] || exit 3; echo "$model" ;;
+  remove) rm -f "$model" "$part" ;;
+  ask) case $2 in download | stop | remove | state) ask "$2" ;; *) usage ;; esac ;;
+  # (tail waits for the kernel to say the file has grown.)
+  watch) ask state; exec tail -q -n 1 -F "$run/state" 2> /dev/null ;;
+  serve) serve ;;
+  *) usage ;;
+esac

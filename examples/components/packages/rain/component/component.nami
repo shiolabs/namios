@@ -1,0 +1,67 @@
+from std import {
+	list
+	math
+}
+from net import fetch
+
+component "Rain" {
+	about "Chance and amount of rain in the next 24 hours."
+	places {
+		bar
+		widget
+	}
+	every "30m"
+	state {
+		place "Copenhagen"
+		latitude 55.68
+		longitude 12.57
+	}
+	data {
+		reply fetch.json "https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}&hourly=precipitation_probability,precipitation&forecast_hours=24&timezone=auto" {
+			hourly {
+				time list time
+				precipitation_probability list number
+				precipitation list number
+			}
+		}
+		hours list.rows reply.hourly
+		sum list.sum hours precipitation
+		total math.round sum 1
+		most list.max hours precipitation_probability
+		wet list.from hours precipitation_probability 50
+		first list.item wet 1
+	}
+	view {
+		section {
+			row "Highest chance" "{most} %"
+			row "Amount" "{total} mm"
+			row "Likely from" first.time
+			chart "Chance of rain" hours {
+				x time
+				y precipitation_probability
+				unit "%"
+			}
+		}
+		section {
+			note "Open-Meteo, CC BY 4.0, for non-commercial use."
+			text-field "Place" place
+			text-field "Latitude" latitude
+			text-field "Longitude" longitude
+		}
+	}
+	widget {
+		size medium
+		text "Rain in {place}, {total} mm"
+		text "{most} %" {
+			headline true
+		}
+		chart "" hours {
+			x time
+			y precipitation_probability
+		}
+	}
+	bar {
+		icon "rain"
+		text "{most} %"
+	}
+}

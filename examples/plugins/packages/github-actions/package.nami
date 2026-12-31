@@ -1,8 +1,0 @@
-// The newest workflow runs of a public GitHub repository.
-package github-actions {
-	files {
-		~/.local/share/nami/plugins/github-actions {
-			source ./plugin
-		}
-	}
-}

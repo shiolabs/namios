@@ -649,7 +649,7 @@ fn with_alpha(mut c: gpui::Rgba, a: f32) -> gpui::Rgba {
 fn drawing(size: f32, look: Look) -> impl IntoElement {
     let unlit = crate::motion::mix(color::line(), color::faint(), 0.45);
     let unlit = ((unlit.r * 255.) as u32) << 16 | ((unlit.g * 255.) as u32) << 8 | (unlit.b * 255.) as u32;
-    let (accent, ground, on_accent) = (color::accent(), color::panel(), color::on_accent());
+    let (accent, disc, ground, on_accent) = (color::accent(), color::accent_fill(), color::panel(), color::on_accent());
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -704,7 +704,7 @@ fn drawing(size: f32, look: Look) -> impl IntoElement {
                 b.arc_to(point(gpui::px(r2), gpui::px(r2)), gpui::px(0.), false, true, point(gpui::px(c.0 + r2), gpui::px(c.1)));
                 b.close();
                 if let Ok(path) = b.build() {
-                    window.paint_path(path, rgb(accent));
+                    window.paint_path(path, rgb(disc));
                 }
                 let drawn = ((look.tick - 0.35) / 0.65).clamp(0., 1.);
                 if drawn > 0. {
@@ -799,7 +799,7 @@ pub fn overlay(g: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         cx.notify();
     }));
     let body = |t: String| div().text_size(px(text::BODY)).text_color(rgb(color::muted())).text_center().child(t);
-    let mut card = div().items_center().child(div().w_full().text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).text_center().child(title));
+    let mut card = div().items_center().child(div().w_full().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).text_center().child(title));
     match &sheet.step {
         Step::Picking => {
             let added = match reader(g) {

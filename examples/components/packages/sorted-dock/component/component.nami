@@ -1,0 +1,68 @@
+from std import list
+from desktop import dock
+from ui import {
+	input
+	layout
+	motion
+	shape
+}
+
+component "Sorted Dock" {
+	about "A Dock in your order: drag an icon to its place."
+	places {
+		dock
+	}
+	state {
+		order []
+	}
+	data {
+		all dock.apps
+		apps list.order all "id" order
+		ids list.field apps "id"
+	}
+	dock {
+		shape.box {
+			direction row
+			padding 8
+			gap 4
+			radius 24
+			align center
+			fill surface
+			for app in apps {
+				shape.box {
+					width 56
+					height 60
+					radius 14
+					align center
+					justify center
+					about app.name
+					press-fill soft
+					layout.layers {
+						shape.image app.icon {
+							size 48
+						}
+						if app.open {
+							shape.box {
+								y 28
+								width 4
+								height 4
+								radius 2
+								fill text
+							}
+						}
+					}
+					click {
+						dock.open app.id
+					}
+					input.carry app.id
+					input.over {
+						set order list.move ids input.item app.id
+					}
+					motion.change smooth
+					motion.enter scale
+					motion.leave scale
+				}
+			}
+		}
+	}
+}

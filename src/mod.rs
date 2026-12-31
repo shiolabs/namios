@@ -445,6 +445,7 @@ fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'
         desktops: os.desktop.clone(),
         login_screen: login_screen(file, os),
         distribution: os.distribution.clone(),
+        roles: os.roles.clone(),
         people,
         packages: for_kernel(&system::package_names(&extra, &os.without), &set),
         built: recipes(store, index, config, base, whole)?,

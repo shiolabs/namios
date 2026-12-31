@@ -1,0 +1,61 @@
+from ui import {
+	layout
+	motion
+	shape
+}
+from desktop import level
+
+component "Dial" {
+	about "The volume and the brightness as a ring."
+	places {
+		screen
+	}
+	data {
+		now level.now
+	}
+	screen {
+		at center
+		replaces level
+		if now {
+			shape.box {
+				width 176
+				height 176
+				radius 88
+				align center
+				justify center
+				fill surface
+				shadow deep
+				motion.enter scale
+				motion.leave fade
+				about "{now.name}: {now.percent} %"
+				layout.layers {
+					shape.ring now.percent {
+						size 144
+						thickness 10
+						motion.change quick
+					}
+					shape.box {
+						align center
+						gap 4
+						shape.icon now.symbol {
+							size 26
+						}
+						if now.muted {
+							shape.text "Muted" {
+								size 15
+								weight medium
+								color muted
+							}
+						}
+						else {
+							shape.text "{now.percent}" {
+								size 30
+								weight semibold
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

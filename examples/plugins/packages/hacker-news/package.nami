@@ -1,8 +1,0 @@
-// The front page of Hacker News.
-package hacker-news {
-	files {
-		~/.local/share/nami/plugins/hacker-news {
-			source ./plugin
-		}
-	}
-}

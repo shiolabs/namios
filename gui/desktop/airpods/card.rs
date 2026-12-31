@@ -291,7 +291,7 @@ fn part(picture: gpui::Div, charge: Option<Charge>, name: &str, along: f32) -> g
         .items_center()
         .child(div().h(px(BUD)).flex().items_end().justify_center().child(picture))
         .child(div().mt(px(14.)).child(drawn::ring(charge, RING, along, Ink::black())))
-        .child(div().mt(px(6.)).text_size(px(text::HEADLINE)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::on_island())).child(charge.map_or("–".to_string(), |c| format!("{}%", c.percent))))
+        .child(div().mt(px(6.)).text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::MEDIUM).text_color(rgb(color::on_island())).child(charge.map_or("–".to_string(), |c| format!("{}%", c.percent))))
         .when(!name.is_empty(), |d| d.child(div().text_size(px(text::META)).text_color(rgb(color::island_muted())).child(name.to_string())))
 }
 
@@ -434,7 +434,7 @@ impl Render for Card {
             .flex()
             .flex_col()
             .items_center()
-            .child(div().max_w(px(CARD_W - 110.)).text_size(px(22.)).font_weight(FontWeight::BOLD).child(crate::tip::cut(now.name.clone())))
+            .child(div().max_w(px(CARD_W - 110.)).text_size(px(22.)).font_family(crate::look::headings()).font_weight(FontWeight::BOLD).child(crate::tip::cut(now.name.clone())))
             .child(div().mt(px(4.)).h(px(34.)).text_size(px(text::META)).text_color(rgb(quiet)).text_center().children(status))
             .child(div().flex_1().flex().items_center().justify_center().child(pictures(&now, self.fill.now)))
             .child(bottom);
@@ -447,13 +447,13 @@ impl Render for Card {
             .h(px(CARD_H))
             .opacity(open)
             .overflow_hidden()
-            .rounded(px(ROUND))
+            .rounded(crate::look::round(ROUND))
             .bg(rgb(color::island()))
             .when(color::DARK.load(std::sync::atomic::Ordering::Relaxed), |d| d.border_1().border_color(rgba(0xffffff14)))
             .shadow(vec![BoxShadow { color: rgba(0x00000059).into(), offset: point(gpui::px(0.), px(12.)), blur_radius: px(32.), spread_radius: px(0.), inset: false }])
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::on_island()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .role(gpui::Role::Dialog)
             .aria_label(now.name.clone())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {

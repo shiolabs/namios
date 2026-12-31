@@ -1,0 +1,97 @@
+from desktop import search
+from ui import shape
+
+component "Headline" {
+	about "Search with what you type as a headline and the results under it, in place of namiOS's."
+	places {
+		screen
+	}
+	data {
+		typed search.text
+		found search.results
+	}
+	screen {
+		at center
+		y -40
+		replaces search
+		shape.box {
+			width 560
+			padding 20
+			gap 14
+			radius 28
+			fill surface
+			shape.box {
+				height 52
+				padding 12
+				justify center
+				if typed {
+					shape.text typed {
+						size 34
+						weight semibold
+						max-width 496
+					}
+				}
+				else {
+					shape.text "Search" {
+						size 34
+						weight semibold
+						color muted
+						opacity 0.5
+					}
+				}
+			}
+			if found {
+				shape.box {
+					gap 2
+					for r in found {
+						if r.selected {
+							shape.box {
+								direction row
+								height 38
+								padding 12
+								gap 10
+								radius 12
+								align center
+								fill accent
+								about "Open {r.name}"
+								click {
+									search.open r.id
+								}
+								shape.text r.name {
+									size 15
+									weight medium
+									color white
+									max-width 300
+								}
+								shape.text r.about {
+									size 13
+									color white
+									opacity 0.75
+									max-width 180
+								}
+							}
+						}
+						else {
+							shape.box {
+								direction row
+								height 38
+								padding 12
+								gap 10
+								radius 12
+								align center
+								about "Open {r.name}"
+								click {
+									search.open r.id
+								}
+								shape.text r.name {
+									size 15
+									max-width 300
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

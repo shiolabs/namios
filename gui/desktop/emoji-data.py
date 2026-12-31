@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes namios/gui/desktop/emoji.txt from Unicode's emoji-test.txt and CLDR's English annotations.
+"""Makes namios-emoji's emoji.txt (namios/packages/namios-emoji) from Unicode's emoji-test.txt and CLDR's English annotations.
 
 usage: gen-emoji.py <emoji-test.txt> <annotations.json> <out>
 """

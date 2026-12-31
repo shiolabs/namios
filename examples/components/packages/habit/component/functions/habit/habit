@@ -1,0 +1,23 @@
+#!/bin/sh
+# A line for each day it was done, as 2026-12-28. In the component's own data folder.
+set -e
+file=$HOME/days
+touch "$file"
+today=$(date +%F)
+case $1 in
+	set-today)
+		grep -vx "$today" "$file" >"$file.new" || true
+		[ "$2" != true ] || echo "$today" >>"$file.new"
+		mv "$file.new" "$file" ;;
+	state)
+		done=false; streak=0; back=0
+		if grep -qx "$today" "$file"; then done=true; else back=1; fi
+		while grep -qx "$(date -d "$today -$back day" +%F)" "$file"; do streak=$((streak + 1)); back=$((back + 1)); done
+		printf '%s\t%s\t%s\n' "$done" "$streak" "$(awk -v m="$(date +%Y-%m)" 'index($0, m) == 1' "$file" | wc -l)" ;;
+	week)
+		for back in 6 5 4 3 2 1 0; do
+			day=$(date -d "$today -$back day" +%F)
+			if grep -qx "$day" "$file"; then n=1; else n=0; fi
+			printf '%s\t%s\n' "$(date -d "$day" +%a)" "$n"
+		done ;;
+esac

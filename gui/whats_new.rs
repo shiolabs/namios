@@ -221,7 +221,7 @@ impl Render for WhatsNew {
             // One release: the window's title has its version.
             if self.releases.len() > 1 {
                 let top = if at == 0 { div() } else { div().pt(px(20.)).border_t_1().border_color(rgb(color::line())) };
-                body = body.child(top.text_size(px(text::HEADLINE)).font_weight(FontWeight::BOLD).child(format!("namiOS {version}")));
+                body = body.child(top.text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::BOLD).child(format!("namiOS {version}")));
             }
             for (i, s) in sections.iter().enumerate() {
                 let mut part = div().flex().flex_col().gap(px(7.));
@@ -256,7 +256,7 @@ impl Render for WhatsNew {
             }))
             .bg(rgb(color::panel()))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(
                 div()
                     .flex_none()
@@ -267,7 +267,7 @@ impl Render for WhatsNew {
                     .pt(px(30.))
                     .pb(px(18.))
                     .child(div().text_size(px(text::CALLOUT)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(color::muted())).child("namiOS was updated"))
-                    .child(div().text_size(px(text::DIALOG)).font_weight(FontWeight::BOLD).child(self.title())),
+                    .child(div().text_size(px(text::DIALOG)).font_family(crate::look::headings()).font_weight(FontWeight::BOLD).child(self.title())),
             )
             .child(div().id("whats-new-notes").flex_1().min_h_0().overflow_y_scroll().child(body))
             .child(div().flex_none().h(px(1.)).bg(rgb(color::line())))

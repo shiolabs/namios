@@ -394,19 +394,20 @@ pub fn pressed(taught: &[Taught], key: &str, held: crate::namios::try_keys::Mods
         .map(|t| t.lesson)
 }
 
-/// Merged in niri's order: namios-shell, the layout's namios-windows file, keys-mac.kdl in Mac
+/// Merged in niri's order: namios-niri, namios-shell's part, the layout's namios-windows file, keys-mac.kdl in Mac
 /// mode. A later bind of a key replaces the earlier and moves to the end; `unbind` removes it.
 fn shipped_binds(mac: bool, layout: Layout) -> Vec<Bound> {
-    const LOOK: &str = include_str!("../packages/namios-shell/package.nami");
+    const NIRI: &str = include_str!("../packages/namios-niri/package.nami");
+    const SHELL: &str = include_str!("../packages/namios-shell/package.nami");
     const WINDOWS: &str = include_str!("../packages/namios-windows/package.nami");
-    let mut files = vec![file_in(LOOK, "/etc/niri/config.kdl")];
+    let mut files = vec![file_in(NIRI, "/etc/niri/config.kdl"), file_in(SHELL, "/etc/niri/shell.kdl")];
     match layout {
         Layout::Tiling => files.push(file_in(WINDOWS, "/etc/namios/windows-tiling.kdl")),
         Layout::Floating => files.push(file_in(WINDOWS, "/etc/namios/windows-floating.kdl")),
         Layout::Scrolling => {}
     }
     if mac {
-        files.push(file_in(LOOK, "/etc/namios/keys-mac.kdl"));
+        files.extend([file_in(NIRI, "/etc/namios/keys-mac.kdl"), file_in(SHELL, "/etc/niri/shell-mac.kdl")]);
     }
     merged(&files)
 }

@@ -1,0 +1,11 @@
+#!/bin/sh
+# One line for each task: id, done, text. In the component's own data folder.
+set -e
+file=$HOME/tasks
+touch "$file"
+case $1 in
+	add) [ -z "$2" ] || printf '%s\tfalse\t%s\n' "$(date +%s%N)" "$(printf '%s' "$2" | tr '\t\n' '  ')" >>"$file" ;;
+	set-done) awk -F '\t' -v OFS='\t' -v id="$2" -v done="$3" '$1 == id { $2 = done } 1' "$file" >"$file.new" && mv "$file.new" "$file" ;;
+	clear) awk -F '\t' '$2 != "true"' "$file" >"$file.new" && mv "$file.new" "$file" ;;
+	all) cat "$file" ;;
+esac

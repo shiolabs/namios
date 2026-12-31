@@ -72,7 +72,7 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
                 list.remove(i);
                 write(this, list, cx);
             }));
-            let icon = div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded(px(shape::ROW)).bg(color::push()).child(crate::icons::glyph(item.kind.icon(), 15., color::muted()));
+            let icon = div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded(crate::look::round(shape::ROW)).bg(color::push()).child(crate::icons::glyph(item.kind.icon(), 15., color::muted()));
             crate::look::group_row(i + 1 == n)
                 .min_h(px(52.))
                 .child(icon)
@@ -92,9 +92,9 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
 
     let data = sample();
     let noop: faces::Act = Rc::new(|_, _| {});
-    let tiles = KINDS.into_iter().chain(layout::plugin_kinds()).enumerate().map(|(k, kind)| {
+    let tiles = KINDS.into_iter().chain(layout::component_kinds()).enumerate().map(|(k, kind)| {
         let item = Item::new(kind, Size::Small);
-        // (A plugin's isn't run here: its icon and name.)
+        // (A component's isn't run here: its icon and name.)
         let preview = faces::frame(Size::Small, rgb(color::panel())).child(faces::face(1000 + k, &item, &data, Look::default(), noop.clone()));
         let add = div().flex().gap(px(4.)).children(kind.sizes().iter().map(|s| {
             let (s, list) = (*s, items.clone());
@@ -111,7 +111,7 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
             .gap(px(8.))
             .p(px(16.))
             .items_center()
-            .rounded(px(shape::MODULE))
+            .rounded(crate::look::round(shape::MODULE))
             .bg(color::module())
             .border_1()
             .border_color(color::module_line())

@@ -1,0 +1,82 @@
+from std import {
+	list
+	time
+}
+from desktop import dock
+from ui import {
+	layout
+	shape
+}
+
+component "Orbit" {
+	about "The Dock on a quarter circle in the corner, around the time."
+	places {
+		dock
+	}
+	every "30s"
+	data {
+		all dock.apps
+		apps list.first all 6
+		clock time.now
+		day time.day clock
+	}
+	dock {
+		at bottom-right
+		x 160
+		y 160
+		layout.layers {
+			shape.box {
+				width 480
+				height 480
+				radius 240
+				fill surface
+			}
+			shape.box {
+				x -44
+				y -36
+				align center
+				shape.text "{clock}" {
+					size 32
+					weight semibold
+				}
+				shape.text day {
+					size 13
+					color muted
+				}
+			}
+			layout.circle 188 {
+				from 272
+				to 358
+				item 56
+				for app in apps {
+					layout.layers {
+						shape.box {
+							width 56
+							height 56
+							radius 28
+							about app.name
+							align center
+							justify center
+							grow 1.25
+							shape.image app.icon {
+								size 44
+							}
+							click {
+								dock.open app.id
+							}
+						}
+						if app.open {
+							shape.box {
+								y 22
+								width 4
+								height 4
+								radius 2
+								fill text
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

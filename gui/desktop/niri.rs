@@ -25,7 +25,14 @@ fn soon<T: Send + 'static>(what: impl FnOnce() -> T + Send + 'static) -> Option<
 }
 
 /// On a background thread, preserving order.
+/// In a command that ends right after: niri is told before `tell` returns.
+pub static AT_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn tell(request: Value) {
+    if AT_ONCE.load(std::sync::atomic::Ordering::Relaxed) {
+        ask(&request);
+        return;
+    }
     static TOLD: OnceLock<Sender<Value>> = OnceLock::new();
     let told = TOLD.get_or_init(|| {
         let (send, asked) = channel::<Value>();
@@ -120,19 +127,30 @@ pub fn load_config() {
 
 /// `page` "" is the first page.
 pub fn open_settings(page: &str) {
-    // nami-gui reads this file on start and while open.
+    say_page(page);
+    std::thread::spawn(show_settings);
+}
+
+pub fn open_settings_now(page: &str) {
+    say_page(page);
+    show_settings();
+}
+
+/// nami-gui reads this file on start and while open.
+fn say_page(page: &str) {
     if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
         let _ = std::fs::write(std::path::Path::new(&dir).join("nami-gui-settings"), page);
     }
-    std::thread::spawn(|| {
-        let open = ask(&json!("Windows")).and_then(|a| {
-            a["Ok"]["Windows"].as_array()?.iter().find(|w| w["app_id"] == "nami-gui" && (w["title"] == "Settings" || w["title"] == "Apps"))?["id"].as_u64()
-        });
-        match open {
-            Some(id) => focus_window(id),
-            None => tell(json!({"Action": {"Spawn": {"command": ["nami-gui", "--settings"]}}})),
-        }
+}
+
+fn show_settings() {
+    let open = ask(&json!("Windows")).and_then(|a| {
+        a["Ok"]["Windows"].as_array()?.iter().find(|w| w["app_id"] == "nami-gui" && (w["title"] == "Settings" || w["title"] == "Apps"))?["id"].as_u64()
     });
+    match open {
+        Some(id) => focus_window(id),
+        None => tell(json!({"Action": {"Spawn": {"command": ["nami-gui", "--settings"]}}})),
+    }
 }
 
 pub fn quit() {

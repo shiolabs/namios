@@ -99,7 +99,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             None => button("mv-open", if opening { "Opening…" } else { "Open" }, false, !opening),
         };
         let row = crate::look::group().id(ElementId::NamedInteger("mv-disk".into(), i as u64)).flex().items_center().gap(px(14.)).p(px(14.))
-            .child(div().size(px(40.)).rounded(px(crate::look::shape::CONTROL)).bg(color::push()).flex().items_center().justify_center().child(glyph(if d.kind.as_deref() == Some("copied") { "folder" } else { "disk" }, 20., color::muted())))
+            .child(div().size(px(40.)).rounded(crate::look::round(crate::look::shape::CONTROL)).bg(color::push()).flex().items_center().justify_center().child(glyph(if d.kind.as_deref() == Some("copied") { "folder" } else { "disk" }, 20., color::muted())))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
                 .child(div().text_size(px(text::SECTION)).font_weight(FontWeight::SEMIBOLD).child(crate::tip::cut(d.title())))
                 .child(muted(d.line())))
@@ -153,7 +153,7 @@ fn chosen(g: &mut Shell, page: Div, root: String, cx: &mut Context<Shell>) -> Di
     for (i, item) in p.items.iter().enumerate() {
         let on = !skipped.contains(&item.key);
         let key = item.key.clone();
-        let tick = div().size(px(18.)).flex_none().rounded(px(crate::look::shape::SMALL)).border_1().border_color(if on { rgb(color::accent_fill()) } else { color::switch_off() }).bg(rgb(if on { color::accent_fill() } else { color::panel() })).flex().items_center().justify_center()
+        let tick = div().size(px(18.)).flex_none().rounded(crate::look::round(crate::look::shape::SMALL)).border_1().border_color(if on { rgb(color::accent_fill()) } else { color::switch_off() }).bg(rgb(if on { color::accent_fill() } else { color::panel() })).flex().items_center().justify_center()
             .when(on, |d| d.child(glyph("check", 13., color::on_accent())));
         list = list.child(
             div().id(ElementId::NamedInteger("mv-item".into(), i as u64)).flex().items_center().gap(px(12.)).px(px(crate::look::shape::MODULE_INSET)).py(px(9.)).cursor_pointer().press_row().hover(|s| s.bg(color::hover_pill()))

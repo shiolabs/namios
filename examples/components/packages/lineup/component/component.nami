@@ -1,0 +1,59 @@
+from desktop import switcher
+from ui import shape
+
+component "Lineup" {
+	about "The window switcher as a row of app icons with the picked one large, in place of namiOS's."
+	places {
+		screen
+	}
+	data {
+		apps switcher.apps
+	}
+	screen {
+		at bottom
+		y -56
+		replaces switcher
+		shape.box {
+			direction row
+			height 108
+			padding 22
+			gap 18
+			radius 54
+			align center
+			fill surface
+			for a in apps {
+				if a.selected {
+					shape.box {
+						direction row
+						gap 14
+						align center
+						about a.name
+						click {
+							switcher.open a.id
+						}
+						shape.image a.icon {
+							size 72
+						}
+						shape.text a.name {
+							size 20
+							weight semibold
+							max-width 220
+						}
+					}
+				}
+				else {
+					shape.box {
+						about a.name
+						click {
+							switcher.open a.id
+						}
+						shape.image a.icon {
+							size 44
+							opacity 0.7
+						}
+					}
+				}
+			}
+		}
+	}
+}

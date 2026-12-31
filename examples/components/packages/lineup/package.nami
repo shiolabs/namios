@@ -1,0 +1,8 @@
+// The window switcher as a row of app icons with the picked one large, in place of namiOS's.
+package lineup {
+	files {
+		~/.local/share/nami/components/lineup {
+			source ./component
+		}
+	}
+}

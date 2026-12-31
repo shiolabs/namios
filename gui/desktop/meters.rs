@@ -56,6 +56,12 @@ pub fn remember(processor: u32, memory: u32) {
     }
 }
 
+/// Both, as JSON lists.
+pub fn remembered() -> (String, String) {
+    let list = |h: &VecDeque<f32>| serde_json::json!(h.iter().map(|v| v.round() as u32).collect::<Vec<_>>()).to_string();
+    HISTORY.lock().map(|h| (list(&h.processor), list(&h.memory))).unwrap_or_else(|_| ("[]".into(), "[]".into()))
+}
+
 fn push(history: &mut VecDeque<f32>, value: f32) {
     while history.len() >= SECONDS {
         history.pop_front();
@@ -618,7 +624,7 @@ impl Meters {
             .items_end()
             .gap(px(if cores.len() > 24 { 1. } else { 2. }))
             .children(cores.iter().enumerate().map(|(i, c)| {
-                div().flex_1().h_full().flex().flex_col().justify_end().rounded(px(2.)).bg(well(0x14)).overflow_hidden().child(crate::motion::fill_up(gpui::ElementId::NamedInteger("core".into(), i as u64), c / 100., div().w_full().bg(rgb(color::fill()))))
+                div().flex_1().h_full().flex().flex_col().justify_end().rounded(crate::look::round(2.)).bg(well(0x14)).overflow_hidden().child(crate::motion::fill_up(gpui::ElementId::NamedInteger("core".into(), i as u64), c / 100., div().w_full().bg(rgb(color::fill()))))
             }))
             .into_any_element()
     }
@@ -645,9 +651,9 @@ impl Meters {
         };
         let icon: AnyElement = match &g.icon {
             Some(path) => gpui::img(crate::pictures::sharp(path, 20.)).size(px(20.)).flex_none().into_any_element(),
-            None => div().size(px(20.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).bg(well(0x14)).text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).child(g.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()).into_any_element(),
+            None => div().size(px(20.)).flex_none().flex().items_center().justify_center().rounded(crate::look::round(5.)).bg(well(0x14)).text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).child(g.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()).into_any_element(),
         };
-        let line = || div().h(px(ROW)).flex().flex_none().items_center().gap(px(10.)).px(px(10.)).rounded(px(crate::look::shape::ROW));
+        let line = || div().h(px(ROW)).flex().flex_none().items_center().gap(px(10.)).px(px(10.)).rounded(crate::look::round(crate::look::shape::ROW));
         let asking = self.asking.as_ref().filter(|(key, _)| *key == g.key).map(|(_, sure)| *sure);
         if let Some(sure) = asking {
             let said = if sure { format!("Force quit {}?", g.name) } else { format!("Quit {}?", g.name) };
@@ -855,15 +861,14 @@ impl Render for Meters {
             .size_full()
             .flex()
             .justify_end()
-            .items_start()
+            .map(|d| surface::by_the_bar(d, MARGIN))
             .pr(px(self.right))
-            .pt(px(MARGIN))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.grown.leave(window, cx)))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(panel)
     }
 }

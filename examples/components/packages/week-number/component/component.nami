@@ -1,0 +1,36 @@
+from ./functions import calendar
+
+component "Week number" {
+	about "The ISO week number, and how much of the year has passed."
+	places {
+		bar
+		widget
+	}
+	every "10m"
+	data {
+		today calendar.today
+	}
+	view {
+		section {
+			row "Week" today.week
+			row "Day of the year" today.day
+			progress "{today.year}" today.passed {
+				detail "{today.passed} %"
+			}
+		}
+	}
+	widget {
+		size small
+		text "Week"
+		text "{today.week}" {
+			headline true
+		}
+		progress "{today.year}" today.passed {
+			detail "{today.passed} %"
+		}
+	}
+	bar {
+		icon "calendar"
+		text "Week {today.week}"
+	}
+}

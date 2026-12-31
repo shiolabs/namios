@@ -1057,7 +1057,7 @@ impl Render for Password {
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(px(crate::look::shape::CONTROL))
+            .rounded(crate::look::round(crate::look::shape::CONTROL))
             .border_1()
             .border_color(rgb(edge))
             .bg(rgb(if dark { color::ground() } else { color::panel() }))
@@ -1119,7 +1119,7 @@ impl Render for Password {
                             .flex_col()
                             .gap(px(6.))
                             .p(px(12.))
-                            .rounded(px(crate::look::shape::CONTROL))
+                            .rounded(crate::look::round(crate::look::shape::CONTROL))
                             .bg(rgb(color::soft()))
                             .text_size(px(text::META))
                             .children(self.asked.details.iter().map(|(k, v)| {
@@ -1134,7 +1134,7 @@ impl Render for Password {
                 })
         });
 
-        let button = |id: &'static str| div().id(id).flex_1().h(px(crate::look::shape::BUTTON_LARGE)).flex().items_center().justify_center().rounded(px(crate::look::shape::CONTROL)).text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM);
+        let button = |id: &'static str| div().id(id).flex_1().h(px(crate::look::shape::BUTTON_LARGE)).flex().items_center().justify_center().rounded(crate::look::round(crate::look::shape::CONTROL)).text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM);
         let cancel = button("cancel")
             .border_1()
             .border_color(rgb(color::line()))
@@ -1164,7 +1164,7 @@ impl Render for Password {
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(div().absolute().top_0().left_0().size_full().bg(rgba(surface::DIM)).opacity(shown))
             .child(
                 div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(
@@ -1175,7 +1175,7 @@ impl Render for Password {
                         .w(px(400.))
                         .flex()
                         .flex_col()
-                        .rounded(px(surface::RADIUS))
+                        .rounded(crate::look::round(surface::RADIUS))
                         .border_1()
                         .border_color(rgb(color::line()))
                         .bg(rgb(color::panel()))
@@ -1193,7 +1193,7 @@ impl Render for Password {
                                         .items_center()
                                         .gap(px(6.))
                                         .child(div().mb(px(6.)).size(px(44.)).flex().items_center().justify_center().rounded_full().bg(rgba((color::text() << 8) | 0x14)).child(glyph("lock", 20., color::text())))
-                                        .child(div().text_center().text_size(px(text::HEADLINE)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(self.asked.title.clone()))
+                                        .child(div().text_center().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).child(self.asked.title.clone()))
                                         .child(div().text_center().text_size(px(text::CALLOUT)).line_height(px(19.)).text_color(rgb(color::muted())).child(line)),
                                 )
                                 .when(several, |d| d.child(div().mt(px(16.)).flex().flex_wrap().justify_center().gap(px(6.)).children(admins)))

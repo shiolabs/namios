@@ -1,0 +1,8 @@
+// Sunrise, sunset and the length of the day at one place.
+package sunrise-sunset {
+	files {
+		~/.local/share/nami/components/sunrise-sunset {
+			source ./component
+		}
+	}
+}

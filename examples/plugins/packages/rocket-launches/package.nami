@@ -1,8 +1,0 @@
-// The next orbital launches.
-package rocket-launches {
-	files {
-		~/.local/share/nami/plugins/rocket-launches {
-			source ./plugin
-		}
-	}
-}

@@ -204,13 +204,13 @@ pub fn frame(size: Size, fill: Rgba) -> Div {
         .flex_none()
         .relative()
         .overflow_hidden()
-        .rounded(px(RADIUS))
+        .rounded(crate::look::round(RADIUS))
         .bg(fill)
         .border_1()
-        .border_color(if crate::look::desktop_lens().is_some() { crate::look::glass_line() } else { rgba((color::card_line() << 8) | 0xb0) })
+        .border_color(crate::look::line_or(if crate::look::desktop_lens().is_some() { crate::look::glass_line() } else { rgba((color::card_line() << 8) | 0xb0) }))
         .shadow(crate::look::material(crate::look::Depth::Panel))
         .text_color(rgb(color::text()))
-        .font_family("Geist")
+        .font_family(crate::look::font())
 }
 
 pub const RADIUS: f32 = 22.;
@@ -228,8 +228,8 @@ pub fn face(key: usize, item: &Item, d: &Data, look: Look, act: Act) -> AnyEleme
         Kind::Photos => photos(item.size, d, look).into_any_element(),
         Kind::Note => note(item.size, d, look, inside()).into_any_element(),
         Kind::Places => places(key, item.size, d, look, act, inside()).into_any_element(),
-        // Drawn from what it says (plugin_widget.rs); here, where nothing runs, its name.
-        Kind::Plugin(_) => empty(item.kind.icon(), item.kind.name()).into_any_element(),
+        // Drawn from what it says (component_widget.rs); here, where nothing runs, its name.
+        Kind::Component(_) => empty(item.kind.icon(), item.kind.name()).into_any_element(),
     }
 }
 
@@ -728,7 +728,7 @@ fn art(p: &Playing, size: f32, look: Look) -> Div {
     div()
         .size(px(size))
         .flex_none()
-        .rounded(px(if size > 80. { shape::CARD } else { shape::CONTROL }))
+        .rounded(crate::look::round(if size > 80. { shape::CARD } else { shape::CONTROL }))
         .overflow_hidden()
         .bg(rgb(color::soft()))
         .flex()
@@ -772,7 +772,7 @@ fn playing(key: usize, size: Size, d: &Data, look: Look, act: Act, inside: Div) 
 
 fn photos(_size: Size, d: &Data, look: Look) -> Div {
     match &d.photo {
-        Some(file) => div().size_full().child(img(file.clone()).size_full().rounded(px(RADIUS - 1.)).object_fit(ObjectFit::Cover).grayscale(look.quiet)),
+        Some(file) => div().size_full().child(img(file.clone()).size_full().rounded(crate::look::round(RADIUS - 1.)).object_fit(ObjectFit::Cover).grayscale(look.quiet)),
         None => div().size_full().p(px(16.)).child(empty("image", "Photos from your Pictures folder appear here.")),
     }
 }
@@ -817,7 +817,7 @@ fn places(key: usize, size: Size, d: &Data, _look: Look, act: Act, inside: Div) 
                 .items_center()
                 .justify_center()
                 .gap(px(5.))
-                .rounded(px(shape::CONTROL))
+                .rounded(crate::look::round(shape::CONTROL))
                 .cursor_pointer()
                 .hover(|s| s.bg(color::hover_pill()))
                 .active(|s| s.opacity(0.7))
@@ -827,7 +827,7 @@ fn places(key: usize, size: Size, d: &Data, _look: Look, act: Act, inside: Div) 
                     act(Do::Place(i), cx)
                 })
                 .child(match &place.picture {
-                    Picture::Glyph(name) => div().size(px(38.)).flex().items_center().justify_center().rounded(px(shape::CONTROL)).bg(gpui::rgba((color::text() << 8) | 0x0f)).child(glyph(name, 19., color::text())).into_any_element(),
+                    Picture::Glyph(name) => div().size(px(38.)).flex().items_center().justify_center().rounded(crate::look::round(shape::CONTROL)).bg(gpui::rgba((color::text() << 8) | 0x0f)).child(glyph(name, 19., color::text())).into_any_element(),
                     Picture::File(file) => img(file.clone()).size(px(38.)).into_any_element(),
                 })
                 .child(div().max_w_full().px(px(4.)).text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).truncate().child(place.name.clone()))

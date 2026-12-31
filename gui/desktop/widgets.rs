@@ -184,6 +184,21 @@ pub fn add(kind: Kind, size: Size, cx: &mut App) {
     save(now, cx);
 }
 
+/// A component's widget, where there's room if it has none yet; without a size it's taken away.
+pub fn of_component(id: &str, size: Option<Size>, cx: &mut App) {
+    let mut now = current_items(cx);
+    let has = now.iter().any(|i| i.kind.component() == Some(id));
+    match size {
+        Some(size) if !has => match Kind::of(&format!("component:{id}")) {
+            Some(kind) => now.push(Item::new(kind, size)),
+            None => return,
+        },
+        None if has => now.retain(|i| i.kind.component() != Some(id)),
+        _ => return,
+    }
+    save(now, cx);
+}
+
 fn remove(index: usize, cx: &mut App) {
     let mut now = current_items(cx);
     if index < now.len() {
@@ -299,7 +314,7 @@ fn open_for(item: &Item, x: f32, cx: &mut App) {
             crate::bounded::go(std::process::Command::new("xdg-open").arg(file));
         }
         Kind::Places => {}
-        Kind::Plugin(_) => crate::plugin_desk::open_for(item.kind, x, cx),
+        Kind::Component(_) => crate::component_desk::open_for(item.kind, x, cx),
     }
 }
 
@@ -335,9 +350,9 @@ pub fn seen(cx: &App) -> bool {
     editing(cx) || state.workspaces.iter().filter(|w| w.active).any(|w| !state.windows.iter().any(|x| !x.minimized && !x.hidden && x.workspace == Some(w.id)))
 }
 
-/// The plugins with a widget placed.
-pub fn plugins_placed(cx: &App) -> Vec<String> {
-    let mut all: Vec<String> = current_items(cx).iter().filter_map(|i| i.kind.plugin().map(String::from)).collect();
+/// The components with a widget placed.
+pub fn components_placed(cx: &App) -> Vec<String> {
+    let mut all: Vec<String> = current_items(cx).iter().filter_map(|i| i.kind.component().map(String::from)).collect();
     all.sort();
     all.dedup();
     all
@@ -450,16 +465,6 @@ impl Render for Widgets {
             let (x, y) = held.unwrap_or((x, y));
             rects.push(Some((x, y, item.size)));
         }
-        let mut taken: Vec<(i32, i32, i32, i32)> = items.iter().zip(&places).filter_map(|(i, p)| Some(i.rect((*p)?))).collect();
-        let mut plugin_cards = Vec::new();
-        for card in cx.global::<Extras>().0.read(cx).cards.iter().filter(|c| !c.text.is_empty()) {
-            if let Some(at) = layout::free_place(Size::Medium, &taken, grid, None, right) {
-                taken.push((at.0, at.1, 4, 2));
-                let (x, y) = origin(at);
-                rects.push(Some((x, y, Size::Medium)));
-                plugin_cards.push((x, y, card.clone()));
-            }
-        }
 
         // Only widgets take the pointer; when editing, everything.
         if self.editing {
@@ -487,7 +492,7 @@ impl Render for Widgets {
         if let Some(((c, r), s)) = target {
             let (x, y) = origin((c, r));
             let (w, h) = s.pixels();
-            cards.push(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).rounded(px(faces::RADIUS)).bg(rgba(0xffffff1f)).border_2().border_color(rgba(0xffffff66)).into_any_element());
+            cards.push(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).rounded(crate::look::round(faces::RADIUS)).bg(rgba(0xffffff1f)).border_2().border_color(rgba(0xffffff66)).into_any_element());
         }
         if !editing_elsewhere {
             for (i, item) in items.iter().enumerate() {
@@ -519,7 +524,7 @@ impl Render for Widgets {
                 };
                 let item_for_act = item.clone();
                 let actor: faces::Act = Rc::new(move |what, cx| act(&item_for_act, what, cx));
-                let face = match item.kind.plugin().and_then(|id| crate::plugin_desk::face(id, quiet, self.editing, cx)) {
+                let face = match item.kind.component().and_then(|id| crate::component_desk::face(id, quiet, self.editing, cx)) {
                     Some(view) => view.into_any_element(),
                     None => faces::face(i, item, &data, look, actor),
                 };
@@ -546,7 +551,7 @@ impl Render for Widgets {
                         cx.stop_propagation();
                         let anchor = Bounds::new(e.position, size(gpui::px(1.), gpui::px(1.)));
                         let current = item_for_menu.size;
-                        // (A plugin's has the one size.)
+                        // (A component's has the one size.)
                         let sizes = item_for_menu.kind.sizes();
                         let mut entries: Vec<crate::menu::Entry> = sizes.iter().enumerate().filter(|_| sizes.len() > 1).map(|(n, s)| menu_entry(n as i32, s.name(), *s == current)).collect();
                         if !entries.is_empty() { entries.push(crate::menu::Entry { label: String::new(), enabled: false, separator: true, ticked: false, children: Vec::new(), keys: None, id: 0 }); }
@@ -599,35 +604,12 @@ impl Render for Widgets {
             self.dropped = None;
         }
 
-        if !editing_elsewhere {
-            for (x, y, card) in plugin_cards {
-                cards.push(
-                    div()
-                        .absolute()
-                        .left(px(x))
-                        .top(px(y))
-                        .child(
-                            faces::frame(Size::Medium, fill).child(
-                                div()
-                                    .size_full()
-                                    .p(px(16.))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.))
-                                    .child(div().text_size(px(text::CALLOUT)).font_weight(FontWeight::SEMIBOLD).text_color(rgb(if quiet { color::muted() } else { color::text() })).child(card.title.clone()))
-                                    .children(card.text.lines().take(6).map(|l| div().text_size(px(text::META)).line_height(px(16.)).child(crate::tip::cut(l.to_string())))),
-                            ),
-                        )
-                        .into_any_element(),
-                );
-            }
-        }
         let editing = self.editing;
         let root = div()
             .id("widgets")
             .size_full()
             .relative()
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .text_color(rgb(color::text()))
             .track_focus(&self.focus)
             .on_key_down(|e: &gpui::KeyDownEvent, _, cx| {
@@ -726,7 +708,7 @@ fn gallery(batteries: bool, cx: &mut Context<Widgets>) -> gpui::Div {
             .items_center()
             .justify_center()
             .gap(px(8.))
-            .rounded(px(shape::CARD))
+            .rounded(crate::look::round(shape::CARD))
             .bg(rgb(color::soft()))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(color::line())))
@@ -735,10 +717,10 @@ fn gallery(batteries: bool, cx: &mut Context<Widgets>) -> gpui::Div {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| add(kind, kind.sizes()[0], cx))
             .when(matches!(kind, Kind::Clock), |d| d.child(crate::look::placed("widgets-add-clock")))
-            .child(div().size(px(36.)).flex().items_center().justify_center().rounded(px(shape::CONTROL)).bg(crate::surface::well(0x0f)).child(glyph(kind.icon(), 18., color::text())))
+            .child(div().size(px(36.)).flex().items_center().justify_center().rounded(crate::look::round(shape::CONTROL)).bg(crate::surface::well(0x0f)).child(glyph(kind.icon(), 18., color::text())))
             .child(div().max_w_full().px(px(6.)).text_size(px(text::META)).font_weight(FontWeight::MEDIUM).child(crate::tip::cut(kind.name())))
     };
-    let tiles: Vec<_> = KINDS.into_iter().chain(layout::plugin_kinds()).filter(|k| k.offered(batteries)).map(|k| tile(k, cx)).collect();
+    let tiles: Vec<_> = KINDS.into_iter().chain(layout::component_kinds()).filter(|k| k.offered(batteries)).map(|k| tile(k, cx)).collect();
     div()
         .absolute()
         .bottom(px(16.))
@@ -754,7 +736,7 @@ fn gallery(batteries: bool, cx: &mut Context<Widgets>) -> gpui::Div {
                 .flex_col()
                 .gap(px(12.))
                 .p(px(16.))
-                .rounded(px(shape::FLOATING))
+                .rounded(crate::look::round(shape::FLOATING))
                 .bg(rgb(color::panel()))
                 .border_1()
                 .border_color(rgb(color::line()))

@@ -1,0 +1,128 @@
+from ui import {
+	layout
+	shape
+}
+from desktop import media
+
+component "Vinyl" {
+	about "What plays, as its round cover with the buttons on it."
+	places {
+		screen
+	}
+	data {
+		song media.now
+	}
+	screen {
+		at bottom-left
+		x 24
+		y -24
+		if song {
+			shape.box {
+				align center
+				gap 12
+				layout.layers {
+					if song.art {
+						shape.image song.art {
+							size 280
+							radius 140
+							about song.title
+						}
+					}
+					else {
+						shape.box {
+							width 280
+							height 280
+							radius 140
+							fill surface
+						}
+					}
+					shape.box {
+						direction row
+						gap 12
+						align center
+						shape.box {
+							width 44
+							height 44
+							radius 22
+							fill surface
+							align center
+							justify center
+							grow 1.1
+							about "Previous"
+							shape.icon "previous" {
+								size 18
+							}
+							click {
+								media.previous
+							}
+						}
+						if song.playing {
+							shape.box {
+								width 72
+								height 72
+								radius 36
+								fill surface
+								align center
+								justify center
+								grow 1.1
+								about "Play or pause"
+								shape.icon "pause" {
+									size 28
+								}
+								click {
+									media.toggle
+								}
+							}
+						}
+						else {
+							shape.box {
+								width 72
+								height 72
+								radius 36
+								fill surface
+								align center
+								justify center
+								grow 1.1
+								about "Play or pause"
+								shape.icon "play" {
+									size 28
+								}
+								click {
+									media.toggle
+								}
+							}
+						}
+						shape.box {
+							width 44
+							height 44
+							radius 22
+							fill surface
+							align center
+							justify center
+							grow 1.1
+							about "Next"
+							shape.icon "next" {
+								size 18
+							}
+							click {
+								media.next
+							}
+						}
+					}
+				}
+				shape.box {
+					direction row
+					height 36
+					padding 14
+					radius 18
+					align center
+					fill surface
+					shape.text song.title {
+						size 13
+						weight medium
+					}
+				}
+			}
+		}
+	}
+}

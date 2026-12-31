@@ -77,7 +77,7 @@ impl Asking {
 fn picture(index: usize, on: bool) -> gpui::Div {
     let (ink, off) = (if on { color::fill() } else { color::muted() }, color::line());
     let screen = |w: f32, lit: bool, mark: bool| {
-        div().w(px(w)).h(px(w * 0.62)).flex().items_center().justify_center().rounded(px(4.)).border_2().border_color(rgb(if lit { ink } else { off })).when(lit, |d| d.bg(gpui::rgba((ink << 8) | 0x30))).when(mark, |d| d.child(div().size(px(9.)).rounded(px(2.)).bg(rgb(ink))))
+        div().w(px(w)).h(px(w * 0.62)).flex().items_center().justify_center().rounded(crate::look::round(4.)).border_2().border_color(rgb(if lit { ink } else { off })).when(lit, |d| d.bg(gpui::rgba((ink << 8) | 0x30))).when(mark, |d| d.child(div().size(px(9.)).rounded(crate::look::round(2.)).bg(rgb(ink))))
     };
     let (a, b): (gpui::Div, gpui::Div) = match index {
         0 => (screen(46., true, true), screen(46., true, true)),
@@ -102,7 +102,7 @@ impl Render for Asking {
                 .gap(px(6.))
                 .px(px(10.))
                 .py(px(16.))
-                .rounded(px(crate::look::shape::CARD))
+                .rounded(crate::look::round(crate::look::shape::CARD))
                 .cursor_pointer()
                 .press_row()
                 .when(on, |d| d.bg(rgb(color::soft())))
@@ -128,14 +128,14 @@ impl Render for Asking {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(
                 crate::surface::panel("panel", cx)
                     .flex()
                     .flex_col()
                     .gap(px(8.))
                     .p(px(12.))
-                    .child(div().px(px(10.)).pt(px(8.)).text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).child(self.question.clone()))
+                    .child(div().px(px(10.)).pt(px(8.)).text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).child(self.question.clone()))
                     .child(div().flex().children(tiles)),
             )
     }

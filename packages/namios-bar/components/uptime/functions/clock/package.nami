@@ -1,0 +1,8 @@
+package clock {
+	functions {
+		uptime {
+			run "./uptime"
+			returns duration
+		}
+	}
+}

@@ -1,0 +1,8 @@
+// The volume and the brightness as a ring.
+package dial {
+	files {
+		~/.local/share/nami/components/dial {
+			source ./component
+		}
+	}
+}

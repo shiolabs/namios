@@ -1,0 +1,8 @@
+// A Dock in your order: drag an icon to its place.
+package sorted-dock {
+	files {
+		~/.local/share/nami/components/sorted-dock {
+			source ./component
+		}
+	}
+}

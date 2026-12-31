@@ -1,8 +1,0 @@
-// The largest folders in a folder.
-package disk-usage {
-	files {
-		~/.local/share/nami/plugins/disk-usage {
-			source ./plugin
-		}
-	}
-}

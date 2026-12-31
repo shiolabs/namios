@@ -228,7 +228,7 @@ impl Render for Clipboard {
                 }))
                 .on_click(cx.listener(move |this, _, window, cx| this.copy(i, window, cx)))
                 .child(match copied.picture.clone() {
-                    Some(picture) => img(picture).h(px(36.)).w(px(64.)).flex_none().object_fit(gpui::ObjectFit::Cover).rounded(px(crate::look::shape::ROW - 2.)).into_any_element(),
+                    Some(picture) => img(picture).h(px(36.)).w(px(64.)).flex_none().object_fit(gpui::ObjectFit::Cover).rounded(crate::look::round(crate::look::shape::ROW - 2.)).into_any_element(),
                     None => div().size(px(26.)).flex().flex_none().items_center().justify_center().rounded_full().bg(color::round_off()).child(glyph(if copied.is_picture { "image" } else { "text" }, 13., color::text())).into_any_element(),
                 })
                 .child(div().flex_1().min_w_0().child(crate::tip::cut(words)))
@@ -269,7 +269,7 @@ impl Render for Clipboard {
             .items_center()
             .gap(px(8.))
             .px(px(10.))
-            .rounded(px(crate::look::shape::ROW))
+            .rounded(crate::look::round(crate::look::shape::ROW))
             .bg(color::steadied(color::round_off()))
             .child(glyph("search", 14., color::muted()))
             .child(div().flex_1().min_w_0().child(self.search.clone()));
@@ -314,7 +314,7 @@ impl Render for Clipboard {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.grown.leave(window, cx)))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(panel)
     }
 }

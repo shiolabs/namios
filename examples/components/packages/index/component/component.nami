@@ -1,0 +1,99 @@
+from ui import {
+	motion
+	shape
+}
+from desktop import apps
+
+component "Index" {
+	about "All apps as a list with large names. Type to find one."
+	places {
+		screen
+	}
+	data {
+		typed apps.typed
+		found apps.found
+	}
+	screen {
+		at left
+		x 24
+		replaces all-apps
+		shape.box {
+			width 420
+			padding 16
+			gap 12
+			radius 28
+			fill surface
+			shadow deep
+			motion.enter right
+			shape.box {
+				padding 8
+				if typed {
+					shape.text typed {
+						size 28
+						weight semibold
+						max-width 370
+					}
+				}
+				else {
+					shape.text "All Apps" {
+						size 28
+						weight semibold
+						color muted
+						opacity 0.6
+					}
+				}
+			}
+			shape.box {
+				max-height 560
+				scroll down
+				for app in found {
+					if app.selected {
+						shape.box {
+							direction row
+							align center
+							gap 14
+							padding 8
+							radius 14
+							fill soft
+							about app.name
+							press-fill soft
+							shape.image app.icon {
+								size 36
+							}
+							shape.text app.name {
+								size 20
+								weight medium
+								max-width 300
+							}
+							click {
+								apps.open app.id
+							}
+						}
+					}
+					else {
+						shape.box {
+							direction row
+							align center
+							gap 14
+							padding 8
+							radius 14
+							about app.name
+							press-fill soft
+							shape.image app.icon {
+								size 36
+							}
+							shape.text app.name {
+								size 20
+								weight medium
+								max-width 300
+							}
+							click {
+								apps.open app.id
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

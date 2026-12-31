@@ -1,0 +1,84 @@
+from ui import {
+	input
+	motion
+	shape
+}
+from desktop import apps
+
+component "App Drawer" {
+	about "All apps in a drawer that comes up from the bottom edge."
+	places {
+		screen
+	}
+	state {
+		open false
+	}
+	data {
+		all apps.all
+	}
+	screen {
+		at bottom
+		layer top
+		shape.box {
+			align center
+			about "Apps"
+			input.hover {
+				set open input.on
+			}
+			if open {
+				shape.box {
+					width 728
+					max-height 400
+					padding 20
+					radius 28
+					scroll down
+					fill surface
+					shadow deep
+					motion.enter up
+					motion.leave down
+					shape.box {
+						direction row
+						wrap true
+						gap 8
+						for app in all {
+							shape.box {
+								width 104
+								height 104
+								radius 18
+								align center
+								justify center
+								gap 8
+								about app.name
+								press-fill soft
+								shape.image app.icon {
+									size 52
+								}
+								shape.text app.name {
+									size 12
+									max-width 96
+								}
+								click {
+									apps.open app.id
+									set open false
+								}
+							}
+						}
+					}
+				}
+			}
+			shape.box {
+				width 240
+				height 14
+				align center
+				justify center
+				shape.box {
+					width 120
+					height 4
+					radius 2
+					fill text
+					opacity 0.35
+				}
+			}
+		}
+	}
+}

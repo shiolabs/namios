@@ -1,0 +1,11 @@
+package disk {
+	functions {
+		space {
+			run "./space"
+			returns {
+				free bytes
+				size bytes
+			}
+		}
+	}
+}

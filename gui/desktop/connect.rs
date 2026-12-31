@@ -174,7 +174,7 @@ impl Render for Connect {
             .items_center()
             .gap(px(8.))
             .px(px(10.))
-            .rounded(px(crate::look::shape::ROW))
+            .rounded(crate::look::round(crate::look::shape::ROW))
             .bg(color::steadied(color::round_off()))
             .child(glyph("monitor", 14., color::muted()))
             .child(div().flex_1().min_w_0().child(self.address.clone()));
@@ -189,7 +189,7 @@ impl Render for Connect {
                 .items_center()
                 .gap(px(10.))
                 .px(px(10.))
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .cursor_pointer()
                 .press_row()
                 .when(on, |d| d.bg(rgb(color::soft())))
@@ -240,7 +240,7 @@ impl Render for Connect {
             .role(gpui::Role::Dialog)
             .aria_label("Connect to Screen")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().px(px(4.)).text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).child("Connect to Screen"))
+            .child(div().px(px(4.)).text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).child("Connect to Screen"))
             .child(field)
             .child(div().px(px(4.)).pt(px(2.)).text_size(px(text::META)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).child("On Your Network"))
             .child(list)
@@ -255,7 +255,7 @@ impl Render for Connect {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(panel)
     }
 }

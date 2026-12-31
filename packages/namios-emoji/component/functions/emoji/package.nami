@@ -1,0 +1,14 @@
+package emoji {
+	functions {
+		search {
+			run "./search"
+			takes {
+				phrase text
+			}
+			returns list {
+				symbol text
+				name text
+			}
+		}
+	}
+}

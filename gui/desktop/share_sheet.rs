@@ -21,7 +21,7 @@ use crate::localsend::{service, tls};
 use crate::look::{Press, color, px, text};
 use crate::share_apps::Gets;
 use crate::share_from::{From, Source};
-use crate::share_plugins::{self, Target};
+use crate::share_components::{self, Target};
 use crate::surface;
 use crate::tip::Tip;
 
@@ -49,7 +49,7 @@ pub struct Sheet {
         /// `None` until read.
     apps: Option<Vec<Entry>>,
     /// After the apps, among them.
-    plugins: Vec<Target>,
+    components: Vec<Target>,
     apps_scroll: ScrollHandle,
         /// A copy couldn't be made.
     failed: bool,
@@ -131,7 +131,7 @@ fn open(picked: Vec<PathBuf>, gets: Gets, sources: Vec<Source>, cx: &mut App) {
             .detach();
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
-            let sheet = Sheet { picked: picked.clone(), gets, sources: sources.clone(), source: 0, apps: None, plugins: Vec::new(), apps_scroll: ScrollHandle::new(), failed: false, items: None, found: Found::default(), looked: false, going: HashMap::new(), stops: HashMap::new(), stop_looking: Arc::new(AtomicBool::new(false)), selected: None, me: None, tell: tell.clone(), focus };
+            let sheet = Sheet { picked: picked.clone(), gets, sources: sources.clone(), source: 0, apps: None, components: Vec::new(), apps_scroll: ScrollHandle::new(), failed: false, items: None, found: Found::default(), looked: false, going: HashMap::new(), stops: HashMap::new(), stop_looking: Arc::new(AtomicBool::new(false)), selected: None, me: None, tell: tell.clone(), focus };
             sheet.start(tell);
             sheet
         })
@@ -174,7 +174,7 @@ impl Sheet {
         let (files, tell, source) = (self.picked.clone(), self.tell.clone(), self.source);
         std::thread::spawn(move || {
             let _ = tell.unbounded_send(Heard::Items(source, send::items(&files)));
-            let _ = tell.unbounded_send(Heard::Apps(source, crate::share_apps::for_files(&files), share_plugins::for_files(&files, &crate::settings::read().plugins)));
+            let _ = tell.unbounded_send(Heard::Apps(source, crate::share_apps::for_files(&files), share_components::for_files(&files, &crate::settings::read().components)));
         });
     }
 
@@ -184,7 +184,7 @@ impl Sheet {
         (self.picked, self.gets) = of_source(s);
         self.source = i;
         (self.items, self.apps, self.selected, self.failed) = (None, None, None, false);
-        self.plugins.clear();
+        self.components.clear();
         self.going.clear();
         self.read();
         cx.notify();
@@ -193,10 +193,10 @@ impl Sheet {
     fn heard(&mut self, h: Heard, cx: &mut Context<Self>) {
         match h {
             Heard::Apps(of, ..) | Heard::Items(of, _) if of != self.source => return,
-            Heard::Apps(_, apps, plugins) => {
-                let (actions, more) = (self.actions().len(), apps.len() + plugins.len());
+            Heard::Apps(_, apps, components) => {
+                let (actions, more) = (self.actions().len(), apps.len() + components.len());
                 self.selected = self.selected.map(|i| if i < actions { i } else { i + more });
-                self.plugins = plugins;
+                self.components = components;
                 self.apps = Some(apps);
             }
             Heard::Items(_, items) => self.items = Some(items),
@@ -230,18 +230,18 @@ impl Sheet {
     }
 
     fn app_count(&self) -> usize {
-        self.apps.as_ref().map_or(0, Vec::len) + self.plugins.len()
+        self.apps.as_ref().map_or(0, Vec::len) + self.components.len()
     }
 
     /// Opens the picked files in app `i`, and closes.
     fn open_in(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let apps = self.apps.as_deref().unwrap_or_default();
-        if let Some(target) = i.checked_sub(apps.len()).and_then(|i| self.plugins.get(i)) {
-            let plugin = target.plugin.clone();
+        if let Some(target) = i.checked_sub(apps.len()).and_then(|i| self.components.get(i)) {
+            let component = target.component.clone();
             match target.given(self.gets) {
                 Ok(given) => {
                     self.close(window);
-                    cx.defer(move |cx| crate::plugin_panel::share(plugin, given, cx));
+                    cx.defer(move |cx| crate::component_panel::share(component, given, cx));
                 }
                 Err(e) => {
                     eprintln!("share: copying failed: {e}");
@@ -425,7 +425,7 @@ impl Render for Sheet {
                 .items_center()
                 .gap(px(6.))
                 .py(px(8.))
-                .rounded(px(crate::look::shape::ROW))
+                .rounded(crate::look::round(crate::look::shape::ROW))
                 .when(can, |d| d.cursor_pointer().press_row().hover(|s| s.bg(rgb(color::soft()))))
                 .when(on, |d| d.bg(rgb(color::soft())))
                 .role(gpui::Role::Button)
@@ -472,7 +472,7 @@ impl Render for Sheet {
                     .items_center()
                     .gap(px(6.))
                     .py(px(8.))
-                    .rounded(px(crate::look::shape::ROW))
+                    .rounded(crate::look::round(crate::look::shape::ROW))
                     .cursor_pointer()
                     .press_row()
                     .hover(|s| s.bg(rgb(color::soft())))
@@ -483,12 +483,12 @@ impl Render for Sheet {
                     .child(icon)
                     .child(div().w_full().px(px(4.)).text_size(px(text::META)).line_height(px(15.)).font_weight(FontWeight::MEDIUM).text_center().child(crate::tip::cut(name.to_string())))
             };
-            let plugin_icon = |t: &Target| {
-                let ground = div().size(px(40.)).flex().items_center().justify_center().rounded(px(10.)).bg(color::round_off()).child(glyph(t.plugin.icon(), 22., color::text()));
+            let component_icon = |t: &Target| {
+                let ground = div().size(px(40.)).flex().items_center().justify_center().rounded(crate::look::round(10.)).bg(color::round_off()).child(glyph(t.component.icon(), 22., color::text()));
                 div().size(px(48.)).flex().items_center().justify_center().child(ground).into_any_element()
             };
             let mut cells: Vec<_> = apps.iter().enumerate().map(|(i, e)| cell(i, &e.name, crate::launcher::app_icon(e, 48.))).collect();
-            cells.extend(self.plugins.iter().enumerate().map(|(i, t)| cell(apps.len() + i, &t.plugin.name, plugin_icon(t))));
+            cells.extend(self.components.iter().enumerate().map(|(i, t)| cell(apps.len() + i, &t.component.name, component_icon(t))));
             let empty = cells.is_empty();
             let grid = div().id("apps").max_h(px(APPS_HIGH)).overflow_y_scroll().track_scroll(&self.apps_scroll).flex().flex_wrap().gap(px(4.)).children(cells);
             let none = div().py(px(12.)).text_center().text_size(px(text::META)).text_color(rgb(color::muted())).child(if self.picked.len() == 1 { "No installed app opens this file.".to_string() } else { format!("No installed app opens all {} items.", self.picked.len()) });
@@ -527,14 +527,14 @@ impl Render for Sheet {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().size(px(32.)).flex().flex_none().items_center().justify_center().rounded_full().bg(rgb(color::accent())).child(glyph("share", 17., color::on_accent())))
+                    .child(div().size(px(32.)).flex().flex_none().items_center().justify_center().rounded_full().bg(rgb(color::accent_fill())).child(glyph("share", 17., color::on_accent())))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_size(px(text::HEADLINE)).font_weight(FontWeight::SEMIBOLD).child("Share"))
+                            .child(div().text_size(px(text::HEADLINE)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).child("Share"))
                             .child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(crate::tip::cut(if nothing { "Nothing is selected or copied.".to_string() } else { self.what() }))),
                     )
                     .children(turn),
@@ -553,7 +553,7 @@ impl Render for Sheet {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, _| this.close(window)))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(panel)
     }
 }

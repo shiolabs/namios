@@ -1,0 +1,21 @@
+#!/bin/sh
+# Stands in for nmcli: two saved networks, and what's changed is kept in the component's data folder.
+cd "$HOME"
+[ -f tls-home ] || { echo "-1 (default)" >tls-home; echo "2 (yes)" >tls-guest; : >dns-home; echo "9.9.9.9#dns.quad9.net" >dns-guest; }
+for id; do :; done
+case "$*" in
+	"-g UUID,TYPE connection show") printf 'home:802-11-wireless\nguest:802-11-wireless\nlo:loopback\n' ;;
+	*connection.id*) [ "$id" = home ] && echo "Home" || echo "Café: guests" ;;
+	*GENERAL.STATE*) [ "$id" != home ] || echo activated ;;
+	"connection modify"*)
+		id=$3
+		while [ $# -gt 1 ]; do
+			case $1 in
+				connection.dns-over-tls) [ "$2" = 2 ] && echo "2 (yes)" >"tls-$id" || echo "-1 (default)" >"tls-$id" ;;
+				ipv4.dns) echo "$2" >"dns-$id" ;;
+			esac
+			shift
+		done ;;
+	*dns-over-tls*) cat "tls-$id" ;;
+	*ipv4.dns*) cat "dns-$id" ;;
+esac

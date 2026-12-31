@@ -1,0 +1,8 @@
+// The open windows as tabs in place of the menu bar.
+package tabs {
+	files {
+		~/.local/share/nami/components/tabs {
+			source ./component
+		}
+	}
+}

@@ -402,7 +402,7 @@ impl Render for Dragged {
         if self.swiping.get() {
             return div().into_any_element();
         }
-        div().w(px(96.)).h(px(64.)).rounded(px(crate::look::shape::ROW)).overflow_hidden().opacity(0.85).shadow_md().bg(rgb(color::panel())).when_some(self.picture.clone(), |d, p| d.child(img(p).size_full())).into_any_element()
+        div().w(px(96.)).h(px(64.)).rounded(crate::look::round(crate::look::shape::ROW)).overflow_hidden().opacity(0.85).shadow_md().bg(rgb(color::panel())).when_some(self.picture.clone(), |d, p| d.child(img(p).size_full())).into_any_element()
     }
 }
 
@@ -661,7 +661,7 @@ impl Render for Thumb {
             .relative()
             .size_full()
             // Opaque: blur behind such a thin frame would only blur its edge.
-            .rounded(px(crate::look::shape::CARD))
+            .rounded(crate::look::round(crate::look::shape::CARD))
             .border_1()
             .border_color(rgb(color::line()))
             .bg(rgb(color::panel()))
@@ -696,7 +696,7 @@ impl Render for Thumb {
                 Some(ExternalDragPayload::Files(FileDragPaths::new([(d.file.clone(), false)])))
             })
             .child(match self.picture.clone() {
-                Some(picture) => div().size_full().p(px(3.)).child(div().size_full().rounded(px(crate::look::shape::CARD - 4.)).overflow_hidden().child(img(picture).size_full().object_fit(gpui::ObjectFit::Cover))).into_any_element(),
+                Some(picture) => div().size_full().p(px(3.)).child(div().size_full().rounded(crate::look::round(crate::look::shape::CARD - 4.)).overflow_hidden().child(img(picture).size_full().object_fit(gpui::ObjectFit::Cover))).into_any_element(),
                 None => div().size_full().flex().items_center().justify_center().child(glyph("video", 28., color::muted())).into_any_element(),
             })
             .when_some(length, |d, length| {
@@ -747,7 +747,7 @@ impl Render for Thumb {
                 )
             });
         let shown = card.left(gpui::px(offset)).opacity(opacity);
-        div().size_full().p(px(PAD)).font_family("Geist").child(shown).into_any_element()
+        div().size_full().p(px(PAD)).font_family(crate::look::font()).child(shown).into_any_element()
     }
 }
 
@@ -825,10 +825,11 @@ impl Render for Picking {
             .size_full()
             .relative()
             .cursor_crosshair()
+            .touch_drags()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .text_size(px(text::CALLOUT))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 this.from = Some(e.position);
                 this.to = Some(e.position);
@@ -1037,7 +1038,7 @@ impl Render for Panel {
                     .items_center()
                     .justify_center()
                     .gap(px(7.))
-                    .rounded(px(crate::look::shape::CARD))
+                    .rounded(crate::look::round(crate::look::shape::CARD))
                     .cursor_pointer()
                     .press_row()
                     .when(on, |d| d.bg(rgb(color::soft())))
@@ -1082,7 +1083,7 @@ impl Render for Panel {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .child(
                 div()
                     .id("panel")
@@ -1092,7 +1093,7 @@ impl Render for Panel {
                     .flex_col()
                     .gap(px(6.))
                     .p(px(8.))
-                    .rounded(px(crate::look::shape::FLOATING))
+                    .rounded(crate::look::round(crate::look::shape::FLOATING))
                     .border_1()
                     .border_color(rgb(color::line()))
                     .bg(surface::panel_fill(cx))

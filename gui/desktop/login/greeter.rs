@@ -573,7 +573,7 @@ impl Render for Screen {
             .id("greeter")
             .size_full()
             .relative()
-            .font_family("Geist")
+            .font_family(crate::look::font())
             .text_color(rgb(tone.text()))
             .bg(rgb(face::BOOT))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.greeter.update(cx, |g, cx| g.key(e, window, cx))));
@@ -588,7 +588,7 @@ impl Render for Screen {
                 .size_full()
                 .opacity(came)
                 .child(face::backdrop(self.wall.as_ref().map(|(_, w)| w), 1., tone, tone.dim()))
-                .child(div().absolute().top(px((height * 0.08).round())).left_0().right_0().flex().justify_center().child(face::clock(tone)))
+                .child(div().absolute().top(px((height * 0.08).round())).left_0().right_0().flex().justify_center().child(face::clock(tone, "")))
                 .child(face::corner(&g.status, tone, |_, _| {
                     crate::niri::next_layout();
                 }))
@@ -752,7 +752,7 @@ fn power_row(tone: Tone, cx: &mut Context<Screen>) -> impl IntoElement {
             .gap(px(6.))
             .cursor_pointer()
             .press()
-            .rounded(px(10.))
+            .rounded(crate::look::round(10.))
             .group(id)
             .child(
                 div()

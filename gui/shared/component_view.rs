@@ -343,6 +343,13 @@ impl ComponentView {
         self.running.as_ref().map(Running::pid)
     }
 
+    /// New values for its state, from the command that shows it.
+    pub fn set(&mut self, values: &Value) {
+        if let Some(r) = self.running.as_mut().filter(|r| !r.ended()) {
+            r.set(values);
+        }
+    }
+
     pub fn send(&mut self, id: &str, value: Value, cx: &mut Context<Self>) -> u64 {
         let desk = self.on_the_desktop();
         let n = match self.running.as_mut().filter(|r| !r.ended() && self.waiting.is_empty()) {

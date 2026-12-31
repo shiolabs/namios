@@ -894,7 +894,7 @@ fn screens(state: &Entity<State>, listed: &[String], bars: &mut HashMap<DisplayI
 
 /// Opened after its bar so it stacks above.
 fn islands_on(settings_now: &Entity<settings::Settings>, bars: &HashMap<DisplayId, WindowHandle<bar::Bar>>, islands: &mut HashMap<DisplayId, (gpui::WindowId, WindowHandle<island::Compact>)>, cx: &mut App) {
-    let on = settings_now.read(cx).bar.live.on;
+    let on = settings_now.read(cx).bar.live.on && !component_screen::in_place_of_the_island(cx);
     islands.retain(|id, (bar, window)| {
         let keep = on && bars.get(id).is_some_and(|b| b.window_id() == *bar) && alive(*window, cx);
         if !keep {

@@ -214,6 +214,13 @@ impl Running {
         self.sent
     }
 
+    /// New values for its state, from the command that shows it.
+    pub fn set(&mut self, values: &Value) {
+        self.sent += 1;
+        self.shared.asks();
+        self.shared.write(&json!({ "set": values, "n": self.sent }));
+    }
+
     /// What it shows may have changed: it asks its package again.
     pub fn again(&self) {
         self.shared.write(&json!({ "again": true }));

@@ -101,6 +101,18 @@ fn steps_read_what_was_and_a_function_reads_its_package_again() {
 }
 
 #[test]
+fn new_values_from_outside_change_the_state_alone() {
+    let data = vec![
+        line("percent", Source::Plain(json!(0)), Shape::Number),
+        line("left", call("math.subtract", &[Expr::Number(100.), path("percent")], Shape::Number), Shape::Number),
+    ];
+    let mut e = Engine::new(program(data, vec![row("Left", path("left"))]), &Value::Null, None);
+    e.start(&mut none).unwrap();
+    e.set(&json!({ "percent": 40, "left": 1, "other": true }), &mut none).unwrap();
+    assert_eq!(e.view().unwrap()[0]["value"], "60");
+}
+
+#[test]
 fn a_time_that_has_come() {
     let data = vec![line("ends", Source::Plain(Value::Null), Shape::Time), line("n", Source::Plain(json!(0)), Shape::Number)];
     let mut p = program(data, Vec::new());

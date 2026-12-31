@@ -1,0 +1,8 @@
+// The Island as a pebble that opens into a list of all that goes on.
+package pebble {
+	files {
+		~/.local/share/nami/components/pebble {
+			source ./component
+		}
+	}
+}

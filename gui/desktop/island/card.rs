@@ -38,8 +38,31 @@ const BOTTOM: f32 = 18.;
 const TAB_IN: u64 = 160;
 /// Minutes.
 const LENGTHS: [u64; 6] = [1, 3, 5, 10, 15, 30];
-const FROM_WIDE: f32 = 0.96;
-const FROM_TALL: f32 = 0.92;
+/// How tall it is as it leaves the island, and how far it comes down from the bar's edge.
+const FROM_TALL: f32 = 28.;
+const DROP: f32 = 6.;
+/// Between these its contents fade in.
+const INK: (f32, f32) = (0.6, 0.96);
+/// How far a tab's contents slide in, from the side the tab is on.
+const TAB_SLIDE: f32 = 14.;
+
+/// The card's outline (x, y, width, height) in its surface, `grown` 0 to 1: out of the island's edge at the
+/// bar, as wide as the island is there, to the whole card.
+fn outline(grown: f32, island: f32, tall: f32, low: bool) -> [f32; 4] {
+    let between = |from: f32, to: f32| from + (to - from) * grown;
+    // The width goes ahead of the height, so what's in it is never cut off at the sides.
+    let from = island.clamp(FROM_TALL, CARD);
+    let w = from + (CARD - from) * (1. - (1. - grown).powi(3));
+    let h = between(FROM_TALL.min(tall), tall);
+    let gap = between(TOP - DROP, TOP);
+    [(WIDTH - w) / 2., if low { HEIGHT - gap - h } else { gap }, w, h]
+}
+
+/// `at` between `from` and `to` as 0 to 1, soft at both ends.
+fn part(at: f32, from: f32, to: f32) -> f32 {
+    let t = ((at - from) / (to - from)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab {
@@ -103,6 +126,8 @@ pub struct Card {
     tab: Tab,
     shown_tab: Tab,
     tab_since: Instant,
+    /// 1 when the tab is to the right of the last one, -1 to the left.
+    tab_from: f32,
     h: Sprung,
     body_h: Rc<Cell<f32>>,
     opening: motion::Opening,
@@ -226,6 +251,7 @@ pub fn open(tab: Tab, display: Option<DisplayId>, cx: &mut App) {
                 tab,
                 shown_tab: tab,
                 tab_since: Instant::now() - Duration::from_secs(1),
+                tab_from: 0.,
                 h: Sprung::at(tab.height()),
                 body_h: Rc::new(Cell::new(0.)),
                 opening: motion::Opening::new(motion::Arrival::of(true, cx)),
@@ -477,6 +503,8 @@ impl Render for Card {
         let all = tabs();
         let tab = self.tab;
         if tab != self.shown_tab {
+            let place = |t: Tab| all.iter().position(|a| *a == t).unwrap_or(0);
+            self.tab_from = if place(tab) > place(self.shown_tab) { 1. } else { -1. };
             self.shown_tab = tab;
             self.tab_since = t;
             self.body_h.set(0.);
@@ -500,13 +528,12 @@ impl Render for Card {
         self.skip.size = CARD - 2. * SIDE;
         moving |= self.skip.step(dt, !reduce);
         let grown = if self.opening.grows() { open } else { 1. };
-        let w = CARD * (FROM_WIDE + (1. - FROM_WIDE) * grown);
-        let h = self.h.now.max(1.) * (FROM_TALL + (1. - FROM_TALL) * grown);
+        let [x0, top, w, h] = outline(grown, geometry.resting.get(), self.h.now.max(1.), crate::bar::at_bottom());
+        // Growing, the card is there at once and its contents when there's room for them.
+        let (solid, inked) = if self.opening.grows() { (part(open, 0., 0.2), part(open, INK.0, INK.1)) } else { (open, 1.) };
 
         super::note_shown(super::shown_open(&now, geometry.resting.get().round() as i32, tab));
 
-        let x0 = (WIDTH - w) / 2.;
-        let top = if crate::bar::at_bottom() { HEIGHT - TOP - h } else { TOP };
         let region = [x0, top, w, h];
         if self.region.is_none_or(|was| was.iter().zip(region).any(|(a, b)| (a - b).abs() > 0.5)) {
             self.region = Some(region);
@@ -533,7 +560,7 @@ impl Render for Card {
         }
 
         let dark = color::DARK.load(std::sync::atomic::Ordering::Relaxed);
-        let mut shadow = vec![BoxShadow { color: rgba(0x0000004c).into(), offset: point(gpui::px(0.), px(10.)), blur_radius: px(28.), spread_radius: px(0.), inset: false }];
+        let mut shadow = crate::look::black_card_shadow();
         if going && now.colour.is_some() {
             shadow.push(BoxShadow { color: rgba((tint << 8) | 0x40).into(), offset: point(gpui::px(0.), px(4.)), blur_radius: px(22.), spread_radius: px(1.), inset: false });
         }
@@ -621,10 +648,10 @@ impl Render for Card {
         .top_0()
         .left_0()
         .size_full();
-        layers.push(div().absolute().top(px(BAR + 10.)).left(px(SIDE + self.skip.aside.now)).w(px(CARD - 2. * SIDE)).opacity(tab_in).child(body).child(measure).into_any_element());
+        layers.push(div().absolute().top(px(BAR + 10.)).left(px(SIDE + self.skip.aside.now + self.tab_from * TAB_SLIDE * (1. - tab_in))).w(px(CARD - 2. * SIDE)).opacity(tab_in).child(body).child(measure).into_any_element());
 
         // Anchored top centre at full size, so it grows with the card.
-        let inside = div().absolute().top_0().left(px((w - CARD) / 2.)).w(px(CARD)).h(px(self.h.now.max(1.))).children(layers);
+        let inside = div().absolute().top_0().left(px((w - CARD) / 2.)).w(px(CARD)).h(px(self.h.now.max(1.))).opacity(inked).children(layers);
         let card = div()
             .id("island-card")
             .absolute()
@@ -632,9 +659,9 @@ impl Render for Card {
             .left(px(x0))
             .w(px(w))
             .h(px(h))
-            .opacity(open)
+            .opacity(solid)
             .overflow_hidden()
-            .rounded(crate::look::round(ROUND))
+            .rounded(crate::look::round(ROUND.min(h / 2.)))
             .bg(rgb(color::island()))
             // Separates it from a black wallpaper.
             .when(dark, |d| d.border_1().border_color(rgba(0xffffff14)))
@@ -1004,10 +1031,42 @@ impl Card {
                     .flex()
                     .justify_end()
                     .gap(px(8.))
-                    .child(button("timer-more", "Add 1 Minute", cx).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| super::more_time(cx)))
+                    .child(button("timer-more", "Add 1 Minute", cx).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| super::more_time(60, cx)))
                     .child(button("timer-pause", if paused { "Resume" } else { "Pause" }, cx).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(move |_, _, cx| super::pause_timer(!paused, cx)))
                     .child(button("timer-stop", "Stop", cx).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| super::stop_timer(cx))),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_grows_out_of_the_island_and_ends_as_the_card() {
+        for low in [false, true] {
+            let from = outline(0., 210., 232., low);
+            assert_eq!((from[2], from[3]), (210., FROM_TALL));
+            let to = outline(1., 210., 232., low);
+            assert_eq!((to[2], to[3]), (CARD, 232.));
+            // Its edge at the bar stays outside the bar all the way, so the clock is never covered.
+            for step in 0..=20 {
+                let [x, y, w, h] = outline(step as f32 / 20., 210., 232., low);
+                let edge = if low { HEIGHT - y - h } else { y };
+                assert!(edge >= BAR - 0.01 && edge <= TOP + 0.01, "{low} {step} {edge}");
+                assert!((x + w / 2. - WIDTH / 2.).abs() < 0.01);
+            }
+        }
+        // An island not measured yet, or wider than the card.
+        assert_eq!(outline(0., 0., 232., false)[2], FROM_TALL);
+        assert_eq!(outline(0., 900., 232., false)[2], CARD);
+    }
+
+    #[test]
+    fn its_contents_come_after_it_and_are_whole_before_it_settles() {
+        assert_eq!((part(0.2, 0., 0.2), part(INK.0, INK.0, INK.1), part(0.97, INK.0, INK.1)), (1., 0., 1.));
+        // As they start to show, no more than their margin is outside the card.
+        assert!((CARD - outline(INK.0, 150., 232., false)[2]) / 2. <= SIDE - 6.);
     }
 }

@@ -36,6 +36,7 @@ mod missing;
 mod units;
 
 pub use etc::write_secrets;
+pub(crate) use etc::{roles_file, roles_text};
 pub(super) use firmware::FIRMWARE_MEMO;
 use firmware::{compressed_firmware, made_firmware};
 pub use switch::{changed_units, renamed_units, run_changed, watch, Watched};

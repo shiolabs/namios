@@ -1,0 +1,173 @@
+from std import {
+	list
+	time
+}
+from ui import {
+	input
+	motion
+	shape
+}
+from desktop import {
+	island
+	timer
+}
+
+part start label minutes {
+	shape.box {
+		padding 8
+		radius 12
+		fill "#1c1c1e"
+		press-fill "#2c2c2e"
+		about label
+		shape.text label {
+			size 12
+			color "#ffffff"
+		}
+		click {
+			timer.start minutes
+		}
+	}
+}
+
+component "Pebble" {
+	about "The Island as a pebble: the time and what goes on, and the list under the pointer."
+	places {
+		screen
+	}
+	every "30s"
+	state {
+		open false
+	}
+	data {
+		clock time.now
+		live island.activities
+		first list.first live 1
+		running timer.now
+	}
+	screen {
+		at top
+		y 3
+		replaces island
+		shape.box {
+			padding 4
+			radius 18
+			fill "#000000"
+			shadow soft
+			about "Island"
+			motion.change bouncy
+			input.hover {
+				set open input.on
+			}
+			shape.box {
+				direction row
+				height 22
+				padding 4
+				gap 8
+				align center
+				justify center
+				for a in first {
+					shape.icon a.symbol {
+						size 13
+						color "#ffffff"
+						motion.enter scale
+					}
+				}
+				shape.text "{clock}" {
+					size 13
+					weight semibold
+					color "#ffffff"
+				}
+				for a in first {
+					if a.time {
+						shape.text a.time {
+							size 13
+							weight medium
+							color "#ffb340"
+							motion.enter fade
+						}
+					}
+				}
+			}
+			if open {
+				shape.box {
+					width 332
+					padding 8
+					gap 4
+					motion.enter down
+					for a in live {
+						shape.box {
+							direction row
+							gap 10
+							padding 8
+							radius 12
+							align center
+							press-fill "#2c2c2e"
+							about a.title
+							click {
+								island.press a.id
+							}
+							shape.icon a.symbol {
+								size 18
+								color "#ffffff"
+							}
+							shape.box {
+								gap 2
+								width 220
+								shape.text a.title {
+									size 13
+									weight semibold
+									color "#ffffff"
+									max-width 200
+								}
+								if a.detail {
+									shape.text a.detail {
+										size 12
+										color "#a1a1a6"
+										max-width 200
+									}
+								}
+							}
+							if a.time {
+								shape.text a.time {
+									size 13
+									color "#ffb340"
+								}
+							}
+						}
+						empty "Nothing Going On"
+					}
+					if running {
+						shape.box {
+							direction row
+							justify center
+							shape.box {
+								padding 8
+								radius 12
+								fill "#1c1c1e"
+								press-fill "#2c2c2e"
+								about "Stop Timer"
+								shape.text "Stop Timer" {
+									size 12
+									color "#ffffff"
+								}
+								click {
+									timer.stop
+								}
+							}
+						}
+					}
+					else {
+						shape.box {
+							direction row
+							gap 8
+							justify center
+							start "5 min" 5
+							start "10 min" 10
+							start "25 min" 25
+						}
+					}
+				}
+			}
+		}
+	}
+}

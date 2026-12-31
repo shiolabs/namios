@@ -315,6 +315,24 @@ fn trackpad_swipes_text(pad: &Value) -> String {
     format!("    touchpad-swipes {{\n{lines}    }}\n")
 }
 
+/// Of a window: `geometry-corner-radius` in namios-niri's niri.kdl.
+const WINDOW_ROUND: f32 = 12.;
+
+/// Windows' shadows as a design has them; nothing for namiOS's own soft one, which is niri's.
+fn windows_shadow(shadow: crate::look::Shadow, text: u32, muted: u32, dark: bool) -> String {
+    use crate::look::Shadow;
+    match shadow {
+        Shadow::Soft => String::new(),
+        Shadow::None => "    shadow {\n        off\n    }\n".into(),
+        Shadow::Deep => "    shadow {\n        softness 45\n        spread 7\n        offset x=0 y=9\n        color \"#000000a0\"\n    }\n".into(),
+        // (As `look::hard_shadow`, a step larger: a window is.)
+        Shadow::Hard => {
+            let ink = if dark { format!("{muted:06x}90") } else { format!("{text:06x}") };
+            format!("    shadow {{\n        softness 0\n        spread 0\n        offset x=5 y=5\n        color \"#{ink}\"\n    }}\n")
+        }
+    }
+}
+
 fn niri_text(nami: &Value, dark: bool) -> String {
     let speed = |v: &Value| match v.as_str() {
         Some("slow") => Some(-0.4),
@@ -415,6 +433,12 @@ fn niri_text(nami: &Value, dark: bool) -> String {
     }
     if let Some(colours) = picked {
         layout += &format!("    insert-hint {{\n        color \"#{:06x}66\"\n    }}\n", colours[6]);
+    }
+    let look = crate::designs::of(design);
+    layout += &windows_shadow(look.shadow, colours[4], colours[5], dark);
+    // (namiOS's own 12 is in niri.kdl.)
+    if look.corners != 1. {
+        text += &format!("window-rule {{\n    geometry-corner-radius {:.0}\n}}\n", (WINDOW_ROUND * look.corners).min(24.));
     }
     if !layout.is_empty() {
         text += &format!("layout {{\n{layout}}}\n");
@@ -665,6 +689,19 @@ mod tests {
 
     fn kdl(yaml: &str) -> String {
         niri_text(&serde_yaml::from_str(yaml).unwrap(), true)
+    }
+
+    #[test]
+    fn windows_have_the_designs_corners_and_shadow() {
+        let own = kdl("{}");
+        assert!(!own.contains("softness") && !own.contains("window-rule {\n    geometry-corner-radius"), "{own}");
+        let square = kdl("appearance: { design: terminal }");
+        assert!(square.contains("window-rule {\n    geometry-corner-radius 0\n}"), "{square}");
+        assert!(kdl("appearance: { design: material }").contains("shadow {\n        off"));
+        for d in crate::designs::all() {
+            let text = kdl(&format!("appearance: {{ design: {} }}", d.id));
+            assert_eq!(text.contains("offset x=5 y=5"), d.shadow == crate::look::Shadow::Hard, "{}", d.id);
+        }
     }
 
     #[test]

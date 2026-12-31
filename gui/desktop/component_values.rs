@@ -116,12 +116,14 @@ pub fn start(state: &Entity<State>, settings: &Entity<Settings>, cx: &mut App) {
     set("media.now", String::new());
     if let Some(island) = island::entity(cx) {
         cx.observe(&island, |_, cx| media(cx)).detach();
+        let recorded = cx.global::<crate::capture::Shared>().0.clone();
+        cx.observe(&recorded, |_, cx| media(cx)).detach();
         media(cx);
     }
-    for closed in ["search.results", "switcher.apps", "switcher.windows", "apps.found", "calendar.days", "calendar.events", "calendar.weekdays"] {
+    for closed in ["search.results", "switcher.apps", "switcher.windows", "apps.found", "calendar.days", "calendar.events", "calendar.weekdays", "island.activities"] {
         set(closed, "[]".into());
     }
-    for empty in ["search.text", "apps.typed", "calendar.month", "level.now"] {
+    for empty in ["search.text", "apps.typed", "calendar.month", "level.now", "timer.now"] {
         set(empty, String::new());
     }
     set("notifications.all", "[]".into());
@@ -164,6 +166,7 @@ fn windows(state: &State, known: &mut Apps) -> Value {
     }).collect()
 }
 
+/// What plays, and the rest the island has.
 fn media(cx: &App) {
     let now = island::playing(cx);
     let art = now.as_ref().and_then(|p| p.art.clone());
@@ -177,6 +180,7 @@ fn media(cx: &App) {
     if let Ok(mut at) = ART.lock() {
         *at = art;
     }
+    island::told::tell(name.as_deref(), cx);
     set("media.now", now.map(|p| json!({ "title": p.title, "app": p.app, "playing": p.going, "artist": Some(p.artist).filter(|a| !a.is_empty()), "art": name }).to_string()).unwrap_or_default());
 }
 
@@ -198,6 +202,7 @@ pub fn act(what: &str, args: &[String], at: (Option<f32>, bool), state: &Entity<
             }
         }
         "calendar.move" | "calendar.pick" | "calendar.today" => crate::calendar::told(what, arg, cx),
+        "island.press" | "timer.add" | "timer.pause" | "timer.start" | "timer.stop" => island::told::act(what, arg, at.0, cx),
         "appearance.set-dark" => {
             controls::set_dark(arg == "true");
             crate::settings::set(&["namios", "appearance", "look"], json!(if arg == "true" { "dark" } else { "light" }));

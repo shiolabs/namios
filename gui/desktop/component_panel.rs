@@ -1,6 +1,8 @@
 //! The panel under a component's item in the bar: its name and its view (`component_view`). The component
 //! starts as it opens and stops as it closes.
 
+use std::io::BufRead as _;
+
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, FocusHandle, FontWeight, Global, KeyDownEvent, MouseButton, Window, WindowHandle, div, rgb};
 
@@ -28,13 +30,31 @@ struct Shown {
     /// The file, if it could stay as a component.
     keeps: Option<String>,
     kept: bool,
+    /// The command goes on giving it values, and gets every answer.
+    live: bool,
     reply: std::rc::Rc<std::cell::RefCell<Option<std::os::unix::net::UnixStream>>>,
 }
 
 impl Shown {
     fn says(&self, answer: serde_json::Value) {
-        if let Some(to) = self.reply.borrow_mut().take() {
+        if self.live {
+            if let Some(to) = self.reply.borrow().as_ref().and_then(|r| r.try_clone().ok()) {
+                crate::api::send(to, serde_json::json!({ "ok": answer }));
+            }
+        } else if let Some(to) = self.reply.borrow_mut().take() {
             crate::api::send(to, serde_json::json!({ "ok": answer }));
+        }
+    }
+
+    /// It's gone from the screen.
+    fn over(&self) {
+        if self.live {
+            // (The thread that hears the command has the stream too: dropping this one doesn't end it.)
+            if let Some(r) = self.reply.borrow_mut().take() {
+                let _ = r.shutdown(std::net::Shutdown::Both);
+            }
+        } else {
+            self.says(serde_json::json!({ "answer": null }));
         }
     }
 }
@@ -70,8 +90,22 @@ pub fn share(component: Component, given: Vec<(String, String)>, cx: &mut App) {
     open(component, None, false, given, None, cx);
 }
 
-/// What a command shows, until it's answered or closed, or the command ends.
-pub fn show(text: &str, pictures: component_files::Pictures, from: &str, reply: std::os::unix::net::UnixStream, cx: &mut App) {
+/// The most a command's line of new values has.
+const LINE: u64 = 256 * 1024;
+/// New values go to the view at most this often; those that come faster go together.
+const APART: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `new` over what waits already.
+fn joined(into: &mut serde_json::Value, new: serde_json::Value) {
+    match (into.as_object_mut(), new) {
+        (Some(all), serde_json::Value::Object(new)) => all.extend(new),
+        (_, new) => *into = new,
+    }
+}
+
+/// What a command shows, until it's answered or closed, or the command ends. `live`: until it's closed or
+/// the command ends, with the values the command gives it on the way.
+pub fn show(text: &str, pictures: component_files::Pictures, from: &str, live: bool, reply: std::os::unix::net::UnixStream, cx: &mut App) {
     let (component, keeps) = match component_files::shown(text, pictures) {
         Ok(p) => p,
         Err(why) => {
@@ -90,22 +124,51 @@ pub fn show(text: &str, pictures: component_files::Pictures, from: &str, reply: 
     }
     let id = component.id.clone();
     let gone = reply.try_clone();
-    let shown = Shown { from: from.chars().filter(|c| !c.is_control()).take(40).collect(), keeps: keeps.then(|| text.to_string()), kept: false, reply: std::rc::Rc::new(std::cell::RefCell::new(Some(reply))) };
+    let shown = Shown { from: from.chars().filter(|c| !c.is_control()).take(40).collect(), keeps: keeps.then(|| text.to_string()), kept: false, live, reply: std::rc::Rc::new(std::cell::RefCell::new(Some(reply))) };
     open(component, None, false, Vec::new(), Some(shown.clone()), cx);
     if cx.default_global::<Open>().0.is_none() {
-        return shown.says(serde_json::json!({ "answer": null }));
+        return shown.over();
     }
-    // The command sends nothing more: reading ends as it does.
-    let Ok(mut gone) = gone else { return };
-    let (say, mut heard) = futures::channel::mpsc::unbounded::<()>();
+    if live {
+        shown.says(serde_json::json!({ "shown": true }));
+    }
+    // Reading ends as the command does. (Only a live one sends more.)
+    let Ok(gone) = gone else { return };
+    let (say, mut heard) = futures::channel::mpsc::unbounded::<serde_json::Value>();
     std::thread::spawn(move || {
         let _ = gone.set_read_timeout(None);
-        let _ = std::io::Read::read(&mut gone, &mut [0u8; 1]);
-        let _ = say.unbounded_send(());
+        let mut lines = std::io::BufReader::new(gone);
+        loop {
+            let mut line = Vec::new();
+            match std::io::Read::take(&mut lines, LINE).read_until(b'\n', &mut line) {
+                Ok(n) if n > 0 && live && line.ends_with(b"\n") => {
+                    if let Ok(mut said) = serde_json::from_slice::<serde_json::Value>(&line)
+                        && said["set"].is_object()
+                        && say.unbounded_send(said["set"].take()).is_err()
+                    {
+                        return;
+                    }
+                }
+                _ => return,
+            }
+        }
     });
     cx.spawn(async move |cx| {
         use futures::StreamExt as _;
-        heard.next().await;
+        while let Some(mut new) = heard.next().await {
+            while let Ok(more) = heard.try_recv() {
+                joined(&mut new, more);
+            }
+            let _ = cx.update(|cx| {
+                let Some((window, _)) = cx.default_global::<Open>().0.clone().filter(|(_, was)| *was == id) else { return };
+                let _ = window.update(cx, |panel, _, cx| {
+                    if let Some(v) = &panel.view {
+                        v.update(cx, |v, _| v.set(&new));
+                    }
+                });
+            });
+            cx.background_executor().timer(APART).await;
+        }
         let _ = cx.update(|cx| leave(&id, cx));
     })
     .detach();
@@ -130,6 +193,9 @@ fn open(component: Component, x: Option<f32>, clicked: bool, given: Vec<(String,
             let mut v = ComponentView::new(component, Place::Panel, None, Vec::new(), cx);
             v.reply = Some(std::rc::Rc::new(move |answer, cx| {
                 s.says(serde_json::json!({ "answer": answer }));
+                if s.live {
+                    return;
+                }
                 // (It's told from the view, which the panel holds.)
                 let id = id.clone();
                 cx.defer(move |cx| leave(&id, cx));
@@ -149,7 +215,7 @@ fn open(component: Component, x: Option<f32>, clicked: bool, given: Vec<(String,
                 match p.shown.take() {
                     // Nothing of it is kept, what was typed neither.
                     Some(s) => {
-                        s.says(serde_json::json!({ "answer": null }));
+                        s.over();
                         let _ = std::fs::remove_dir_all(crate::component_run::data_folder(&view.read(cx).component.id));
                     }
                     None => component_view::close(view, cx),

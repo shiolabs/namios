@@ -1255,7 +1255,10 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
         let names: Vec<String> = apps.iter().filter_map(|l| l.strip_prefix("+ ")?.split_whitespace().next().map(String::from)).collect();
         crate::effects::set_up(&std::fs::read_to_string(file).unwrap_or_default(), &names)
     };
-    let changes = crate::tell::grouped(&[("Apps", apps), ("Settings", settings), (crate::plan::SETS_UP, sets_up)]);
+    // (Which package does what of the desktop, when that's what changed.)
+    let as_before = os.roles.iter().all(|(session, r)| std::fs::read_to_string(root.join(system::roles_file(session))).is_ok_and(|now| now == system::roles_text(r)));
+    let desktop = if as_before { Vec::new() } else { os.replaced() };
+    let changes = crate::tell::grouped(&[("Apps", apps), ("Settings", settings), (crate::plan::DESKTOP, desktop), (crate::plan::SETS_UP, sets_up)]);
     let file_name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
     if dry_run {
         crate::store::remove_tree(&tmp)?;

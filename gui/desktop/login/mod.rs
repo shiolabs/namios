@@ -150,6 +150,16 @@ pub struct Copied {
     pub at: u64,
     pub light: bool,
     pub still: bool,
+    /// One that's built in.
+    pub design: Option<String>,
+}
+
+impl Copied {
+    fn of(at: u64, look: &str) -> Copied {
+        let mut lines = look.lines();
+        let (light, still) = (lines.next() == Some("light"), lines.next() == Some("still"));
+        Copied { at, light, still, design: lines.next().filter(|d| crate::designs::is_built_in(d)).map(String::from) }
+    }
 }
 
 pub const WALLS: &str = "/var/lib/namios-greeter-walls";
@@ -162,8 +172,7 @@ pub fn copied() -> std::collections::HashMap<String, Copied> {
         let (Some(login), Some("png")) = (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str())) else { continue };
         let Ok(meta) = entry.metadata() else { continue };
         let look = std::fs::read_to_string(path.with_extension("look")).unwrap_or_default();
-        let mut lines = look.lines();
-        all.insert(login.to_string(), Copied { at: meta.mtime() as u64, light: lines.next() == Some("light"), still: lines.next() == Some("still") });
+        all.insert(login.to_string(), Copied::of(meta.mtime() as u64, &look));
     }
     all
 }
@@ -181,6 +190,15 @@ mod tests {
         assert!(!first_start(about_read(out(1, "host\tx\n")).as_ref()));
         assert!(first_start(about_read(out(0, "host\tx\nlast\t\n")).as_ref()));
         assert!(!first_start(about_read(out(0, "host\tx\nperson\tada\tAda\t\t\t\tdark\t\t\n")).as_ref()));
+    }
+
+    #[test]
+    fn a_persons_look() {
+        let of = |look: &str| { let c = Copied::of(1, look); (c.light, c.still, c.design) };
+        assert_eq!(of("light\n"), (true, false, None));
+        assert_eq!(of("dark\nstill\n"), (false, true, None));
+        assert_eq!(of("light\n\nmaterial\n"), (true, false, Some("material".into())));
+        assert_eq!(of("dark\nstill\nmine\n"), (false, true, None), "it's in the person's home");
     }
 
     #[test]

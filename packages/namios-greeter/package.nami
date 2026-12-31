@@ -278,9 +278,9 @@ package namios-greeter {
 			  as test -e "$s/$1" 2>/dev/null || rm -f "$d/$4"
 			}
 			png() { [ "$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ]; }
-			look() { sed -n '1{/^\(light\|dark\)$/!q1};2{/^\(still\)\?$/!q1}' "$1" && [ "$(wc -l < "$1")" -le 2 ]; }
+			look() { sed -n '1{/^\(light\|dark\)$/!q1};2{/^\(still\)\?$/!q1};3{/^[a-z]\+$/!q1}' "$1" && [ "$(wc -l < "$1")" -le 3 ]; }
 			put login-wallpaper.png 16000000 png "$user.png"
-			put login-look 32 look "$user.look"
+			put login-look 64 look "$user.look"
 			exit 0
 			`
 		/etc/systemd/system/namios-greeter-walls.service `

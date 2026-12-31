@@ -15,6 +15,7 @@ mod components;
 mod shelf;
 mod skip;
 mod sources;
+pub mod told;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -580,13 +581,13 @@ pub fn start_timer(secs: u64, cx: &mut App) {
     tick_timer(island, cx);
 }
 
-pub fn more_time(cx: &mut App) {
+pub fn more_time(by: u64, cx: &mut App) {
     let Some(island) = shared(cx) else { return };
     island.update(cx, |i, cx| {
         if let Some(t) = &mut i.timer {
-            t.ends += Duration::from_secs(60);
-            t.paused = t.paused.map(|p| p + Duration::from_secs(60));
-            t.length += 60;
+            t.ends += Duration::from_secs(by);
+            t.paused = t.paused.map(|p| p + Duration::from_secs(by));
+            t.length += by;
             cx.notify();
         }
     });
@@ -628,7 +629,7 @@ pub fn stop_timer(cx: &mut App) {
 pub fn told(what: &str, cx: &mut App) {
     match what.trim() {
         "stop" | "off" | "cancel" => stop_timer(cx),
-        "more" => more_time(cx),
+        "more" => more_time(60, cx),
         "pause" => pause_timer(true, cx),
         "resume" => pause_timer(false, cx),
         other => {
@@ -899,7 +900,7 @@ fn menu(at: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
     let anchor = crate::bar::beside(at.x, compact::top());
     crate::menu::open(window.window_handle(), anchor, crate::bar::side(), list, Rc::new(|id, cx: &mut App| match id {
         1 => stop_timer(cx),
-        2 => more_time(cx),
+        2 => more_time(60, cx),
         3 => crate::niri::open_settings("menu-bar"),
         4 => pause_timer(true, cx),
         5 => pause_timer(false, cx),

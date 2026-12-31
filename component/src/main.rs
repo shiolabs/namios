@@ -2,7 +2,7 @@
 //! checks its file, and gives it that and its state on stdin; it sends back what to show. It opens no file and
 //! reaches nothing: seal.rs. What a component may reach, namiOS fetches or runs for it and answers.
 //!
-//! JSON, a line each. In: `start`, then `event`, `query`, `again` and `answer`. Out: `view`, `bar`, `island`, `state`,
+//! JSON, a line each. In: `start`, then `event`, `query`, `set`, `again` and `answer`. Out: `view`, `bar`, `island`, `state`,
 //! `notify`, `open`, `copy`, `fetch`, `command`, `wrong`. Only namiOS and this speak it.
 
 mod engine;
@@ -206,6 +206,11 @@ impl Shown {
                 Some(l) if l["query"].is_string() => {
                     self.done = l["n"].as_u64().unwrap_or(self.done);
                     self.does(|e, ask| e.typed(l["query"].as_str().unwrap_or(""), ask));
+                }
+                // What a command gives its view as it goes on (`nami desktop show --live`).
+                Some(l) if l["set"].is_object() => {
+                    self.done = l["n"].as_u64().unwrap_or(self.done);
+                    self.does(|e, ask| e.set(&l["set"], ask));
                 }
                 Some(l) if l["again"].is_string() => self.does(|e, ask| e.told(l["again"].as_str().unwrap_or(""), ask)),
                 // Its package says something has changed.

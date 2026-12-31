@@ -66,7 +66,7 @@ design "Name" {
 	colors {
 		light {
 			text "#18181b"
-			muted "#71717a"
+			muted "#66666f"
 			panel "#ffffff"
 			ground "#fafafa"
 			soft "#f4f4f5"
@@ -105,6 +105,8 @@ enum Piece {
     /// After a volume or brightness key.
     Level,
     LockScreen,
+    /// The bar's middle, with what goes on.
+    Island,
     /// By its place among the items.
     Widget(usize),
     /// One that stands on the screen, by its folder.
@@ -472,6 +474,7 @@ fn instead_of(g: &Shell, piece: &Piece) -> Option<String> {
         Piece::AllApps => "It is for All Apps: a component in its place, with `places { screen }`, `apps.typed` and `apps.found` in `data`, and a `screen` block that has `at center` (or another place) and `replaces all-apps`.".into(),
         Piece::Calendar => "It is for the calendar that opens from the clock in the menu bar: a component in its place, with `places { screen }`, `calendar.month`, `calendar.weekdays`, `calendar.days` and `calendar.events` in `data`, and a `screen` block that has `at top` (or another place) and `replaces calendar`.".into(),
         Piece::Level => "It is for the volume and brightness level, shown after a key changes it: a component in its place, with `places { screen }`, `level.now` in `data`, and a `screen` block that has `at bottom` (or another place) and `replaces level`.".into(),
+        Piece::Island => "It is for the Island, in the middle of the menu bar: a component in its place, with `places { screen }`, `island.activities` in `data`, and a `screen` block that has `at top` and `replaces island`. It shows the time when nothing goes on.".into(),
         Piece::Switcher => "It is for the window switcher (`Super+Tab`): a component in its place, with `places { screen }`, `switcher.apps` and `switcher.windows` in `data`, and a `screen` block that has `at center` (or another place) and `replaces switcher`.".into(),
         Piece::Widget(_) => "It is for a widget on the desktop: a component with `places { widget }` and a `widget` block.".into(),
         Piece::Component(_) => return None,
@@ -758,7 +761,7 @@ fn fills(c: &Component) -> Vec<(Piece, Place)> {
         all.push((if p.program.dock_at.bar { Piece::Bar } else { Piece::Dock }, Place::Dock));
     }
     if p.screen {
-        all.push((if p.program.screen_at.bar { Piece::Bar } else if p.program.screen_at.notifications { Piece::Notifications } else if p.program.screen_at.search { Piece::Search } else if p.program.screen_at.switcher { Piece::Switcher } else if p.program.screen_at.all_apps { Piece::AllApps } else if p.program.screen_at.calendar { Piece::Calendar } else if p.program.screen_at.level { Piece::Level } else if p.program.screen_at.lock { Piece::LockScreen } else { Piece::Component(c.id.clone()) }, Place::Screen));
+        all.push((if p.program.screen_at.bar { Piece::Bar } else if p.program.screen_at.notifications { Piece::Notifications } else if p.program.screen_at.search { Piece::Search } else if p.program.screen_at.switcher { Piece::Switcher } else if p.program.screen_at.all_apps { Piece::AllApps } else if p.program.screen_at.calendar { Piece::Calendar } else if p.program.screen_at.level { Piece::Level } else if p.program.screen_at.lock { Piece::LockScreen } else if p.program.screen_at.island { Piece::Island } else { Piece::Component(c.id.clone()) }, Place::Screen));
     }
     if p.control_center {
         all.push((Piece::ControlCenter, Place::Panel));
@@ -946,6 +949,12 @@ fn board(g: &Shell, design: &Design, wall: Option<Arc<gpui::RenderImage>>, face:
                     .child(div().flex_1().h(px(5.)).rounded_full().overflow_hidden().bg(color::level_track()).child(div().h_full().w(px(70.)).bg(rgb(color::accent_fill()))));
                 ("bottom".to_string(), pill.into_any_element())
             }
+            None if is == Piece::Island => {
+                let white = rgb(0xffffff);
+                let row = div().flex().items_center().w(px(150.)).h(px(34.)).px(px(12.)).gap(px(8.)).rounded(px(17.)).bg(rgb(0x000000)).text_color(white)
+                    .child(crate::icons::glyph("music", 13., 0xffffff)).child(div().flex_1().h(px(5.)).rounded_full().bg(rgba(0xffffff66))).child(div().text_size(px(11.)).child("4:32"));
+                ("top".to_string(), row.into_any_element())
+            }
             None if is == Piece::LockScreen => {
                 let white = rgb(0xffffff);
                 let own = div().flex().flex_col().items_center().gap(px(8.)).text_color(white)
@@ -970,7 +979,8 @@ fn board(g: &Shell, design: &Design, wall: Option<Arc<gpui::RenderImage>>, face:
 }
 
 /// What's on the desktop only while it's called for.
-const OPENED: [(Piece, &str); 6] = [
+const OPENED: [(Piece, &str); 7] = [
+    (Piece::Island, "Island"),
     (Piece::Search, "Search"),
     (Piece::Switcher, "Window Switcher"),
     (Piece::AllApps, "All Apps"),
@@ -995,7 +1005,7 @@ fn about_piece(g: &Shell, is: &Piece, cx: &mut Context<Shell>) -> Option<Div> {
         Piece::Notifications => ("Notifications".into(), s.standing.iter().find(|c| c.piece == Piece::Notifications).map(|c| c.component.clone())),
         Piece::Search => ("Search".into(), s.standing.iter().find(|c| c.piece == Piece::Search).map(|c| c.component.clone())),
         Piece::Switcher => ("Window Switcher".into(), s.standing.iter().find(|c| c.piece == Piece::Switcher).map(|c| c.component.clone())),
-        Piece::AllApps | Piece::Calendar | Piece::Level | Piece::LockScreen => (OPENED.iter().find(|o| o.0 == *is).map_or("", |o| o.1).to_string(), s.standing.iter().find(|c| c.piece == *is).map(|c| c.component.clone())),
+        Piece::AllApps | Piece::Calendar | Piece::Level | Piece::LockScreen | Piece::Island => (OPENED.iter().find(|o| o.0 == *is).map_or("", |o| o.1).to_string(), s.standing.iter().find(|c| c.piece == *is).map(|c| c.component.clone())),
         Piece::ControlCenter => ("Control Center".into(), g.os.settings.live.components.iter().find(|c| c.on(&on) && c.program.as_ref().is_some_and(|p| p.control_center)).cloned()),
         Piece::Widget(i) => {
             let kind = crate::widget_layout::read(&namios["widgets"]).items.get(*i)?.kind;

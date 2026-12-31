@@ -251,7 +251,7 @@ impl Render for Shelf {
                     .border_1()
                     .border_color(crate::surface::dock_border(cx))
                     .bg(crate::surface::dock_fill(cx))
-                    .shadow(crate::look::lit_edge())
+                    .shadow(crate::look::dock_edge())
                     .when(self.opacity < 1., |d| d.opacity(self.opacity)),
             )
         })

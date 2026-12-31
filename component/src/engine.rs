@@ -301,6 +301,13 @@ impl Engine {
         }
     }
 
+    /// New values for its state, from outside. A name it doesn't have is left out.
+    pub fn set(&mut self, new: &Value, ask: Ask) -> Result<(), String> {
+        let is_state = |name: &str| self.program.data.iter().any(|l| l.name == name && matches!(l.source, Source::Plain(_)));
+        let sets = new.as_object().into_iter().flatten().filter(|(name, _)| is_state(name)).map(|(name, v)| (name.clone(), plain(v))).collect();
+        self.act(sets, &[], Rc::default(), ask)
+    }
+
     /// Does the steps, reading every value as it was before them, and computes what follows.
     fn act(&mut self, sets: Vec<(String, Val)>, steps: &[Step], own: Own, ask: Ask) -> Result<(), String> {
         let mut new: BTreeMap<String, Val> = sets.into_iter().collect();

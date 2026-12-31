@@ -1,5 +1,5 @@
 // Dux Shell (duxlabs.dev) on namiOS's niri, in place of namiOS's own shell. In system.nami:
-// `shell dux`, imported from the folder this is in.
+// `from github.com/shiolabs/nami-packages import dux`, and `desktop namios-desktop { shell dux }`.
 from nixpkgs import dux-shell
 
 package dux {

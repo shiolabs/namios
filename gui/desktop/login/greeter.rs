@@ -245,6 +245,10 @@ impl Greeter {
         }
     }
 
+    fn design(&self) -> Option<&str> {
+        self.copied.get(&self.who()?.login)?.design.as_deref()
+    }
+
     fn wall(&self) -> (PathBuf, u64) {
         let (tone, _) = self.look();
         let own = self.who().and_then(|who| match self.copied.get(&who.login) {
@@ -490,6 +494,8 @@ pub struct Screen {
     wall: Option<(String, face::Wall)>,
     loading: Option<String>,
     shown_at: Option<Instant>,
+    /// The one on now, by whose turn it is to log in.
+    design: Option<Option<String>>,
 }
 
 impl Screen {
@@ -511,7 +517,7 @@ impl Screen {
             }
         })
         .detach();
-        Screen { greeter, asks, boot, wall: None, loading: None, shown_at: None }
+        Screen { greeter, asks, boot, wall: None, loading: None, shown_at: None, design: None }
     }
 
     fn want_wall(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -548,6 +554,12 @@ impl Render for Screen {
         let g = self.greeter.read(cx);
         let (tone, still) = g.look();
         crate::look::color::DARK.store(!tone.light, std::sync::atomic::Ordering::Relaxed);
+        if self.design.as_ref().is_none_or(|d| d.as_deref() != g.design()) {
+            let design = g.design().map(String::from);
+            crate::themes::apply(None, None, design.as_deref());
+            crate::designs::apply(design.as_deref());
+            self.design = Some(design);
+        }
         let known = g.about.is_some();
         let ready = known && (self.wall.is_some() || g.known_at.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)));
         if ready && self.shown_at.is_none() {

@@ -324,7 +324,7 @@ impl Render for Calendar {
                     .relative()
                     .rounded_full()
                     .cursor_pointer()
-                    .when(!ours, |d| d.text_color(rgb(color::faint())))
+                    .when(!ours, |d| d.text_color(rgb(color::day_outside())))
                     .when(ours && weekend, |d| d.text_color(rgb(color::muted())))
                     .when(is_today, |d| d.bg(rgb(color::today())).text_color(rgb(color::on_today())).font_weight(FontWeight::SEMIBOLD))
                     .when(is_picked, |d| d.bg(surface::well(0x1c)).font_weight(FontWeight::SEMIBOLD))

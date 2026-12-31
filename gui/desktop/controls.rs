@@ -2315,7 +2315,7 @@ impl Controls {
         // Tab scrolls the focused item into view.
         let room = (self.screen_height / crate::look::scale() * 0.8 - CC_PADDING * 2. - MARGIN - HEAD - 4. - GAP).max(200.);
         crate::look::set_scroller(self.main_scroll.clone());
-        div().flex().flex_col().gap(px(GAP)).child(surface::words_ground(self.header(cx))).child(div().id("cc-cards").max_h(px(room)).overflow_y_scroll().track_scroll(&self.main_scroll).child(cards))
+        div().flex().flex_col().gap(px(GAP)).child(surface::words_ground(self.header(cx))).child(div().id("cc-cards").mr(px(-crate::look::shadow_room())).pr(px(crate::look::shadow_room())).pb(px(crate::look::shadow_room())).max_h(px(room)).overflow_y_scroll().track_scroll(&self.main_scroll).child(cards))
     }
 
     /// Content is measured at layout and revealed as the frame grows.
@@ -2340,7 +2340,8 @@ impl Controls {
             .left_0()
             .size_full(),
         );
-        div().flex().flex_col().overflow_hidden().when_some(self.tall.filter(|_| moves), |d, tall| d.h(gpui::px(tall.now))).child(content)
+        let shadow = crate::look::shadow_room();
+        div().flex().flex_col().mr(px(-shadow)).pr(px(shadow)).overflow_hidden().when_some(self.tall.filter(|_| moves), |d, tall| d.h(gpui::px(tall.now))).child(content)
     }
 
     fn toggle_sound(&mut self, cx: &mut Context<Self>) {
@@ -3312,7 +3313,7 @@ impl Controls {
         let rows: Vec<gpui::AnyElement> = match self.timer {
             Some(_) => vec![
                 self.row(350, "Add 1 Minute".to_string(), false, div(), |this, _, cx| {
-                    crate::island::more_time(cx);
+                    crate::island::more_time(60, cx);
                     this.set_here(cx);
                 }, cx).into_any_element(),
                 self.row(351, "Stop".to_string(), false, div(), |this, window, cx| {

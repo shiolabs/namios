@@ -217,7 +217,8 @@ fn look_of(under: crate::wallpaper::Under, words: [f32; 2], needed: f32) -> Part
         (Ok(l), Ok(d)) => d < l,
         (Ok(_), Err(_)) => false,
         (Err(_), Ok(_)) => true,
-        (Err(l), Err(d)) => d > l,
+        // (Close to even, light: a wallpaper on the border of both doesn't change it back and forth.)
+        (Err(l), Err(d)) => d > l * 1.2,
     };
     with_shade(dark_words, (if dark_words { dark } else { light }).unwrap_or(MOST_SHADE))
 }
@@ -293,7 +294,8 @@ fn measured(spans: std::rc::Rc<std::cell::Cell<Spans>>, part: usize, end: bool, 
             if (*at - x).abs() > 0.004 {
                 *at = x;
                 spans.set(now);
-                window.refresh();
+                // (A refresh asked for while this frame is drawn is dropped.)
+                window.on_next_frame(|window, _| window.refresh());
             }
         },
         |_, _, _, _| {},
@@ -312,7 +314,7 @@ fn placed(places: Places, key: String, width: f32) -> impl IntoElement {
             let was = places.borrow().get(&key).copied();
             if was.is_none_or(|w| (w.0 - at.0).abs() > 0.002 || (w.1 - at.1).abs() > 0.002) {
                 places.borrow_mut().insert(key.clone(), at);
-                window.refresh();
+                window.on_next_frame(|window, _| window.refresh());
             }
         },
         |_, _, _, _| {},
@@ -896,7 +898,7 @@ impl Render for Bar {
         let middle_part = drawing(part(1));
         let text = color::text();
         let muted = color::muted();
-        let middle = shown.names("clock").then(|| {
+        let middle = (shown.names("clock") && !crate::component_screen::in_place_of_the_island(cx)).then(|| {
             let clock = crate::island::Clock { time: state.time.clone(), date: shown.date.then(|| state.date.clone()), weather: weather.clone() };
             // The island's surface draws the clock over this and grows from it.
             if live.on {
@@ -1078,6 +1080,19 @@ mod tests {
             let under = crate::wallpaper::under_span(&strips, x as f32 / width, (x + 30) as f32 / width);
             let look = item_look(under, words(), 3., part);
             assert!(reached(look, under.luminance()) >= 3., "{x} {under:?} {look:?}");
+        }
+    }
+
+    /// The clock on this photo, on the border of both, as the date and the weather widen it.
+    #[test]
+    fn the_clock_keeps_its_colour_whatever_its_width() {
+        let strips = endeavour();
+        for half in 2..=12 {
+            let half = half as f32 / 100.;
+            for off in [-0.01, 0., 0.01] {
+                let look = look_of(crate::wallpaper::under_span(&strips, 0.5 - half + off, 0.5 + half + off), words(), 4.5);
+                assert!(!look.dark_words, "{half} {off} {look:?}");
+            }
         }
     }
 

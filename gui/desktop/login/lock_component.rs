@@ -31,10 +31,9 @@ pub fn open(cx: &mut App) -> Option<Entity<ComponentView>> {
         return None;
     }
     let settings = crate::settings::read();
-    let component = component_files::all().into_iter().find(|c| c.on(&settings.components) && locks(c))?;
-    cx.text_system().add_fonts(crate::designs::fonts()).ok();
     crate::themes::apply(settings.theme.as_deref(), settings.accent.as_deref(), settings.design.as_deref());
     crate::designs::apply(settings.design.as_deref());
+    let component = component_files::all().into_iter().find(|c| c.on(&settings.components) && locks(c))?;
     component_desktop::pictures(|name| match name.split_once(':')? {
         ("app", id) => crate::apps::icon_of(id),
         ("media", _) => ART.lock().ok()?.clone(),

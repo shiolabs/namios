@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::prelude::*;
-use gpui::{App, Bounds, BoxShadow, Context, ElementId, FocusHandle, FontWeight, Global, KeyDownEvent, MouseButton, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, rgb, rgba, size};
+use gpui::{App, Bounds, Context, ElementId, FocusHandle, FontWeight, Global, KeyDownEvent, MouseButton, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, rgb, rgba, size};
 
 use super::{AirPods, Pairing};
 use crate::icons::glyph;
@@ -450,7 +450,7 @@ impl Render for Card {
             .rounded(crate::look::round(ROUND))
             .bg(rgb(color::island()))
             .when(color::DARK.load(std::sync::atomic::Ordering::Relaxed), |d| d.border_1().border_color(rgba(0xffffff14)))
-            .shadow(vec![BoxShadow { color: rgba(0x00000059).into(), offset: point(gpui::px(0.), px(12.)), blur_radius: px(32.), spread_radius: px(0.), inset: false }])
+            .shadow(crate::look::black_card_shadow())
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::on_island()))
             .font_family(crate::look::font())

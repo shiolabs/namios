@@ -368,12 +368,20 @@ impl Render for DesktopMenu {
     }
 }
 
+/// A line each: light or dark, whether nothing moves, and the design if it isn't namiOS's own.
+fn login_look(dark: bool, still: bool, design: &str) -> String {
+    let still = if still { "still\n" } else if design.is_empty() { "" } else { "\n" };
+    format!("{}\n{still}{design}{}", if dark { "dark" } else { "light" }, if design.is_empty() { "" } else { "\n" })
+}
+
 /// Small, since it's blurred there. The system copies these at logout as the user
 /// (/etc/namios/greeter/wall.sh); rewritten only on change.
-fn for_login(path: &str, still: bool) {
-    static WRITTEN: Mutex<Option<(String, bool, bool)>> = Mutex::new(None);
+fn for_login(path: &str, still: bool, design: Option<&str>) {
+    static WRITTEN: Mutex<Option<(String, bool, bool, String)>> = Mutex::new(None);
     let dark = color::DARK.load(std::sync::atomic::Ordering::Relaxed);
-    let now = (path.to_string(), dark, still);
+    // (A design of the person's own is a file in their home, which the login screen doesn't read.)
+    let design = design.filter(|d| crate::designs::is_built_in(d)).unwrap_or_default().to_string();
+    let now = (path.to_string(), dark, still, design.clone());
     {
         let Ok(mut written) = WRITTEN.lock() else { return };
         if written.as_ref() == Some(&now) {
@@ -385,7 +393,7 @@ fn for_login(path: &str, still: bool) {
     std::thread::spawn(move || {
         let Some(dir) = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state/nami")) else { return };
         let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("login-look"), format!("{}\n{}", if dark { "dark" } else { "light" }, if still { "still\n" } else { "" }));
+        let _ = std::fs::write(dir.join("login-look"), login_look(dark, still, &design));
         let new = dir.join("login-wallpaper.png.new");
         match crate::wall::filled(&path, 1280, 720) {
             Some(picture) if picture.save_with_format(&new, image::ImageFormat::Png).is_ok() => {
@@ -491,7 +499,7 @@ impl Wallpaper {
     fn look(&mut self, cx: &mut Context<Self>) {
         let settings = cx.global::<Now>().0.read(cx);
         let path = crate::wall::shown(&settings.wallpaper);
-        for_login(&path, settings.still);
+        for_login(&path, settings.still, settings.design.as_deref());
         if path == self.path {
             return;
         }

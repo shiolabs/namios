@@ -428,8 +428,13 @@ pub fn cancel<T: Chooses>(this: &mut T, window: &mut Window, cx: &mut Context<T>
     }
 }
 
+/// In the Control Center: on a card of their own, as its other groups.
 pub fn choices<T: Chooses>(choosing: Choosing, name: &str, cx: &mut Context<T>) -> gpui::Div {
-    let mut list = crate::look::module().p(px(5.)).gap(px(2.));
+    listed(crate::look::module().p(px(5.)), choosing, name, cx)
+}
+
+fn listed<T: Chooses>(list: gpui::Div, choosing: Choosing, name: &str, cx: &mut Context<T>) -> gpui::Div {
+    let mut list = list.gap(px(2.));
     for (action, label) in shown(name) {
         if action == PARTED_BEFORE {
             list = list.child(div().mx(px(10.)).my(px(3.)).h(px(1.)).bg(color::hairline()));
@@ -616,8 +621,8 @@ impl Power {
 impl Render for Power {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self.name.clone();
-        let content = div().p(px(PADDING)).child(choices(self.choosing, &name, cx));
-        let frame = surface::panel_round("power", crate::look::shape::CONTROLS, cx).bg(crate::look::frosted(color::controls_ground(), crate::look::Pane::Controls));
+        let content = listed(div().flex().flex_col().p(px(PADDING)), self.choosing, &name, cx);
+        let frame = surface::panel_round("power", crate::look::shape::CONTROLS, cx);
         let panel = self.grown.panel(frame, content, WIDTH, 0.95, 1., crate::look::Depth::Panel, window);
         div()
             .size_full()

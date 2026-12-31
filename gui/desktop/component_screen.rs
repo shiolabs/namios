@@ -64,6 +64,8 @@ struct All {
     are: Vec<One>,
     /// One of them draws the notifications.
     notes: bool,
+    /// One of them stands in place of the island.
+    island: bool,
 }
 impl Global for All {}
 
@@ -103,8 +105,9 @@ pub fn are(components: &[Component], cx: &mut App) {
         });
     }
     had.iter_mut().for_each(|o| o.close(cx));
-    let notes = cx.default_global::<All>().notes;
-    *cx.default_global::<All>() = All { known: true, are: now, draft, read, notes };
+    let before = cx.default_global::<All>();
+    let (notes, island) = (before.notes, before.island);
+    *cx.default_global::<All>() = All { known: true, are: now, draft, read, notes, island };
 }
 
 /// The lock screen's own process has it (login/lock_component.rs).
@@ -146,6 +149,11 @@ pub fn in_place_of_the_bar(listed: &[String], cx: &mut App) -> bool {
 /// Whether one draws the notifications in place of namiOS's banners. (While it draws none, too.)
 pub fn in_place_of_notifications(cx: &App) -> bool {
     cx.try_global::<All>().is_some_and(|a| a.notes)
+}
+
+/// Whether one stands in place of the island and the bar's clock.
+pub fn in_place_of_the_island(cx: &App) -> bool {
+    cx.try_global::<All>().is_some_and(|a| a.island)
 }
 
 /// The one that draws what namiOS opens itself, with a window as large as the screen and the keyboard
@@ -203,7 +211,7 @@ pub fn on(position: Position, listed: &[String], cx: &mut App) -> bool {
     know(listed, cx);
     let mut all = std::mem::take(&mut cx.default_global::<All>().are);
     let displays = cx.displays();
-    let (mut docked, mut noted) = (false, false);
+    let (mut docked, mut noted, mut islanded) = (false, false, false);
     for one in &mut all {
         one.view.update(cx, |v, cx| v.look_again(cx));
         let (stands, loading, trouble) = {
@@ -213,12 +221,13 @@ pub fn on(position: Position, listed: &[String], cx: &mut App) -> bool {
         if let Some(why) = trouble && !std::mem::replace(&mut one.said, true) {
             let name = &one.component.name;
             eprintln!("component {}: {why}", one.component.id);
-            let what = if one.place == Place::Dock && one.standing().bar { "The Dock and the bar are namiOS's own until it's turned on again." } else if one.place == Place::Dock { "The Dock is namiOS's own until it's turned on again." } else if one.standing().bar { "The bar is namiOS's own until it's turned on again." } else if one.standing().notifications { "Notifications are namiOS's own until it's turned on again." } else if one.standing().search { "Search is namiOS's own until it's turned on again." } else if one.standing().switcher { "The window switcher is namiOS's own until it's turned on again." } else { "Turn it on again in Settings." };
+            let what = if one.place == Place::Dock && one.standing().bar { "The Dock and the bar are namiOS's own until it's turned on again." } else if one.place == Place::Dock { "The Dock is namiOS's own until it's turned on again." } else if one.standing().bar { "The bar is namiOS's own until it's turned on again." } else if one.standing().notifications { "Notifications are namiOS's own until it's turned on again." } else if one.standing().search { "Search is namiOS's own until it's turned on again." } else if one.standing().island { "The Island is namiOS's own until it's turned on again." } else if one.standing().switcher { "The window switcher is namiOS's own until it's turned on again." } else { "Turn it on again in Settings." };
             crate::notifications::post(name, format!("{name} stopped"), what.into(), None, cx);
         }
         if one.place == Place::Dock {
             docked = stands || loading && one.since.elapsed() < WAIT;
         }
+        islanded |= one.standing().island && !one.over && (stands || loading && one.since.elapsed() < WAIT);
         if !stands || one.standing().called() && !one.over {
             one.close(cx);
             continue;
@@ -249,6 +258,12 @@ pub fn on(position: Position, listed: &[String], cx: &mut App) -> bool {
     }
     let now = cx.default_global::<All>();
     now.are = all;
+    let island = std::mem::replace(&mut now.island, islanded) != islanded;
+    if island {
+        cx.refresh_windows();
+        crate::look_again();
+    }
+    let now = cx.default_global::<All>();
     if std::mem::replace(&mut now.notes, noted) != noted {
         crate::notifications::drawn_by_another(cx);
     }
@@ -310,7 +325,11 @@ struct Surface {
 
 fn open(one: &One, position: Position, display: &dyn PlatformDisplay, cx: &mut App) -> Option<WindowHandle<Surface>> {
     let screen = display.bounds();
-    let (standing, place, view, deep) = (one.standing(), one.place, one.view.clone(), one.deep.clone());
+    let (mut standing, place, view, deep) = (one.standing(), one.place, one.view.clone(), one.deep.clone());
+    if standing.island && crate::bar::at_bottom() {
+        standing.at = standing.at.replace("top", "bottom");
+        standing.y = -standing.y;
+    }
     let edge = standing.at.is_empty();
     let (anchor, margin) = match position {
         _ if !edge => held(&standing),
@@ -338,7 +357,8 @@ fn open(one: &One, position: Position, display: &dyn PlatformDisplay, cx: &mut A
             layer: if standing.arrives() { Layer::Overlay } else if standing.over || one.over { Layer::Top } else { Layer::Bottom },
             anchor,
             // (Clear of the bar, but of nothing it keeps clear itself.)
-            exclusive_zone: Some(px(if edge || standing.reserve { deep.get() } else { 0. })),
+            // (The island's is in the bar.)
+            exclusive_zone: Some(px(if edge || standing.reserve { deep.get() } else if standing.island { -1. } else { 0. })),
             margin: Some((top, right, bottom, left)),
             keyboard_interactivity: KeyboardInteractivity::None,
             ..Default::default()

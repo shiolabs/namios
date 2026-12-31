@@ -353,6 +353,11 @@ pub fn well(alpha: u32) -> Rgba {
 }
 
 fn small_look(id: impl Into<gpui::ElementId>, what: impl Into<gpui::SharedString>) -> gpui::Stateful<gpui::Div> {
+    small_shape(id, what).hover(|s| s.bg(well(0x14)))
+}
+
+/// Without what the pointer changes, which an element takes only once.
+fn small_shape(id: impl Into<gpui::ElementId>, what: impl Into<gpui::SharedString>) -> gpui::Stateful<gpui::Div> {
     use crate::look::px;
     div()
         .id(id)
@@ -364,7 +369,6 @@ fn small_look(id: impl Into<gpui::ElementId>, what: impl Into<gpui::SharedString
         .justify_center()
         .rounded(crate::look::round(SMALL_RADIUS))
         .cursor_pointer()
-        .hover(|s| s.bg(well(0x14)))
         .active(|s| s.bg(well(0x26)))
         .role(gpui::Role::Button)
         .aria_label(what)
@@ -377,8 +381,9 @@ pub fn icon_button(id: impl Into<gpui::ElementId>, icon: &str, what: impl Into<g
 }
 
 pub fn word_button(id: impl Into<gpui::ElementId>, label: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
-    use crate::look::{color, px};
-    small_button(id, label, cx)
+    use crate::look::{Stop as _, color, px};
+    small_shape(id, label)
+        .stop(cx)
         .px(px(10.))
         .text_size(px(text::META))
         .font_weight(gpui::FontWeight::MEDIUM)

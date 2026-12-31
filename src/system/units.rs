@@ -302,7 +302,8 @@ impl Writer<'_> {
         }
         script += "exit $fail\n";
         self.put("parental-controls", 0o555, script)?;
-        self.put(&format!("units/system/{PARENTAL_UNIT}"), 0o444, format!("[Unit]\nDescription=Parental controls: the children's limits, from system.nami\nWants=accounts-daemon.service\nAfter=accounts-daemon.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={}/parental-controls\n[Install]\nWantedBy=multi-user.target\n", self.sys))?;
+        // (Again after a failure: AccountsService can answer too late on a slow start.)
+        self.put(&format!("units/system/{PARENTAL_UNIT}"), 0o444, format!("[Unit]\nDescription=Parental controls: the children's limits, from system.nami\nWants=accounts-daemon.service\nAfter=accounts-daemon.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={}/parental-controls\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=multi-user.target\n", self.sys))?;
         Ok(true)
     }
 

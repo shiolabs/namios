@@ -85,7 +85,7 @@ pub fn answer(line: &str, reply: UnixStream, cx: &mut App) {
             notifications::post(&app, title.clone(), body.clone(), None, cx);
             send(reply, ok(json!({ "app": app, "title": title, "body": body })));
         }
-        "show" => crate::component_panel::show(asked["view"].as_str().unwrap_or_default(), pictures(&asked["pictures"]), asked["app"].as_str().filter(|a| !a.is_empty()).unwrap_or("Terminal"), reply, cx),
+        "show" => crate::component_panel::show(asked["view"].as_str().unwrap_or_default(), pictures(&asked["pictures"]), asked["app"].as_str().filter(|a| !a.is_empty()).unwrap_or("Terminal"), asked["live"] == true, reply, cx),
         "build" => {
             niri::open_settings("appearance");
             send(reply, ok(json!({ "page": "appearance" })));

@@ -147,11 +147,15 @@ fn os_release(d: Option<&crate::config::computer::Distribution>, generation: u64
 
 /// /etc/nami-os/desktops/<session>: a role and its package to a line, and what the shell and the lock
 /// screen run (namios/gui/shared/roles.rs reads it).
-pub(super) fn roles_text(r: &crate::config::computer::Roles) -> String {
+pub(crate) fn roles_text(r: &crate::config::computer::Roles) -> String {
     format!(
         "desktop {}\ncompositor {}\nshell {}\nshell-service {}.service\nlock-screen {}\nlock-command {}\nnotifications {}\n",
         r.package, r.compositor.package, r.shell.package, r.shell.service, r.lock_screen.package, r.lock_screen.command, r.notifications.package
     )
+}
+
+pub(crate) fn roles_file(session: &str) -> String {
+    format!("etc/nami-os/desktops/{session}")
 }
 
 impl Writer<'_> {
@@ -444,7 +448,7 @@ exit 1
         self.put("default-session", 0o444, format!("{}\n", spec.desktops[0]))?;
         // For Settings, and what locks the screen: which package is what in the desktop.
         for (session, r) in &spec.roles {
-            self.put(&format!("etc/nami-os/desktops/{session}"), 0o444, roles_text(r))?;
+            self.put(&roles_file(session), 0o444, roles_text(r))?;
         }
         let mut ini = format!("[org/gnome/desktop/input-sources]\nsources=[('xkb', '{}')]\n\n", spec.keyboard);
         if let Some(settings) = spec.settings {

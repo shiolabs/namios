@@ -408,9 +408,9 @@ fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'
     let mut extra = Vec::new();
     for p in os.packages.iter().chain(&config.packages) {
         if crate::config::is_set(p, index) {
-        } else if p.starts_with("github:") {
-            eprintln!("leaving out {p}: a recipe from GitHub can't be part of the system yet (`nami install` it as a person)");
-        } else if !crate::build::Builder::is_recipe(p) {
+        } else if crate::releases::is_release(p) {
+            eprintln!("leaving out {p}: a program from a repository's releases can't be part of the system yet (`nami install --user` it)");
+        } else if !crate::ops::is_remote(p) && !crate::build::Builder::is_recipe(p) {
             extra.push(p.clone());
         }
     }
@@ -448,7 +448,11 @@ fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'
         roles: os.roles.clone(),
         people,
         packages: for_kernel(&system::package_names(&extra, &os.without), &set),
-        built: recipes(store, index, config, base, whole, was)?,
+        built: {
+            let mut built = recipes(store, index, config, base, whole, was)?;
+            built.extend(from_repos(store, index, config, file, whole, was)?);
+            built
+        },
         replace: config.replace_plan(),
         settings: os.settings.as_ref(),
         files: crate::config::merge_files(os.files.clone(), config.files.clone())?,
@@ -553,6 +557,56 @@ fn recipes(store: &Store, index: &Index, config: &Config, base: &Path, whole: bo
         let mut paths: Vec<String> = built.install_paths();
         paths.extend(built.outputs.values().filter(|p| !paths.contains(p)).cloned().collect::<Vec<_>>());
         out.push((name, paths));
+    }
+    Ok(out)
+}
+
+/// Packages of a GitHub repository (`github:numtide/treefmt#default`: its flake's, or its own
+/// package file's), each at the commit nami.lock has. They stay there through the daily update:
+/// `nami layers --update` moves them on.
+fn from_repos(store: &Store, index: &Index, config: &Config, file: &Path, whole: bool, was: &system::Had) -> Result<Vec<(String, Vec<String>)>> {
+    let os = config.os.as_ref().map(|o| o.packages.as_slice()).unwrap_or_default();
+    let mut wanted: Vec<&String> = Vec::new();
+    for p in config.packages.iter().chain(os).filter(|p| crate::ops::is_remote(p) && !crate::releases::is_release(p)) {
+        if !wanted.contains(&p) {
+            wanted.push(p);
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lock_file = crate::lock::path_for(file);
+    let mut lock = crate::lock::load(&lock_file)?;
+    let before = serde_json::to_value(&lock.packages)?;
+    let mut builder = crate::build::Builder::new(store, index);
+    builder.allow_unfree = config.allow_unfree();
+    let mut out = Vec::new();
+    for name in wanted {
+        let pinned = lock.packages.get(name).filter(|l| !crate::flake::moves(store, name, l.rev.as_deref(), false)).cloned();
+        if let Some(l) = pinned.as_ref().filter(|l| !l.paths.is_empty() && l.paths.iter().all(|p| store.is_valid(crate::store::base_name(p)))) {
+            out.push((name.clone(), l.paths.clone()));
+            continue;
+        }
+        crate::say!("building {name}");
+        match crate::ops::resolve_remote(&builder, store, name, pinned.as_ref().and_then(|l| l.rev.as_deref())) {
+            Ok((e, rev)) => {
+                lock.packages.insert(name.clone(), crate::lock::Locked { name: e.name, paths: e.paths.clone(), rev: Some(rev), inputs: Vec::new() });
+                out.push((name.clone(), e.paths));
+            }
+            Err(e) => {
+                if let Some((paths, said)) = system::stays(store, was, name, &e) {
+                    crate::say!("{said}");
+                    out.push((name.clone(), paths));
+                } else if whole && system::unreachable(&e) {
+                    return Err(e.context(format!("building {name} for the system")));
+                } else {
+                    eprintln!("leaving out {name}: building it for the system failed: {e:#}");
+                }
+            }
+        }
+    }
+    if serde_json::to_value(&lock.packages)? != before {
+        crate::lock::save(&lock_file, &lock)?;
     }
     Ok(out)
 }

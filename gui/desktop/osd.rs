@@ -478,7 +478,7 @@ impl Render for Level {
             .size_full()
             .relative()
             .p(px(MARGIN))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child(pill)
             .with_spring("level-shown", crate::motion::spring(crate::motion::BRIEF).to(shown).from(0f32), move |el, t| el.opacity(t.clamp(0., 1.)).top(px(settle * (1. - t))))
     }

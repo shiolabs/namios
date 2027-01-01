@@ -6,10 +6,9 @@ use crate::look::Type as _;
 use std::f32::consts::PI;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ElementId, FontFeatures, FontWeight, MouseButton, ObjectFit, PathBuilder, Rgba, SharedString, StyledImage, canvas, div, img, point, relative, rgb, rgba};
+use gpui::{AnyElement, App, Div, ElementId, FontWeight, MouseButton, ObjectFit, PathBuilder, Rgba, SharedString, StyledImage, canvas, div, img, point, relative, rgb, rgba};
 
 use crate::icons::glyph;
 use crate::look::{color, px, shape, text};
@@ -169,10 +168,6 @@ impl Look {
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-fn numbers() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
-}
-
 fn label(text: impl Into<SharedString>) -> Div {
     div().text_size(px(text::META)).line_height(px(16.)).text_color(rgb(color::muted())).truncate().child(text.into())
 }
@@ -182,7 +177,7 @@ fn title(text: impl Into<SharedString>) -> Div {
 }
 
 fn big(text: impl Into<SharedString>, size: f32) -> Div {
-    div().type_size(size).font_weight(FontWeight::MEDIUM).font_features(numbers()).child(text.into())
+    div().type_size(size).font_weight(FontWeight::MEDIUM).font_features(crate::look::figures()).child(text.into())
 }
 
 fn clock_text(time: &str, size: f32) -> Div {
@@ -327,7 +322,7 @@ fn clock(_key: usize, size: Size, d: &Data, look: Look, inside: Div) -> Div {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().flex().items_baseline().justify_between().gap(px(8.)).child(div().flex_1().min_w_0().child(title(c.name.clone()))).child(div().flex_none().text_size(px(text::SECTION)).font_weight(FontWeight::MEDIUM).font_features(numbers()).child(c.time.clone())))
+                    .child(div().flex().items_baseline().justify_between().gap(px(8.)).child(div().flex_1().min_w_0().child(title(c.name.clone()))).child(div().flex_none().text_size(px(text::SECTION)).font_weight(FontWeight::MEDIUM).font_features(crate::look::figures()).child(c.time.clone())))
                     .child(label(c.apart.clone()))
             }))),
     }
@@ -399,7 +394,7 @@ fn month_grid(d: &Data, look: Look, cell: f32, text: f32, tall: f32) -> Div {
                             .justify_center()
                             .rounded_full()
                             .text_size(px(text))
-                            .font_features(numbers())
+                            .font_features(crate::look::figures())
                             .when(weekend(i), |c| c.text_color(rgb(color::muted())))
                             .when(today, |c| c.bg(rgb(look.today())).text_color(rgb(if look.quiet { color::on_text() } else { color::on_today() })).font_weight(FontWeight::SEMIBOLD))
                             .children(day.map(|n| n.to_string())),
@@ -484,7 +479,7 @@ fn weather(size: Size, d: &Data, look: Look, inside: Div) -> Div {
         Some(WeatherNow::Here(w)) => w,
     };
     let icon = |code: u64, day: bool, size: f32| glyph(weather_icon(code, day), size, if look.quiet { color::muted() } else { color::text() });
-    let place = div().flex().items_center().gap(px(4.)).child(title(w.place.clone())).when(w.stale.is_none(), |d| d.child(glyph("location", 11., color::muted())));
+    let place = div().flex().items_center().gap(px(4.)).child(title(w.place.clone())).when(w.stale.is_none(), |d| d.child(glyph("location", 12., color::muted())));
     let now = div().flex().flex_col().child(place).child(big(format!("{}°", w.now), 44.).font_weight(FontWeight::NORMAL));
     let about = div()
         .flex()
@@ -500,9 +495,9 @@ fn weather(size: Size, d: &Data, look: Look, inside: Div) -> Div {
                 .flex_col()
                 .items_center()
                 .gap(px(5.))
-                .child(div().text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).font_features(numbers()).child(if i == 0 { "Now".to_string() } else { hour.clone() }))
+                .child(div().text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).text_color(rgb(color::muted())).font_features(crate::look::figures()).child(if i == 0 { "Now".to_string() } else { hour.clone() }))
                 .child(icon(*code, *day, 18.))
-                .child(div().text_size(px(text::CALLOUT)).font_weight(FontWeight::MEDIUM).font_features(numbers()).child(format!("{t}°")))
+                .child(div().text_size(px(text::CALLOUT)).font_weight(FontWeight::MEDIUM).font_features(crate::look::figures()).child(format!("{t}°")))
         }))
     };
     match size {
@@ -526,7 +521,7 @@ fn weather(size: Size, d: &Data, look: Look, inside: Div) -> Div {
                         .items_center()
                         .gap(px(10.))
                         .text_size(px(text::CALLOUT))
-                        .font_features(numbers())
+                        .font_features(crate::look::figures())
                         .child(div().w(px(48.)).font_weight(FontWeight::MEDIUM).child(if i == 0 { "Today".to_string() } else { day.clone() }))
                         .child(div().w(px(24.)).child(icon(*code, true, 17.)))
                         .child(div().w(px(32.)).text_color(rgb(color::muted())).child(format!("{low}°")))
@@ -600,7 +595,7 @@ fn system(size: Size, d: &Data, look: Look, inside: Div) -> Div {
             .justify_between()
             .child(div().flex().flex_col().child(label("Processor")).child(big(format!("{}%", d.processor), 32.)))
             .child(div().h(px(30.)).child(spark(d.processor_history.clone(), tone)))
-            .child(div().flex().flex_col().gap(px(5.)).children([("Memory", d.memory), ("Disk", d.disk)].map(|(l, p)| div().flex().flex_col().gap(px(3.)).child(div().flex().justify_between().child(label(l)).child(div().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).font_features(numbers()).child(format!("{p}%")))).child(meter(p, tone))))),
+            .child(div().flex().flex_col().gap(px(5.)).children([("Memory", d.memory), ("Disk", d.disk)].map(|(l, p)| div().flex().flex_col().gap(px(3.)).child(div().flex().justify_between().child(label(l)).child(div().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).font_features(crate::look::figures()).child(format!("{p}%")))).child(meter(p, tone))))),
         _ => {
             let column = |name: &str, percent: u32, said: String, chart: AnyElement| {
                 div().flex_1().min_w_0().flex().flex_col().justify_between().child(div().flex().flex_col().child(label(name.to_string())).child(big(format!("{percent}%"), 28.))).child(div().h(px(40.)).flex().items_end().child(chart)).child(label(said))
@@ -665,7 +660,7 @@ fn ring(c: &Charge, size: f32, tone: u32) -> impl IntoElement {
 }
 
 fn percent_of(c: &Charge, size: f32) -> Div {
-    div().flex().items_center().gap(px(2.)).text_size(px(size)).font_weight(FontWeight::MEDIUM).font_features(numbers()).when(c.charging, |d| d.child(glyph("zap", size * 0.8, color::good()))).child(format!("{}%", c.percent))
+    div().flex().items_center().gap(px(2.)).text_size(px(size)).font_weight(FontWeight::MEDIUM).font_features(crate::look::figures()).when(c.charging, |d| d.child(glyph("zap", size * 0.8, color::good()))).child(format!("{}%", c.percent))
 }
 
 /// Green while charging, red at 10% or below.
@@ -827,7 +822,7 @@ fn places(key: usize, size: Size, d: &Data, _look: Look, act: Act, inside: Div) 
                     act(Do::Place(i), cx)
                 })
                 .child(match &place.picture {
-                    Picture::Glyph(name) => div().size(px(38.)).flex().items_center().justify_center().rounded(crate::look::round(shape::CONTROL)).bg(gpui::rgba((color::text() << 8) | 0x0f)).child(glyph(name, 19., color::text())).into_any_element(),
+                    Picture::Glyph(name) => div().size(px(38.)).flex().items_center().justify_center().rounded(crate::look::round(shape::CONTROL)).bg(gpui::rgba((color::text() << 8) | 0x0f)).child(glyph(name, 20., color::text())).into_any_element(),
                     Picture::File(file) => img(file.clone()).size(px(38.)).into_any_element(),
                 })
                 .child(div().max_w_full().px(px(4.)).text_size(px(text::CAPTION)).font_weight(FontWeight::MEDIUM).truncate().child(place.name.clone()))

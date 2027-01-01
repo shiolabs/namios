@@ -39,7 +39,7 @@ pub use etc::write_secrets;
 pub(crate) use etc::{roles_file, roles_text};
 pub(super) use firmware::FIRMWARE_MEMO;
 use firmware::{compressed_firmware, made_firmware};
-pub use switch::{changed_units, renamed_units, run_changed, watch, Watched};
+pub use switch::{changed_units, new_per_person, renamed_units, run_changed, start_new_per_person, watch, Watched};
 
 /// Where namiOS's systems are, as its boot entries and its systems name them:
 /// `/nami/os/system-N`. (namiOS always has /nami: nami's folder, or a link to it where it
@@ -261,7 +261,9 @@ pub struct Built {
     pub kernel: String,
     /// What the packages couldn't be (missing from the catalog, ...), said once.
     pub left_out: Vec<String>,
-    /// Of those, the ones left out because a binary cache couldn't be asked (the network).
+    /// What stays at the version the system before has, as its new one couldn't be had, said once.
+    pub stays: Vec<String>,
+    /// Of those left out, the ones left out because a binary cache couldn't be asked (the network).
     pub missed: Vec<String>,
     /// What it names and doesn't have (missing.rs), a line each.
     pub missing: Vec<String>,
@@ -269,25 +271,54 @@ pub struct Built {
     pub kernel_options: Vec<String>,
 }
 
+/// In a system: its packages' names, each with its store paths (as they were before `replace`).
+pub const PACKAGE_PATHS: &str = "package-paths.json";
+
+/// The packages a system has, by name (one from before nami 0.54 doesn't say: none).
+pub type Had = std::collections::BTreeMap<String, Vec<String>>;
+
+pub fn had(system: &Path) -> Had {
+    std::fs::read(system.join(PACKAGE_PATHS)).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
+}
+
+/// The paths `name` keeps when its new version gave `e`, with what to say: the ones the system
+/// before has (`was`), when the new version couldn't be built or downloaded. (None when nami
+/// refused it, or when a binary cache couldn't be asked: that may be the whole network.)
+pub fn stays(store: &Store, was: &Had, name: &str, e: &anyhow::Error) -> Option<(Vec<String>, String)> {
+    if e.downcast_ref::<Unreachable>().is_some() || !(crate::build::is_not_had(e) || e.downcast_ref::<NoneBuilt>().is_some()) {
+        return None;
+    }
+    let paths = was.get(name).filter(|p| !p.is_empty() && p.iter().all(|p| store.is_valid(crate::store::base_name(p))))?;
+    let version = crate::query::version_of(crate::store::base_name(&paths[0]).get(33..).unwrap_or_default());
+    Some((paths.clone(), format!("{name} stays at {version}: its new version couldn't be had: {e:#}")))
+}
+
 /// Write the system `spec` describes into `dir` (a new folder on this
 /// computer, which ends up as /nami/os/system-N). Fetches what's
 /// missing from the store first.
-pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Built> {
+/// `was`: the packages of the system before it.
+pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path, was: &Had) -> Result<Built> {
     let path = format!("{OS_DIR}/system-{}", spec.generation);
     let mut left_out = Vec::new();
     let mut missed = Vec::new();
+    let mut kept = Vec::new();
     let builder = {
         let mut b = crate::build::Builder::new(store, index);
         b.allow_unfree = spec.unfree;
         b
     };
-    // Each package's store paths; one that can't be had is left out, said once.
+    // Each package's store paths; one that can't be had stays as it was, or is left out, said once.
     let mut get = |names: &[String]| -> Vec<(String, Vec<String>)> {
         let mut out = Vec::new();
         for name in names {
             match paths_of(store, index, &builder, name) {
                 Ok(paths) => out.push((name.clone(), paths)),
                 Err(e) => {
+                    if let Some((paths, said)) = stays(store, was, name, &e) {
+                        kept.push(said);
+                        out.push((name.clone(), paths));
+                        continue;
+                    }
                     if unreachable(&e) {
                         missed.push(name.clone());
                     }
@@ -335,6 +366,7 @@ pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Bu
     let libraries = get(&library_names);
     left_out.extend(absent.iter().map(|n| format!("{n}: not for ARM computers")));
     pkgs.extend(spec.built.iter().cloned());
+    let names: Had = pkgs.iter().chain(&libraries).cloned().collect();
     let packages = pkgs.iter_mut().map(|(n, p)| (n.as_str(), p)).collect();
     crate::replace::apply(&builder, index, spec.base, &spec.replace, packages)?;
     let kernel_pkg = index.get(&format!("{}.kernel", spec.kernel))?;
@@ -401,8 +433,9 @@ pub fn build(store: &Store, index: &Index, spec: &Spec, dir: &Path) -> Result<Bu
         }
     }
     std::fs::write(dir.join("packages"), roots.join("\n") + "\n")?;
+    std::fs::write(dir.join(PACKAGE_PATHS), serde_json::to_vec(&names)?)?;
     let missing = missing::System { dir, path: &path, phys: &|p| store.phys(p) }.missing();
-    Ok(Built { path, roots, missing, kernel: format!("{kernel_out}/{}", crate::cross::kernel_file()), left_out, missed, kernel_options: spec.kernel_options.clone() })
+    Ok(Built { path, roots, missing, kernel: format!("{kernel_out}/{}", crate::cross::kernel_file()), left_out, stays: kept, missed, kernel_options: spec.kernel_options.clone() })
 }
 
 /// A binary cache couldn't be asked about a package (no network, a server down).
@@ -412,6 +445,16 @@ pub struct Unreachable;
 impl std::fmt::Display for Unreachable {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("a binary cache couldn't be reached")
+    }
+}
+
+/// nixpkgs couldn't build it, and it can't be built here.
+#[derive(Debug)]
+pub struct NoneBuilt(&'static str);
+
+impl std::fmt::Display for NoneBuilt {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self.0)
     }
 }
 
@@ -436,7 +479,7 @@ fn paths_of(store: &Store, index: &Index, builder: &crate::build::Builder, name:
     let attr = if index.get(name).is_ok() { name } else { name.rsplit_once('.').map_or(name, |(a, _)| a) };
     let Ok(pkg) = index.get(attr) else { return Ok(paths) };
     if pkg.unfree && pkg.cache.is_none() && !paths.iter().all(|p| store.is_valid(crate::store::base_name(p))) {
-        ensure!(pkg.closure.is_some(), "it isn't free software, so the binary cache doesn't have it, and the catalog can't build it (`nami install` it once the computer is running)");
+        ensure!(pkg.closure.is_some(), NoneBuilt("it isn't free software, so the binary cache doesn't have it, and the catalog can't build it (`nami install` it once the computer is running)"));
         crate::say!("building {attr} (it isn't free software, so the binary cache doesn't have it)");
         builder.ensure_catalog(attr)?;
     } else if !pkg.unfree && !all_had(store, &paths)? {
@@ -446,7 +489,7 @@ fn paths_of(store: &Store, index: &Index, builder: &crate::build::Builder, name:
             crate::say!("{name} is at {}: no binary cache has {} yet, and nami can't build it here", crate::query::version_of(&earlier.name), crate::query::version_of(&pkg.name));
             return Ok(earlier.install_paths());
         }
-        ensure!(pkg.closure.is_some(), "no binary cache has it (nixpkgs couldn't build it), and the catalog has no way to build it here; a later catalog may have it");
+        ensure!(pkg.closure.is_some(), NoneBuilt("no binary cache has it (nixpkgs couldn't build it), and the catalog has no way to build it here; a later catalog may have it"));
         crate::say!("building {attr} (no binary cache has it)");
         builder.ensure_catalog(attr)?;
     }
@@ -788,6 +831,22 @@ mod tests {
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
+    #[test]
+    fn the_per_person_units_a_switch_adds() {
+        let tmp = std::env::temp_dir().join(format!("nami-per-person-{}", std::process::id()));
+        for (sys, units) in [("old", vec!["sockets.target.wants/a.socket"]), ("new", vec!["sockets.target.wants/a.socket", "sockets.target.wants/model.socket", "graphical-session.target.requires/b.service"])] {
+            for u in units {
+                let at = tmp.join(sys).join("units/user").join(u);
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink("/nowhere", at).unwrap();
+            }
+            std::fs::write(tmp.join(sys).join("units/user/a.socket"), "").unwrap();
+        }
+        let pair = |t: &str, u: &str| (t.to_string(), u.to_string());
+        assert_eq!(new_per_person(&tmp.join("old"), &tmp.join("new")), [pair("graphical-session.target", "b.service"), pair("sockets.target", "model.socket")]);
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
     /// Files doesn't show /nix at `/`: activate writes /.hidden where there's none (as the image
     /// has it), and someone's own stays as it is. And what boots names nami at /nami.
     #[test]
@@ -1072,6 +1131,35 @@ mod tests {
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
+    // One package's new version that can't be built or downloaded: the one the system before has
+    // stays, while it's still in the store. What nami refused, or a cache that can't be asked, isn't that.
+    #[test]
+    fn a_package_stays_at_the_version_before() {
+        let tmp = std::env::temp_dir().join(format!("nami-stays-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let store = Store::open_direct(&tmp, false).unwrap();
+        std::fs::write(tmp.join("x"), "x").unwrap();
+        let path = store.add_path(&tmp.join("x"), "geogebra-6.1").unwrap();
+        let gone = "/nix/store/00000000000000000000000000000000-gone-1".to_string();
+        let system = tmp.join("system-1");
+        std::fs::create_dir_all(&system).unwrap();
+        assert!(had(&system).is_empty(), "a system from before says nothing");
+        std::fs::write(system.join(PACKAGE_PATHS), serde_json::to_vec(&Had::from([("geogebra".to_string(), vec![path.clone()]), ("gone".to_string(), vec![gone])])).unwrap()).unwrap();
+        let was = had(&system);
+        let built = || anyhow!("geogebra-6.2 didn't build (exit status: 1); full log: /l");
+        let (paths, said) = stays(&store, &was, "geogebra", &built()).unwrap();
+        assert_eq!(paths, [path]);
+        assert!(said.starts_with("geogebra stays at 6.1: its new version couldn't be had: "), "{said}");
+        assert!(stays(&store, &was, "geogebra", &anyhow!("status 429").context("fetching https://example.org/x.svg")).is_some());
+        assert!(stays(&store, &was, "geogebra", &anyhow!(NoneBuilt("no binary cache has it"))).is_some());
+        assert!(stays(&store, &was, "gone", &built()).is_none(), "not in the store any more");
+        assert!(stays(&store, &was, "new", &built()).is_none());
+        assert!(stays(&store, &was, "geogebra", &anyhow!("unfree")).is_none());
+        assert!(stays(&store, &was, "geogebra", &anyhow!("fetching https://cache: timed out").context(Unreachable)).is_none());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
     // No network: firmware, graphics and kernel modules stop the build (never a computer
     // without Wi-Fi or a screen); other packages are marked as missed, which an update refuses.
     #[test]
@@ -1095,10 +1183,10 @@ mod tests {
             settings: None, files: serde_yaml::Mapping::new(), base: &tmp, services: Vec::new(), start: Vec::new(), start_per_person: Vec::new(), environment: Vec::new(), wrappers: Vec::new(), login: Vec::new(), login_services: Vec::new(), groups: Vec::new(), name_lookup: Vec::new(), mask: Vec::new(), build: Vec::new(), build_tools: Vec::new(), early_boot: Vec::new(), initrd_programs: Vec::new(), initrd_modules: Vec::new(), kernel_modules: Vec::new(), kernel: "linuxPackages".into(), firmware, graphics, graphics_32bit: Vec::new(), libraries: Vec::new(), kernel_options: Vec::new(), unfree: false, units: Vec::new(), source: "t".into(), flat: String::new(), built: Vec::new(), replace: Default::default(), secrets_key: tmp.join("key"),
         };
         let dir = tmp.join("os/system-1");
-        let e = build(&store, &index, &spec(vec!["linux-firmware".into()], Vec::new()), &dir).err().expect("no firmware, no system");
+        let e = build(&store, &index, &spec(vec!["linux-firmware".into()], Vec::new()), &dir, &Had::new()).err().expect("no firmware, no system");
         assert!(format!("{e:#}").contains("linux-firmware is needed to start this computer"), "{e:#}");
         assert!(unreachable(&e), "{e:#}");
-        let e = build(&store, &index, &spec(Vec::new(), vec!["mesa".into()]), &dir).err().expect("no graphics, no system");
+        let e = build(&store, &index, &spec(Vec::new(), vec!["mesa".into()]), &dir, &Had::new()).err().expect("no graphics, no system");
         assert!(format!("{e:#}").contains("mesa is needed"), "{e:#}");
         // An ordinary package: the lookup's error says it was the network.
         let e = all_had(&store, &["/nix/store/11111111111111111111111111111111-mesa-1".to_string()]).unwrap_err();

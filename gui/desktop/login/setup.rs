@@ -1353,7 +1353,7 @@ impl Render for Setup {
             .flex_col()
             .items_center()
             .gap(px(8.))
-            .child(div().type_size(text::TITLE).font_weight(FontWeight::BOLD).text_color(rgb(ink())).child(title))
+            .child(div().type_size(text::TITLE).font_weight(FontWeight::SEMIBOLD).text_color(rgb(ink())).child(title))
             .child(div().max_w(px(INSIDE)).text_center().text_size(px(text::BODY)).line_height(px(20.)).text_color(rgb(muted())).child(about));
 
         let body: gpui::AnyElement = if busy {
@@ -1596,7 +1596,7 @@ impl Setup {
                             .text_color(rgb(if picked { ink() } else { muted() }))
                             .when(picked, |d| d.font_weight(FontWeight::MEDIUM))
                             .child(div().flex_1().min_w_0().truncate().child(name))
-                            .when(picked, |d| d.child(glyph("check", 15., ink())))
+                            .when(picked, |d| d.child(glyph("check", 16., ink())))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.pick(list, id.clone());
                                 cx.notify();
@@ -1690,7 +1690,7 @@ impl Setup {
                     .child(div().opacity(if n.signal >= 60 { 1. } else if n.signal >= 35 { 0.75 } else { 0.5 }).child(glyph("wifi", 16., ink())))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(text::BODY)).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)).child(n.ssid.clone()))
                     .when(joining, |d| d.child(div().text_size(px(text::META)).text_color(rgb(muted())).child("Connecting…")))
-                    .when(on && !joining, |d| d.child(glyph("check", 15., good())))
+                    .when(on && !joining, |d| d.child(glyph("check", 16., good())))
                     .when(n.secure && !on && !joining, |d| d.child(glyph("lock", 14., faint())))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {

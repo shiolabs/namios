@@ -430,7 +430,7 @@ pub fn cancel<T: Chooses>(this: &mut T, window: &mut Window, cx: &mut Context<T>
 
 /// In the Control Center: on a card of their own, as its other groups.
 pub fn choices<T: Chooses>(choosing: Choosing, name: &str, cx: &mut Context<T>) -> gpui::Div {
-    listed(crate::look::module().p(px(5.)), choosing, name, cx)
+    listed(crate::look::module().p(px(6.)), choosing, name, cx)
 }
 
 fn listed<T: Chooses>(list: gpui::Div, choosing: Choosing, name: &str, cx: &mut Context<T>) -> gpui::Div {
@@ -463,7 +463,7 @@ fn choice<T: Chooses>(action: usize, label: String, cx: &mut Context<T>) -> gpui
         .when(asks, |d| d.aria_description(format!("{spoken}, asks for confirmation")))
         .stop(cx)
         .on_click(cx.listener(move |this, _, window, cx| press(this, action, window, cx)))
-        .child(div().w(px(18.)).flex().flex_none().justify_center().child(glyph(icon, 15., color::text())))
+        .child(div().w(px(18.)).flex().flex_none().justify_center().child(glyph(icon, 16., color::text())))
         .child(div().flex_1().min_w_0().child(crate::tip::cut(label)))
 }
 
@@ -503,7 +503,7 @@ fn asked<T: Chooses>(action: usize, cx: &mut Context<T>) -> gpui::AnyElement {
         .role(gpui::Role::Group)
         .aria_label(asks)
         .aria_description(then)
-        .child(div().flex().items_center().gap(px(10.)).child(div().w(px(18.)).flex().flex_none().justify_center().child(glyph(icon, 15., color::text()))).child(div().font_weight(FontWeight::SEMIBOLD).child(asks)))
+        .child(div().flex().items_center().gap(px(10.)).child(div().w(px(18.)).flex().flex_none().justify_center().child(glyph(icon, 16., color::text()))).child(div().font_weight(FontWeight::SEMIBOLD).child(asks)))
         .child(div().pl(px(28.)).text_size(px(text::META)).text_color(rgb(color::muted())).child(then))
         .child(
             div()

@@ -167,7 +167,7 @@ fn pairs(g: &mut Shell, key: &'static str, fields: (Entity<TextInput>, Entity<Te
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .text_size(px(16.))
+                        .text_size(px(text::SECTION))
                         .text_color(rgb(color::muted()))
                         .cursor_pointer()
                         .hover(|s| s.bg(color::push()))

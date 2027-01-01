@@ -681,7 +681,7 @@ impl Render for Widgets {
             .children(cards)
             .when(editing, |d| d.child(gallery_coming(batteries, cx)));
         let id = ElementId::Name(format!("quiet-{quiet}").into());
-        root.with_animation(id, Animation::new(crate::motion::ms(250)).with_easing(crate::motion::ease_out()), move |el, t| el.opacity(if quiet { 1. - 0.18 * t } else { 0.82 + 0.18 * t }))
+        root.with_animation(id, Animation::new(crate::motion::ms(crate::motion::CROSS_FADE)).with_easing(crate::motion::ease_out()), move |el, t| el.opacity(if quiet { 1. - 0.18 * t } else { 0.82 + 0.18 * t }))
     }
 }
 

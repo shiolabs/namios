@@ -406,7 +406,7 @@ impl Render for Calendar {
             }))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child({
                 let content = div()
                     .flex()
@@ -456,7 +456,7 @@ impl Render for Calendar {
                                 .gap(px(8.))
                                 .child(div().flex().items_center().gap(px(8.)).child(glyph(crate::extras::weather_icon(w.code), 18., color::text())).child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{}{symbol}", w.now))).child(div().text_color(rgb(color::muted())).child(crate::tip::cut(w.place.clone()))))
                                 .child(div().flex().justify_between().children(w.days.iter().map(|(day, code, high, low)| {
-                                    div().flex().flex_col().items_center().gap(px(2.)).text_size(px(text::CAPTION)).child(day.clone()).child(glyph(crate::extras::weather_icon(*code), 15., color::muted())).child(div().flex().gap(px(4.)).font_weight(FontWeight::MEDIUM).child(format!("{high}°")).child(div().font_weight(FontWeight::NORMAL).text_color(rgb(color::muted())).child(format!("{low}°"))))
+                                    div().flex().flex_col().items_center().gap(px(2.)).text_size(px(text::CAPTION)).child(day.clone()).child(glyph(crate::extras::weather_icon(*code), 16., color::muted())).child(div().flex().gap(px(4.)).font_weight(FontWeight::MEDIUM).child(format!("{high}°")).child(div().font_weight(FontWeight::NORMAL).text_color(rgb(color::muted())).child(format!("{low}°"))))
                                 }))),
                         )
                     });

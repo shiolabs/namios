@@ -24,3 +24,8 @@ test "The second screen's chooser is in namiOS's desktop" {
 	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); cat "$n/etc/namios/screens" "$n/copy/namios/screens" 2>/dev/null | grep -q 'nami-desktop screens' && echo there )`
 	expect "^there"
 }
+
+test "in tablet mode: the screen turns as the computer is held, and back; niri says when" {
+	command `echo "$(grep -c '"/etc/namios/screens" "rotate"' /etc/niri/config.kdl) $(command -v monitor-sensor >/dev/null && command -v setpriv >/dev/null && echo there)"`
+	expect "^2 there$"
+}

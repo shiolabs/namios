@@ -163,7 +163,7 @@ pub fn toggle(front: Option<Front>, left: f32, arrive: bool, cx: &mut App) {
             if !arrive {
                 list.light_first();
             }
-            let mut grown = surface::Grown::new(arrive, cx);
+            let mut grown = surface::Grown::menu(arrive, cx);
             grown.outside = outside;
             let held = arrive.then(crate::menu::Held::new);
             let menu = AppMenu { front, lines, list, binds, left, name_left, grown, focus, held };

@@ -715,7 +715,7 @@ impl Meters {
             .stop(cx)
             .tip(format!("Quit {}…", g.name))
             .on_click(cx.listener(move |this, _, window, cx| this.ask(key.clone(), window, cx)))
-            .child(div().flex_none().opacity(0.).group_hover("meter-row", |s| s.opacity(1.)).child(glyph("close", 13., color::muted())))
+            .child(div().flex_none().opacity(0.).group_hover("meter-row", |s| s.opacity(1.)).child(glyph("close", 14., color::muted())))
             .into_any_element()
     }
 
@@ -804,7 +804,7 @@ impl Meters {
             .bg(well(0x14))
             .child(crate::motion::fill("memory-used", used, div().h_full().bg(rgb(color::fill()))))
             .child(crate::motion::fill("memory-cached", cached, div().h_full().bg(alpha(color::fill(), 0x59))));
-        let dot = |colour: gpui::Rgba, label: String| div().flex().items_center().gap(px(5.)).child(div().size(px(7.)).rounded_full().bg(colour)).child(label);
+        let dot = |colour: gpui::Rgba, label: String| div().flex().items_center().gap(px(6.)).child(div().size(px(7.)).rounded_full().bg(colour)).child(label);
         let legend = div()
             .flex()
             .gap(px(12.))
@@ -854,7 +854,7 @@ impl Render for Meters {
         };
         let scale = crate::look::scale();
         self.right = crate::screen::right_under(self.screen_width, self.from_x, WIDTH, MARGIN, scale);
-        let from = self.from_x.map_or(0.5, |x| ((x / scale - (self.screen_width / scale - self.right - WIDTH)) / WIDTH).clamp(0., 1.));
+        let from = surface::grows_from(self.from_x, self.screen_width, self.right, WIDTH, 0.5);
         let name = if self.which == Meter::Processor { "Processor" } else { "Memory" };
         let panel = self.grown.panel(surface::module_panel("meters", cx).role(gpui::Role::Dialog).aria_label(name), div().p(px(PADDING)).child(body), WIDTH, from, 1., crate::look::Depth::Panel, window);
         div()
@@ -868,7 +868,7 @@ impl Render for Meters {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.grown.leave(window, cx)))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child(panel)
     }
 }

@@ -95,7 +95,12 @@ case ${1:-} in
   remove) rm -f "$model" "$part" ;;
   ask) case $2 in download | stop | remove | state) ask "$2" ;; *) usage ;; esac ;;
   # (tail waits for the kernel to say the file has grown.)
-  watch) ask state; exec tail -q -n 1 -F "$run/state" 2> /dev/null ;;
+  watch)
+    if [ ! -p "$run/ask" ]; then
+      echo "{\"there\": false, \"downloading\": false, \"done\": 0, \"size\": $size, \"failed\": \"The download service isn't running. Log out and log in again to start it.\"}"
+      until [ -p "$run/ask" ]; do sleep 2; done
+    fi
+    ask state; exec tail -q -n 1 -F "$run/state" 2> /dev/null ;;
   serve) serve ;;
   *) usage ;;
 esac

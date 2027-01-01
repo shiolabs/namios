@@ -284,7 +284,7 @@ impl Render for Picker {
                     this.scroll.scroll_to_item(line, ScrollStrategy::Top);
                     cx.notify();
                 }))
-                .child(glyph(icon, 15., if on { color::text() } else { color::muted() }))
+                .child(glyph(icon, 16., if on { color::text() } else { color::muted() }))
         });
         let lines = self.lines.clone();
         let list = uniform_list(
@@ -353,7 +353,7 @@ impl Render for Picker {
                     .flex_col()
                     .p(px(10.))
                     .gap(px(6.))
-                    .child(div().flex().flex_none().items_center().gap(px(8.)).px(px(4.)).border_b_1().border_color(rgb(color::line())).child(glyph("search", 15., color::muted())).child(self.search.clone()))
+                    .child(div().flex().flex_none().items_center().gap(px(8.)).px(px(4.)).border_b_1().border_color(rgb(color::line())).child(glyph("search", 16., color::muted())).child(self.search.clone()))
                     .when(!searching, |d| d.child(div().flex().flex_none().justify_between().children(tabs)))
                     .when(!empty, |d| d.child(list))
                     .when(empty, |d| {

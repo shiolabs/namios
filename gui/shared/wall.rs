@@ -49,19 +49,42 @@ pub fn named(path: &str) -> String {
 pub fn shown(path: &str) -> String {
     let dark = crate::look::color::DARK.load(std::sync::atomic::Ordering::Relaxed);
     let (picture, effect) = plain(path);
-    with_effect(shown_for(picture, dark), effect)
+    with_effect(&shown_for(picture, dark), effect)
 }
 
-pub fn shown_for(picture: &str, dark: bool) -> &str {
+/// The one that comes with a design, or namiOS's where it isn't on this computer.
+#[allow(dead_code)]
+pub fn of_design(design: &crate::designs::Design) -> String {
+    design.wallpaper.as_deref().map(named).filter(|w| Path::new(plain(w).0).exists()).unwrap_or_else(|| default().to_string())
+}
+
+/// Its own for Light: `<name>-light` beside it, for a drawing, and Cupertino's photo.
+fn light_of(picture: &str) -> Option<String> {
+    if picture == CUPERTINO {
+        return Some(picture.replace(".jpg", "-light.jpg"));
+    }
+    Some(format!("{}-light.svg", picture.strip_suffix(".svg")?))
+}
+
+/// Links to Earthrise and, in Light, Clouds, which are choices already.
+const CUPERTINO: &str = "/etc/backgrounds/cupertino.jpg";
+
+/// Whether it's another's for Light, or another by another name, so not a choice of its own.
+#[allow(dead_code)]
+pub fn is_no_choice(picture: &str) -> bool {
+    picture == CUPERTINO || light_of(CUPERTINO).as_deref() == Some(picture) || picture.strip_suffix("-light.svg").is_some_and(|name| Path::new(&format!("{name}.svg")).exists())
+}
+
+pub fn shown_for(picture: &str, dark: bool) -> String {
     shown_of(picture, dark, |p| Path::new(p).exists())
 }
 
-fn shown_of(picture: &str, dark: bool, here: impl Fn(&str) -> bool) -> &str {
+fn shown_of(picture: &str, dark: bool, here: impl Fn(&str) -> bool) -> String {
     let picture = if picture == DEFAULT && !here(DEFAULT) { OWN } else { picture };
     if picture == DEFAULT && !dark && here(DEFAULT_LIGHT) {
-        return DEFAULT_LIGHT;
+        return DEFAULT_LIGHT.into();
     }
-    if picture == OWN && !dark && here(OWN_LIGHT) { OWN_LIGHT } else { picture }
+    light_of(picture).filter(|light| !dark && here(light)).unwrap_or_else(|| picture.into())
 }
 
 #[allow(dead_code)] // Used by the desktop; Settings uses `preview`.
@@ -283,15 +306,16 @@ mod tests {
         use super::{shown_of, DEFAULT, DEFAULT_LIGHT, OWN, OWN_LIGHT};
         let all = |_: &str| true;
         assert_eq!((DEFAULT, DEFAULT_LIGHT), ("/etc/backgrounds/endeavour.jpg", "/etc/backgrounds/sea-ice.jpg"));
-        assert_eq!((shown_of(DEFAULT, true, all), shown_of(DEFAULT, false, all)), (DEFAULT, DEFAULT_LIGHT));
+        assert_eq!((shown_of(DEFAULT, true, all).as_str(), shown_of(DEFAULT, false, all).as_str()), (DEFAULT, DEFAULT_LIGHT));
         // Sea Ice, picked: in Dark too.
         assert_eq!(shown_of(DEFAULT_LIGHT, true, all), DEFAULT_LIGHT);
         // Without Sea Ice: Endeavour in Light.
         assert_eq!(shown_of(DEFAULT, false, |p: &str| p != DEFAULT_LIGHT), DEFAULT);
-        assert_eq!((shown_of(OWN, true, all), shown_of(OWN, false, all)), (OWN, OWN_LIGHT));
+        assert_eq!((shown_of(OWN, true, all).as_str(), shown_of(OWN, false, all).as_str()), (OWN, OWN_LIGHT));
         let bare = |p: &str| p != DEFAULT;
-        assert_eq!((shown_of(DEFAULT, true, bare), shown_of(DEFAULT, false, bare)), (OWN, OWN_LIGHT));
+        assert_eq!((shown_of(DEFAULT, true, bare).as_str(), shown_of(DEFAULT, false, bare).as_str()), (OWN, OWN_LIGHT));
         assert_eq!(shown_of("/home/ada/Pictures/Fjord.jpg", false, bare), "/home/ada/Pictures/Fjord.jpg");
+        assert_eq!((shown_of("/etc/backgrounds/poster.svg", true, all).as_str(), shown_of("/etc/backgrounds/poster.svg", false, all).as_str()), ("/etc/backgrounds/poster.svg", "/etc/backgrounds/poster-light.svg"));
         assert_eq!(super::default(), if std::path::Path::new(DEFAULT).exists() { DEFAULT } else { OWN });
     }
 

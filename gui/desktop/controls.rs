@@ -99,6 +99,10 @@ pub struct Now {
     pub limit: Option<u32>,
     pub vpns: Vec<Device>,
     pub awake: bool,
+    /// Whether the screen turns with the computer; None outside tablet mode.
+    pub turns: Option<bool>,
+    /// Whether the on-screen keyboard is shown; None without a touchscreen or tablet mode.
+    pub keyboard: Option<bool>,
     /// None when the switch isn't available.
     pub windows: Option<&'static str>,
     pub receiving: Option<crate::receiving::Mode>,
@@ -469,6 +473,8 @@ fn quick(now: &mut Now) {
     now.lights = crate::screen_light::read(&screens);
     now.screens = screens;
     now.awake = crate::running::awake();
+    now.turns = turns();
+    now.keyboard = keyboard();
     (now.wired, now.cable, now.wifi_there, now.wifi_name) = (None, None, false, None);
     now.networking_off = run("nmcli", &["networking"]).trim() == "disabled";
     for line in run("nmcli", &["-t", "-f", "TYPE,STATE,CONNECTION,DEVICE", "device"]).lines() {
@@ -675,6 +681,8 @@ enum Tile {
     Power,
     Capture,
     Screens,
+    Rotation,
+    Keyboard,
     Vpn,
     Timer,
     Accessibility,
@@ -713,6 +721,8 @@ impl Tile {
             Tile::Power => "power",
             Tile::Capture => "capture",
             Tile::Screens => "screens",
+            Tile::Rotation => "rotation",
+            Tile::Keyboard => "keyboard",
             Tile::Vpn => "vpn",
             Tile::Timer => "timer",
             Tile::Accessibility => "accessibility",
@@ -739,6 +749,8 @@ impl Tile {
             Tile::Power => "Energy",
             Tile::Capture => "Screenshot",
             Tile::Screens => "Screens",
+            Tile::Rotation => "Rotation",
+            Tile::Keyboard => "Keyboard",
             Tile::Vpn => "VPN",
             Tile::Timer => "Timer",
             Tile::Accessibility => "Accessibility",
@@ -753,6 +765,8 @@ impl Tile {
             Module::Power => Tile::Power,
             Module::Capture => Tile::Capture,
             Module::Screens => Tile::Screens,
+            Module::Rotation => Tile::Rotation,
+            Module::Keyboard => Tile::Keyboard,
             Module::Vpn => Tile::Vpn,
             Module::Timer => Tile::Timer,
             Module::Accessibility => Tile::Accessibility,
@@ -763,6 +777,8 @@ impl Tile {
         match self {
             Tile::Power => now.limit.is_some() || !now.modes.is_empty(),
             Tile::Screens => now.screens.len() > 1,
+            Tile::Rotation => now.turns.is_some(),
+            Tile::Keyboard => now.keyboard.is_some(),
             Tile::Vpn => !now.vpns.is_empty(),
             Tile::Timer => wanted.timers,
             _ => true,
@@ -813,6 +829,8 @@ impl Tile {
             Tile::Windows => "windows-more",
             Tile::Media => "media",
             Tile::KeepAwake => "awake",
+            Tile::Rotation => "rotation",
+            Tile::Keyboard => "keyboard",
             Tile::Capture => "capture",
         }
     }
@@ -996,10 +1014,15 @@ struct Open(Option<(WindowHandle<Controls>, Menu)>);
 impl Global for Open {}
 
 pub fn toggle(cx: &mut App, arrive: bool) {
+    toggle_from(None, arrive, cx);
+}
+
+/// `x`: where in the bar it was pressed.
+pub fn toggle_from(x: Option<f32>, arrive: bool, cx: &mut App) {
     if let Some(id) = crate::component_screen::control_center(cx) {
-        return crate::component_panel::toggle(&id, None, arrive, cx);
+        return crate::component_panel::toggle(&id, x, arrive, cx);
     }
-    open_as(Menu::All, None, arrive, cx);
+    open_as(Menu::All, x, arrive, cx);
     if let (Some(view), Some((window, _))) = (demo_view(), cx.default_global::<Open>().0) {
         let _ = window.update(cx, |this, window, cx| this.open_detail(view, window, cx));
     }
@@ -1123,6 +1146,8 @@ fn open_as(menu: Menu, x: Option<f32>, arrive: bool, cx: &mut App) {
             remember(&QUIET_WAS, &quiet_power);
             let mut now = last();
             now.awake = crate::running::awake();
+            now.turns = turns();
+            now.keyboard = keyboard();
             if menu == Menu::Battery {
                 now.battery = crate::battery::now();
                 now.hungry = crate::energy::hungry();
@@ -1753,7 +1778,7 @@ impl Controls {
                     .bg(rgb(color::accent_fill()))
                     .with_spring((tile.word(), 3usize), crate::motion::spring(crate::motion::SNAP).to(if on { 1f32 } else { 0f32 }), |el, t| el.opacity(t.clamp(0., 1.))),
             )
-            .child(glyph(icon, 15., if on { color::on_accent() } else { color::text() }));
+            .child(glyph(icon, 16., if on { color::on_accent() } else { color::text() }));
         let press: Option<std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)>> = press.map(Into::into);
         // Under the button, out to the tile's edges. The button is what the keyboard and a screen
         // reader use.
@@ -1917,6 +1942,22 @@ impl Controls {
                     this.set_here(cx);
                 })), cx)
             }
+            Tile::Rotation => {
+                let turns = now.turns == Some(true);
+                self.line(tile, "screen-turn", "Rotation", if turns { "Automatic" } else { "Locked" }.to_string(), turns, Some(Box::new(move |this, cx| {
+                    go("/etc/namios/screens", &["rotate", if turns { "lock" } else { "free" }]);
+                    this.now.turns = Some(!turns);
+                    this.set_here(cx);
+                })), cx)
+            }
+            Tile::Keyboard => {
+                let shown = crate::keyboard::shown();
+                self.line(tile, "keyboard", "Keyboard", if shown { "On screen" } else { "Off" }.to_string(), shown, Some(Box::new(move |this, cx| {
+                    crate::keyboard::toggle(cx);
+                    this.now.keyboard = keyboard();
+                    this.set_here(cx);
+                })), cx)
+            }
             Tile::Vpn => {
                 let up: Vec<Device> = now.vpns.iter().filter(|v| v.on).cloned().collect();
                 let said = match up.as_slice() {
@@ -2063,7 +2104,7 @@ impl Controls {
             .on_click(cx.listener(|this, _, window, cx| this.open_detail(View::AirPods, window, cx)))
             .child(art)
             .child(div().flex_1().min_w_0().child(module_title(pods.name.clone())))
-            .child(glyph("chevron", 13., color::muted()));
+            .child(glyph("chevron", 14., color::muted()));
         let rings = (!shown.rings.is_empty()).then(|| div().flex().justify_around().pt(px(2.)).children(shown.rings.iter().map(|(ring, c)| pods_battery(*ring, *c, self.rings.now))));
         let segments = (!shown.noise.is_empty()).then(|| self.noise_segments(pods, shown.noise, cx));
         let conversation = shown.conversation.then(|| {
@@ -2150,7 +2191,7 @@ impl Controls {
         let ink = crate::airpods::Ink::bar();
         let battery = |name: &str, c: Option<crate::pods::Charge>| {
             let said = if name.is_empty() { String::new() } else { format!("{name} ") };
-            c.map(|c| div().flex().items_center().gap(px(5.)).child(crate::airpods::ring(Some(c), 14., 1., ink)).child(format!("{said}{}%", c.percent)))
+            c.map(|c| div().flex().items_center().gap(px(6.)).child(crate::airpods::ring(Some(c), 14., 1., ink)).child(format!("{said}{}%", c.percent)))
         };
         let batteries: Vec<gpui::Div> = [battery("L", pods.left), battery("R", pods.right), battery("", pods.single), battery("Case", pods.case)].into_iter().flatten().collect();
         let modes = crate::pods::noise_of(&kind, pods.noise);
@@ -2510,7 +2551,7 @@ impl Controls {
             .child(glyph(icon, 14., if on { color::on_accent() } else { color::text() }));
         surface::list_row(id)
             .h(px(LIST_ROW))
-            .pl(px(5.))
+            .pl(px(6.))
             .role(gpui::Role::Button)
             .aria_label(name.clone())
             .when(on, |d| d.aria_description("Connected"))
@@ -2744,7 +2785,7 @@ fn round_choice(id: String, icon: &str, name: &str, on: bool) -> gpui::Stateful<
                 .bg(rgb(color::accent_fill()))
                 .with_spring(gpui::ElementId::Name(format!("{id}-on").into()), crate::motion::spring(crate::motion::SNAP).to(if on { 1f32 } else { 0f32 }), |el, t| el.opacity(t.clamp(0., 1.))),
         )
-        .child(glyph(icon, 15., if on { color::on_accent() } else { color::text() }));
+        .child(glyph(icon, 16., if on { color::on_accent() } else { color::text() }));
     let name = div()
         .w_full()
         .text_center()
@@ -2760,7 +2801,7 @@ fn round_choice(id: String, icon: &str, name: &str, on: bool) -> gpui::Stateful<
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(5.))
+        .gap(px(6.))
         .py(px(4.))
         .rounded(crate::look::round(crate::look::shape::ROW))
         .cursor_pointer()
@@ -2787,7 +2828,7 @@ fn round_button(id: &'static str, icon: &'static str, said: &'static str, on: bo
         .aria_label(said)
         .tip(said)
         .stop(cx)
-        .child(glyph(icon, 15., if on { color::on_accent() } else { color::text() }))
+        .child(glyph(icon, 16., if on { color::on_accent() } else { color::text() }))
 }
 
 fn head_button(id: impl Into<gpui::ElementId>, icon: &'static str, said: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
@@ -3098,6 +3139,18 @@ fn mirroring() -> bool {
     std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| std::path::Path::new(&dir).join("nami-screens/mirror").exists())
 }
 
+/// Where namios-screens keeps that it turns the screen (tablet mode), and that it's locked.
+fn turns() -> Option<bool> {
+    let run = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from)?;
+    let state = std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).or_else(|| Some(std::path::Path::new(&std::env::var_os("HOME")?).join(".local/state")))?;
+    let locked = state.join("nami/screens-rotation-locked");
+    run.join("nami-screens/rotating").exists().then(|| !locked.exists())
+}
+
+fn keyboard() -> Option<bool> {
+    crate::keyboard::there().then(crate::keyboard::shown)
+}
+
 fn has(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
@@ -3398,8 +3451,8 @@ impl Render for Controls {
         // With Glass, the detail gets its own ground, keeping the glass around it clear.
         let body = if self.menu == Menu::All && self.view != View::Main { surface::words_ground(body).m(px(-4.)).p(px(4.)) } else { body };
         let body = if self.menu == Menu::All { self.turning(body, crate::motion::moves(cx)) } else { body };
-        let (width, scale) = (self.width(), crate::look::scale());
-        let from = self.from_x.map_or(0.95, |x| ((x / scale - (self.screen_width / scale - self.right - width)) / width).clamp(0., 1.));
+        let width = self.width();
+        let from = surface::grows_from(self.from_x, self.screen_width, self.right, width, 0.95);
         let frame = if self.menu == Menu::All {
             surface::module_panel("controls", cx)
         } else {
@@ -3419,7 +3472,7 @@ impl Render for Controls {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child(panel)
     }
 }
@@ -3524,6 +3577,20 @@ mod tests {
         let l = layout(&namios, false, false, &as_they_start());
         use Tile::*;
         assert_eq!(l.small_rows(), vec![vec![Dark, Night], vec![Windows, KeepAwake], vec![Power, Capture], vec![Timer]]);
+    }
+
+    #[test]
+    fn the_rotation_is_there_in_tablet_mode() {
+        let wanted = Wanted { modules: vec![Module::Rotation], timers: false };
+        assert_eq!(layout(&laptop(), false, false, &wanted).more, vec![]);
+        assert_eq!(layout(&Now { turns: Some(false), ..laptop() }, false, false, &wanted).more, vec![Tile::Rotation]);
+    }
+
+    #[test]
+    fn the_keyboard_is_there_with_a_touchscreen() {
+        let wanted = Wanted { modules: vec![Module::Keyboard], timers: false };
+        assert_eq!(layout(&laptop(), false, false, &wanted).more, vec![]);
+        assert_eq!(layout(&Now { keyboard: Some(false), ..laptop() }, false, false, &wanted).more, vec![Tile::Keyboard]);
     }
 
     #[test]

@@ -157,7 +157,7 @@ pub fn password_pill(input: &Entity<TextInput>, focused: bool, caps: bool, busy:
                 .child(input.clone())
                 .when(!typed, |d| d.child(div().absolute().top_0().left_0().h_full().flex().items_center().text_size(px(text::CALLOUT)).text_color(rgb(tone.faint())).child(said.to_string()))),
         )
-        .when(caps, |d| d.child(div().flex_none().child(glyph("caps-lock", 15., tone.muted()))))
+        .when(caps, |d| d.child(div().flex_none().child(glyph("caps-lock", 16., tone.muted()))))
         .child(
             div()
                 .id("go")

@@ -464,6 +464,7 @@ pub struct Screen {
     came: Instant,
     /// Moving more than 12 px from it counts as activity.
     pointer_from: Option<gpui::Point<gpui::Pixels>>,
+    pad: crate::keyboard::Pad,
 }
 
 impl Screen {
@@ -489,7 +490,7 @@ impl Screen {
         .detach();
         lock.update(cx, |l, _| l.fields.push(password.clone()));
         window.focus(&password.focus_handle(cx), cx);
-        Screen { lock, asks, password, wall: None, loading: false, came: Instant::now(), pointer_from: None }
+        Screen { lock, asks, password, wall: None, loading: false, came: Instant::now(), pointer_from: None, pad: crate::keyboard::Pad::new(cx) }
     }
 
     fn want_wall(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -556,7 +557,9 @@ impl Render for Screen {
         if came < 1. || l.leaving.is_some() || shake.is_some() || (awake && field < 1.) {
             window.request_animation_frame();
         }
-        let height = f32::from(window.viewport_size().height);
+        // The on-screen keyboard, once there's a password to type; the rest is above it.
+        let pad = if awake && (self.asks || self.password.focus_handle(cx).contains_focused(window, cx)) { self.pad.high(window) } else { 0. };
+        let height = f32::from(window.viewport_size().height) - f32::from(px(pad));
         let soft = if l.still { 1. } else { 1. - went };
         let caps = window.capslock().on;
         let focused = self.password.focus_handle(cx).contains_focused(window, cx);
@@ -584,7 +587,7 @@ impl Render for Screen {
             me.update(cx, |l, cx| l.try_it(typed, cx));
         }, cx);
 
-        let notes = (l.note_mode != "hide" && !l.notes.is_empty()).then(|| {
+        let notes = (pad == 0. && l.note_mode != "hide" && !l.notes.is_empty()).then(|| {
             let show = l.note_mode == "show";
             let more = l.notes.len().saturating_sub(3);
             div()
@@ -630,7 +633,8 @@ impl Render for Screen {
             .absolute()
             .top_0()
             .left_0()
-            .size_full()
+            .right_0()
+            .bottom(px(pad))
             .opacity(1. - went)
             .when(drawn.is_none() && !coming, |d| {
                 d.child(
@@ -671,6 +675,7 @@ impl Render for Screen {
             .font_family(crate::look::font())
             .text_color(rgb(tone.text()))
             .bg(rgb(face::SLATE))
+            .child(self.pad.heard())
             .on_key_down(cx.listener(Self::key))
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             // Ignore the first position reported when the surface appears.
@@ -690,6 +695,7 @@ impl Render for Screen {
                 window.focus(&this.password.focus_handle(cx), cx);
             }))
             .child(div().absolute().top_0().left_0().size_full().opacity(came).child(face::backdrop(self.wall.as_ref().map(|(_, w)| w), soft, tone, tone.dim() * (1. - went))).child(ui))
+            .when(pad > 0., |d| d.child(self.pad.drawn(1. - went)))
     }
 }
 

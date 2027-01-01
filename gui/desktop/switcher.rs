@@ -626,7 +626,7 @@ impl Render for Switcher {
             div()
                 .id(("window", w))
                 .min_h(px(30.))
-                .py(px(5.))
+                .py(px(6.))
                 .px(px(10.))
                 .flex()
                 .items_center()

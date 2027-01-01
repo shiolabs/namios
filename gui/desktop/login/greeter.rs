@@ -496,6 +496,7 @@ pub struct Screen {
     shown_at: Option<Instant>,
     /// The one on now, by whose turn it is to log in.
     design: Option<Option<String>>,
+    pad: crate::keyboard::Pad,
 }
 
 impl Screen {
@@ -517,7 +518,7 @@ impl Screen {
             }
         })
         .detach();
-        Screen { greeter, asks, boot, wall: None, loading: None, shown_at: None, design: None }
+        Screen { greeter, asks, boot, wall: None, loading: None, shown_at: None, design: None, pad: crate::keyboard::Pad::new(cx) }
     }
 
     fn want_wall(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -578,7 +579,9 @@ impl Render for Screen {
         if self.asks {
             super::say_state("nami-greeter", &g.state(cx));
         }
-        let height = f32::from(window.viewport_size().height);
+        // The on-screen keyboard, with the rest above it.
+        let pad = if self.asks { self.pad.high(window) } else { 0. };
+        let height = f32::from(window.viewport_size().height) - f32::from(px(pad));
         let setup = g.setup.clone().filter(|_| self.asks);
 
         let mut root = div()
@@ -588,25 +591,27 @@ impl Render for Screen {
             .font_family(crate::look::font())
             .text_color(rgb(tone.text()))
             .bg(rgb(face::BOOT))
+            .child(self.pad.heard())
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| this.greeter.update(cx, |g, cx| g.key(e, window, cx))));
 
         if let Some(setup) = setup {
-            root = root.child(div().absolute().top_0().left_0().size_full().opacity(came).child(setup));
+            root = root.child(div().absolute().top_0().left_0().right_0().bottom(px(pad)).opacity(came).child(setup));
         } else if known {
             let content = div()
                 .absolute()
                 .top_0()
                 .left_0()
-                .size_full()
+                .right_0()
+                .bottom(px(pad))
                 .opacity(came)
-                .child(face::backdrop(self.wall.as_ref().map(|(_, w)| w), 1., tone, tone.dim()))
                 .child(div().absolute().top(px((height * 0.08).round())).left_0().right_0().flex().justify_center().child(face::clock(tone, "")))
                 .child(face::corner(&g.status, tone, |_, _| {
                     crate::niri::next_layout();
                 }))
                 .when(self.asks, |d| d.child(self.middle(tone, still, changed, shake, height, window, cx)).child(power_row(tone, cx)));
-            root = root.child(content);
+            root = root.child(div().absolute().top_0().left_0().size_full().opacity(came).child(face::backdrop(self.wall.as_ref().map(|(_, w)| w), 1., tone, tone.dim()))).child(content);
         }
+        root = root.when(pad > 0., |d| d.child(self.pad.drawn(came)));
         // When the compositor asks for the next frame, this one was shown.
         let painted = self.asks && came > 0. && !super::DRAWN.load(std::sync::atomic::Ordering::Relaxed);
         root.when_some(self.boot.as_ref().filter(|_| mark > 0.), |d, boot| d.child(boot.drawn(window.scale_factor(), mark)))
@@ -744,7 +749,7 @@ impl Screen {
                 d.child(
                     chip("switch".into(), false)
                         .border_color(gpui::rgba(0))
-                        .child(glyph("back", 13., tone.muted()))
+                        .child(glyph("back", 14., tone.muted()))
                         .child("Switch User")
                         .stop(cx)
                         .on_click(cx.listener(|this, _, window, cx| this.greeter.update(cx, |g, cx| g.unpick(window, cx)))),

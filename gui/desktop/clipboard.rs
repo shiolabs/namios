@@ -217,7 +217,7 @@ impl Render for Clipboard {
             let words: String = copied.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
             surface::list_row(i)
                 .min_h(px(36.))
-                .py(px(5.))
+                .py(px(6.))
                 .px(px(8.))
                 .when(on, |d| d.bg(color::row_picked()))
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -229,7 +229,7 @@ impl Render for Clipboard {
                 .on_click(cx.listener(move |this, _, window, cx| this.copy(i, window, cx)))
                 .child(match copied.picture.clone() {
                     Some(picture) => img(picture).h(px(36.)).w(px(64.)).flex_none().object_fit(gpui::ObjectFit::Cover).rounded(crate::look::round(crate::look::shape::ROW - 2.)).into_any_element(),
-                    None => div().size(px(26.)).flex().flex_none().items_center().justify_center().rounded_full().bg(color::round_off()).child(glyph(if copied.is_picture { "image" } else { "text" }, 13., color::text())).into_any_element(),
+                    None => div().size(px(26.)).flex().flex_none().items_center().justify_center().rounded_full().bg(color::round_off()).child(glyph(if copied.is_picture { "image" } else { "text" }, 14., color::text())).into_any_element(),
                 })
                 .child(div().flex_1().min_w_0().child(crate::tip::cut(words)))
                 .when(on, |d| {
@@ -301,7 +301,7 @@ impl Render for Clipboard {
         let scale = crate::look::scale();
         let screen_width = f32::from(window.viewport_size().width);
         self.right = crate::screen::right_under(screen_width, self.from_x, WIDTH, MARGIN, scale);
-        let from = self.from_x.map_or(1., |x| ((x / scale - (screen_width / scale - self.right - WIDTH)) / WIDTH).clamp(0., 1.));
+        let from = surface::grows_from(self.from_x, screen_width, self.right, WIDTH, 1.);
         let panel = self.grown.panel(surface::module_panel("clipboard", cx).role(gpui::Role::Dialog).aria_label("Clipboard"), content, WIDTH, from, 1., crate::look::Depth::Panel, window);
         div()
             .size_full()

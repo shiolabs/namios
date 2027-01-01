@@ -54,5 +54,7 @@ serve remove; wait $s; is "removed" "no yes" "$([ -e "$f" ] && echo yes || echo 
 OFFLINE=1; export OFFLINE; serve download; wait $s; is "no network" yes "$(until_says 'Check the connection')"; unset OFFLINE
 sleep .3; kill $w
 is "watch had each of them" "false true false true false" "$(grep -o '"downloading": [a-z]*' "$d/watched" | cut -d ' ' -f 2 | uniq | head -5 | xargs)"
-"$m" ask nonsense 2> /dev/null; is "asked for something else" 2 $?
+r2=$d/later; mkdir -p "$r2/nami-dictation-model"
+XDG_RUNTIME_DIR=$r2 "$m" watch > "$d/watched2" & w=$!; sleep .3; is "watch says that the service isn't running" 1 "$(grep -c "isn't running" "$d/watched2")"
+kill $w; "$m" ask nonsense 2> /dev/null; is "asked for something else" 2 $?
 exit $bad

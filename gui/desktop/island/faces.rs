@@ -15,7 +15,7 @@ pub const ICON: f32 = 15.;
 
 /// So counters don't change the island's width.
 pub fn figures<E: Styled>(el: E) -> E {
-    el.font_features(gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
+    el.font_features(crate::look::figures())
 }
 
 pub fn clock_view(clock: &Clock, ink: u32) -> gpui::Div {

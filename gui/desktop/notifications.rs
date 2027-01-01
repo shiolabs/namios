@@ -1080,7 +1080,7 @@ impl Render for Corner {
             .pr(px(MARGIN))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             // Real pointer movement only; gpui's hover state can be stale.
             .on_mouse_move(move |_, _, cx| held.update(cx, |n, _| n.held = true))
             .on_hover(move |over, _, cx| {
@@ -1097,6 +1097,7 @@ pub struct List {
     focus: gpui::FocusHandle,
     scroll: gpui::ScrollHandle,
     grown: crate::surface::Grown,
+    from_x: Option<f32>,
     /// So cards animate to new places (`restack`).
     places: std::rc::Rc<std::cell::RefCell<crate::restack::Places>>,
     drawn: HashMap<u32, (Note, usize)>,
@@ -1115,6 +1116,11 @@ struct ListOpen(Option<WindowHandle<List>>);
 impl Global for ListOpen {}
 
 pub fn toggle_list(cx: &mut App, arrive: bool) {
+    toggle_list_from(None, arrive, cx);
+}
+
+/// `x`: where in the bar it was pressed.
+pub fn toggle_list_from(x: Option<f32>, arrive: bool, cx: &mut App) {
     let open = cx.default_global::<ListOpen>().0;
     if crate::surface::turn_again(open, cx) {
         return;
@@ -1145,7 +1151,7 @@ pub fn toggle_list(cx: &mut App, arrive: bool) {
             }).detach();
             let mut grown = crate::surface::Grown::new(arrive, cx);
             grown.outside = outside;
-            List { notes, focus, scroll: gpui::ScrollHandle::new(), grown, places: crate::restack::Places::new(), drawn: HashMap::new(), leaving: HashMap::new() }
+            List { notes, focus, scroll: gpui::ScrollHandle::new(), grown, from_x: x, places: crate::restack::Places::new(), drawn: HashMap::new(), leaving: HashMap::new() }
         })
     });
     let opened = opened.ok();
@@ -1268,7 +1274,7 @@ impl Render for List {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.grown.leave(window, cx)))
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child({
                 let content = div()
                     .max_h(px(620.))
@@ -1327,7 +1333,8 @@ impl Render for List {
                             }, |_, _, _, _| {}).absolute().size_0()),
                     ).children(crate::look::scroll_edge(&self.scroll, crate::look::Edge::Top, crate::surface::module_ground())).children(crate::look::scroll_edge(&self.scroll, crate::look::Edge::Bottom, crate::surface::module_ground())));
                 let frame = crate::surface::module_panel("list", cx);
-                self.grown.panel(frame, content, WIDTH, 0.85, 1., crate::look::Depth::Sheet, window)
+                let from = crate::surface::grows_from(self.from_x, f32::from(window.viewport_size().width), MARGIN, WIDTH, 0.85);
+                self.grown.panel(frame, content, WIDTH, from, 1., crate::look::Depth::Sheet, window)
             })
     }
 }

@@ -51,10 +51,13 @@ package namios-screens {
 				#   nami-screens pick       ask which of those, in a window (Super+P)
 				#   nami-screens next       the next of those, said in a notification
 				#   nami-screens lid        the lid's been closed or opened (niri says)
+				#   nami-screens rotate on|off     in tablet mode this screen turns with the computer
+				#                           (niri says when), as iio-sensor-proxy reads it
+				#   nami-screens rotate lock|free  the screen stays as it is, or turns again
 				#   nami-screens watch      as screens come and go: what was picked for that
 				#                           screen last time, or ask (each person's, at login)
 				#
-				# Lines 2-18 are the usage text (see the end). "This screen" is eDP/LVDS/DSI, or else the
+				# Lines 2-21 are the usage text (see the end). "This screen" is eDP/LVDS/DSI, or else the
 				# one focused when this session first looked. Picks are kept by make|model|serial.
 				set -u
 				PATH=/run/current-system/sw/bin
@@ -184,6 +187,53 @@ package namios-screens {
 				  fi
 				}
 
+				built_in() { outputs | jq -r '[to_entries[] | select(.value.logical) | .key | select(test("^(eDP|LVDS|DSI)"))][0] // empty'; }
+				turn() {
+				  b=$(built_in)
+				  [ -n "$b" ] || return 0
+				  niri msg output "$b" transform "$1" >/dev/null && [ "$(outputs | jq '[.[] | select(.logical)] | length')" = 1 ] || close_up
+				}
+				# As the computer was last held; a mirrored screen keeps its shape.
+				turned() {
+				  [ ! -e "$state-rotation-locked" ] && [ ! -e "$run/mirror" ] || return 0
+				  case $(cat "$run/held" 2>/dev/null) in
+				    normal) turn normal ;; left-up) turn 90 ;; bottom-up) turn 180 ;; right-up) turn 270 ;;
+				  esac
+				}
+				rotate() {
+				  case ${1:-} in
+				    on)
+				      kill "$(cat "$run/rotating" 2>/dev/null)" 2>/dev/null
+				      echo $$ > "$run/rotating"
+				      # The on-screen keyboard's from here on.
+				      : > "$run/tablet"
+				      nami-desktop tablet on 2>/dev/null &
+				      rm -f "$run/held"
+				      # Ends with this script, which `off` ends: the sensor is off outside tablet mode.
+				      setpriv --pdeathsig TERM monitor-sensor --accel 2>/dev/null | while read -r l; do
+				        o=
+				        # Passing another edge on the way round doesn't count: it's still for 0.35 s.
+				        while :; do
+				          case $l in *orientation*) n=$(printf '%s' "$l" | sed -n 's/.*orientation[^:]*: *\([a-z-]*\).*/\1/p'); o=${n:-$o} ;; esac
+				          read -r -t 0.35 l || break
+				        done
+				        [ -n "$o" ] && [ "$o" != "$(cat "$run/held" 2>/dev/null)" ] || continue
+				        echo "$o" > "$run/held"
+				        turned
+				      done
+				      rm -f "$run/rotating" ;;
+				    off)
+				      kill "$(cat "$run/rotating" 2>/dev/null)" 2>/dev/null
+				      rm -f "$run/rotating" "$run/held" "$run/tablet"
+				      nami-desktop tablet off 2>/dev/null &
+				      was=$(kept "$(built_in)" transform | tr -d '"')
+				      turn "${was:-normal}" ;;
+				    lock) : > "$state-rotation-locked" ;;
+				    free) rm -f "$state-rotation-locked"; turned ;;
+				    *) echo "nami-screens: rotate on, off, lock or free" >&2; return 1 ;;
+				  esac
+				}
+
 				remember() { grep -vF "$2 " "$1" > "$1.new"; echo "$2 $3" >> "$1.new"; mv "$1.new" "$1"; }
 				picked() { grep -F "$2 " "$1" | tail -1 | cut -d' ' -f2; }
 
@@ -215,6 +265,7 @@ package namios-screens {
 				case ${1:-} in
 				  mirror|mirror-internal|mirror-external|extend|external|internal) apply "$1" ;;
 				  lid) lid ;;
+				  rotate) rotate "${2:-}" ;;
 				  pick)
 				    [ -n "$(others)" ] || { notify-send -a Screens -i video-display "One screen" "Plug in a projector or a screen first."; exit 0; }
 				    a=$(ask "What should the second screen show?")
@@ -257,7 +308,7 @@ package namios-screens {
 				      # No event stream: poll.
 				      while sleep 2; do look; done
 				    } ;;
-				  *) sed -n '2,18s/^# \{0,1\}//p' "$0"; exit 1 ;;
+				  *) sed -n '2,21s/^# \{0,1\}//p' "$0"; exit 1 ;;
 				esac
 				`
 		}

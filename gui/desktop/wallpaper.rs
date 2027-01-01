@@ -61,13 +61,13 @@ pub fn open(display: &dyn PlatformDisplay, kind: Kind, cx: &mut App) -> Option<W
     cx.open_window(options, |window, cx| {
         let scale = window.scale_factor();
         let size = ((screen.0 * scale) as u32, (screen.1 * scale) as u32);
-        let dark = matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
+        let dark = crate::surface::dark_in(window, false);
         crate::look::color::DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
         let view = cx.new(|cx: &mut Context<Wallpaper>| {
             let now = cx.global::<Now>().0.clone();
             cx.observe(&now, |this, _, cx| this.look(cx)).detach();
             cx.observe_window_appearance(window, |this, window, cx| {
-                let dark = matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
+                let dark = crate::surface::dark_in(window, true);
                 crate::look::color::DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
                 this.look(cx);
             })

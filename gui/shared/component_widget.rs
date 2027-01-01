@@ -3,7 +3,7 @@
 //! any is drawn: rows that don't fit are counted in a last line, and `check` says what's left out.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, ElementId, FontFeatures, FontWeight, MouseButton, canvas, div, relative, rgb};
+use gpui::{AnyElement, Context, Div, ElementId, FontWeight, MouseButton, canvas, div, relative, rgb};
 
 use super::{ComponentView, State, bare, color, number};
 use crate::look::{Press as _, px, text};
@@ -257,10 +257,6 @@ pub fn fits(nodes: &[Node], size: Size) -> (Vec<String>, Vec<String>) {
     (p.left, p.cut)
 }
 
-fn digits() -> FontFeatures {
-    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
-}
-
 impl ComponentView {
     /// Grey when windows cover the desktop, as namiOS's own.
     fn ink(&self) -> u32 {
@@ -322,12 +318,12 @@ impl ComponentView {
             Part::Heading(t) => div().text_size(px(text::META)).line_height(px(LINE)).font_weight(FontWeight::SEMIBOLD).truncate().child(t.to_string()).into_any_element(),
             Part::Headline(t, size) => {
                 use crate::look::Type as _;
-                div().type_size(*size).line_height(px((size * 1.15).ceil())).font_weight(FontWeight::MEDIUM).font_features(digits()).whitespace_nowrap().child(t.to_string()).into_any_element()
+                div().type_size(*size).line_height(px((size * 1.15).ceil())).font_weight(FontWeight::MEDIUM).font_features(crate::look::figures()).whitespace_nowrap().child(t.to_string()).into_any_element()
             }
             Part::Words(t) => meta(t.to_string()).into_any_element(),
             Part::More(n) => meta(format!("{n} more")).into_any_element(),
             Part::Row(r) => {
-                let value = div().line_height(px(18.)).text_color(rgb(color::muted())).font_features(digits()).whitespace_nowrap().child(r.value.clone()).into_any_element();
+                let value = div().line_height(px(18.)).text_color(rgb(color::muted())).font_features(crate::look::figures()).whitespace_nowrap().child(r.value.clone()).into_any_element();
                 let row = line(&r.title, &r.detail, value);
                 let row = if r.icon.is_empty() { row } else { div().size_full().flex().items_center().gap(px(6.)).child(crate::icons::glyph(&r.icon, 14., color::muted())).child(row) };
                 match &r.id {
@@ -346,7 +342,7 @@ impl ComponentView {
             Part::Titled(n @ Node::Button { title, detail, .. }) => line(title, detail, self.small_button(n, cx)).into_any_element(),
             Part::Buttons(all) => div().flex().flex_wrap().gap_x(px(8.)).gap_y(px(6.)).children(all.iter().map(|b| self.small_button(b, cx))).into_any_element(),
             Part::Progress(Node::Progress { title: t, detail, value, max }) => div().flex().flex_col().gap(px(4.))
-                .child(div().flex().gap(px(8.)).line_height(px(LINE)).child(title(t)).child(meta(detail.clone()).font_features(digits())))
+                .child(div().flex().gap(px(8.)).line_height(px(LINE)).child(title(t)).child(meta(detail.clone()).font_features(crate::look::figures())))
                 .child(crate::motion::bar(&format!("widget-progress-{i}"), Some((value / max) as f32), 6., self.ink()))
                 .into_any_element(),
             Part::Chart(Node::Chart { title, values, labels, line, unit }) => self.small_chart(title, values, labels, *line, unit).into_any_element(),
@@ -368,7 +364,7 @@ impl ComponentView {
 
     /// One series: its least and most beside its title, its first and last names under it.
     fn small_chart(&self, title: &str, values: &[f64], labels: &[String], line: bool, unit: &str) -> Div {
-        let quiet = |t: String| div().text_size(px(text::CAPTION)).line_height(px(LINE)).text_color(rgb(color::muted())).font_features(digits()).child(t);
+        let quiet = |t: String| div().text_size(px(text::CAPTION)).line_height(px(LINE)).text_color(rgb(color::muted())).font_features(crate::look::figures()).child(t);
         let unit = if unit.is_empty() || unit == "%" || unit == "°" { unit.to_string() } else { format!(" {unit}") };
         let (least, most) = values.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
         let head = |right: String| (!title.is_empty()).then(|| div().flex_none().flex().gap(px(8.)).mb(px(6.)).child(div().flex_1().min_w_0().text_size(px(text::META)).line_height(px(LINE)).text_color(rgb(color::muted())).child(crate::tip::cut(title.to_string()))).child(quiet(right).flex_none()));

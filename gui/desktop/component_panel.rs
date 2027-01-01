@@ -20,6 +20,7 @@ struct Panel {
     focus: FocusHandle,
     grown: surface::Grown,
     right: f32,
+    from_x: Option<f32>,
     shown: Option<Shown>,
 }
 
@@ -224,7 +225,7 @@ fn open(component: Component, x: Option<f32>, clicked: bool, given: Vec<(String,
             .detach();
             let mut grown = surface::Grown::new(clicked, cx);
             grown.outside = outside;
-            Panel { view: Some(shown), focus, grown, right, shown: shown_by }
+            Panel { view: Some(shown), focus, grown, right, from_x: x, shown: shown_by }
         })
     });
     let opened = opened.ok();
@@ -291,7 +292,8 @@ impl Render for Panel {
                 div().flex().items_center().justify_between().min_h(px(surface::SMALL)).px(px(4.)).text_size(px(text::META)).text_color(rgb(color::muted())).child(crate::tip::cut(format!("Shown by {}", s.from))).children(keep)
             }));
         let frame = surface::module_panel("component", cx);
-        let panel = self.grown.panel(frame, content, WIDTH, 0.5, 1., crate::look::Depth::Panel, window);
+        let from = surface::grows_from(self.from_x, f32::from(window.viewport_size().width), self.right, WIDTH, 0.5);
+        let panel = self.grown.panel(frame, content, WIDTH, from, 1., crate::look::Depth::Panel, window);
         div()
             .size_full()
             .flex()

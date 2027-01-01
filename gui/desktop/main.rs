@@ -158,6 +158,9 @@ mod file_index;
 mod focus;
 mod ical;
 mod island;
+mod keyboard;
+#[cfg(target_os = "linux")]
+mod text_focus;
 mod keys;
 mod keys_board;
 mod launcher;
@@ -402,6 +405,9 @@ fn main() {
         let state = cx.new(|_| State::default());
         cx.set_global(state::Shared(state.clone()));
         extras::start(cx);
+        if keyboard::tablet() {
+            keyboard::tablet_mode(true, cx);
+        }
         widget_data::start(cx);
         energy::start();
 
@@ -474,6 +480,9 @@ fn main() {
                         "build" => niri::open_settings("appearance"),
                         "widgets edit" => widgets::edit(true, cx),
                         "widgets done" => widgets::edit(false, cx),
+                        "keyboard" => keyboard::toggle(cx),
+                        "tablet on" => keyboard::tablet_mode(true, cx),
+                        "tablet off" => keyboard::tablet_mode(false, cx),
                         "keys" => keys::toggle(None, cx),
                         "keys list" => keys::toggle(Some(keys::View::List), cx),
                         other if other == "emoji" || other.starts_with("emoji\t") || other.starts_with("accents ") => {

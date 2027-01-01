@@ -559,7 +559,7 @@ impl Welcome {
             let on = shown_lesson == Some(taught.lesson);
             let tick = div().size(px(16.)).flex_none().flex().items_center().justify_center();
             let tick = if done {
-                let mark = div().size(px(16.)).flex_none().overflow_hidden().rounded_full().bg(rgb(color::accent_fill())).flex().items_center().justify_center().child(crate::icons::glyph("check", 11., color::on_accent()));
+                let mark = div().size(px(16.)).flex_none().overflow_hidden().rounded_full().bg(rgb(color::accent_fill())).flex().items_center().justify_center().child(crate::icons::glyph("check", 12., color::on_accent()));
                 if reduced {
                     tick.child(mark).into_any_element()
                 } else {
@@ -1021,7 +1021,7 @@ impl Welcome {
                     "user.nami",
                     vec![file_line(0, "packages", "", false), file_line(1, "- firefox", "", true), file_line(0, "namios", "", false), file_line(1, "appearance", "", false), file_line(2, "look", look, true)],
                 );
-                let added = div().px(px(8.)).h(px(22.)).flex().items_center().gap(px(4.)).rounded_full().bg(rgb(color::soft())).text_size(px(text::CAPTION)).text_color(rgb(color::muted())).child(crate::icons::glyph("check", 11., color::muted())).child("Added");
+                let added = div().px(px(8.)).h(px(22.)).flex().items_center().gap(px(4.)).rounded_full().bg(rgb(color::soft())).text_size(px(text::CAPTION)).text_color(rgb(color::muted())).child(crate::icons::glyph("check", 12., color::muted())).child("Added");
                 // Aligned with lines 2 and 5.
                 let controls = div()
                     .relative()
@@ -1415,7 +1415,7 @@ fn file_card(name: &str, lines: Vec<Div>) -> Div {
                 .gap(px(7.))
                 .border_b_1()
                 .border_color(rgb(color::line()))
-                .child(crate::icons::glyph("file", 13., color::muted()))
+                .child(crate::icons::glyph("file", 14., color::muted()))
                 .child(div().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).child(name.to_string())),
         )
         .child(div().py(px(6.)).flex().flex_col().children(lines))
@@ -1540,7 +1540,7 @@ fn keycap(name: String, lit: bool) -> Div {
 }
 
 fn title(t: &str) -> Div {
-    div().type_size(text::DIALOG).font_weight(FontWeight::BOLD).text_center().child(t.to_string())
+    div().type_size(text::DIALOG).font_weight(FontWeight::SEMIBOLD).text_center().child(t.to_string())
 }
 
 fn line(t: impl Into<SharedString>) -> Div {

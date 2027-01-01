@@ -404,7 +404,7 @@ fn repo_of(arg: Option<&str>, file: &Path) -> Option<String> {
     (out.status.success() && !url.is_empty() && !crate::config::people(dir).is_empty()).then_some(url)
 }
 
-fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'a Path, people: Vec<system::Person>, generation: u64, index: &Index, secrets_key: PathBuf, whole: bool) -> Result<system::Spec<'a>> {
+fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'a Path, people: Vec<system::Person>, generation: u64, index: &Index, secrets_key: PathBuf, whole: bool, was: &system::Had) -> Result<system::Spec<'a>> {
     let mut extra = Vec::new();
     for p in os.packages.iter().chain(&config.packages) {
         if crate::config::is_set(p, index) {
@@ -448,7 +448,7 @@ fn spec<'a>(store: &Store, file: &Path, config: &'a Config, os: &'a Os, base: &'
         roles: os.roles.clone(),
         people,
         packages: for_kernel(&system::package_names(&extra, &os.without), &set),
-        built: recipes(store, index, config, base, whole)?,
+        built: recipes(store, index, config, base, whole, was)?,
         replace: config.replace_plan(),
         settings: os.settings.as_ref(),
         files: crate::config::merge_files(os.files.clone(), config.files.clone())?,
@@ -523,7 +523,7 @@ fn without(names: &[String], left_out: &[String]) -> Vec<String> {
 }
 
 /// Recipes the file and its packages list (`./my-app`), built here.
-fn recipes(store: &Store, index: &Index, config: &Config, base: &Path, whole: bool) -> Result<Vec<(String, Vec<String>)>> {
+fn recipes(store: &Store, index: &Index, config: &Config, base: &Path, whole: bool, was: &system::Had) -> Result<Vec<(String, Vec<String>)>> {
     let os = config.os.as_ref().map(|o| o.packages.as_slice()).unwrap_or_default();
     let mut wanted: Vec<(String, PathBuf)> = Vec::new();
     for p in config.packages.iter().chain(os).filter(|p| crate::build::Builder::is_recipe(p)) {
@@ -535,8 +535,14 @@ fn recipes(store: &Store, index: &Index, config: &Config, base: &Path, whole: bo
     let mut out = Vec::new();
     for (name, dir) in wanted {
         crate::say!("building {name}");
-        // Left out loudly rather than holding up the rest; an update waits out a network blink.
-        let built = match builder.build(&dir) {
+        // The version before stays, or it's left out, loudly rather than holding up the rest; an update waits out a network blink.
+        let built = builder.build(&dir);
+        if let Some((paths, said)) = built.as_ref().err().and_then(|e| system::stays(store, was, &name, e)) {
+            crate::say!("{said}");
+            out.push((name, paths));
+            continue;
+        }
+        let built = match built {
             Ok(b) => b,
             Err(e) if whole && system::unreachable(&e) => return Err(e.context(format!("building {name} for the system"))),
             Err(e) => {
@@ -670,7 +676,7 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
     let repo = if flags.for_anyone { None } else { repo_of(Some(arg), &file) };
     let people = if flags.for_anyone { Vec::new() } else { people(&os, Passwords::Ask, &host, "")? };
     let shipped_key = (!flags.for_anyone).then_some(secrets_key.as_path());
-    let spec = spec(store, &file, &config, &os, &base, people, 1, index, secrets_key.clone(), false)?;
+    let spec = spec(store, &file, &config, &os, &base, people, 1, index, secrets_key.clone(), false, &system::Had::new())?;
     let tree = crate::config::used(&file)?;
     let work = work_dir().join(&host);
     std::fs::create_dir_all(&work)?;
@@ -679,7 +685,7 @@ pub fn usb(store: &Store, root: &Path, arg: &str, flags: Flags) -> Result<()> {
     crate::log::step(&format!("Making {host}: {what} · the first time takes a while"));
     report("build", None, &format!("making {host}: {what}"));
     let sys_dir = work.join("system-1");
-    let built = system::build(store, index, &spec, &sys_dir)?;
+    let built = system::build(store, index, &spec, &sys_dir, &system::Had::new())?;
     for l in &built.left_out {
         eprintln!("leaving out {l}");
     }
@@ -990,6 +996,7 @@ fn go_to(root: &Path, current: Option<&Path>, dir: &Path) -> Result<(bool, Vec<S
         }
     }
     let _ = crate::services::systemctl().args(["start", "--no-block", "default.target"]).status();
+    system::start_new_per_person(&current.map(|c| system::new_per_person(c, dir)).unwrap_or_default());
     Ok((status.success(), out))
 }
 
@@ -1193,16 +1200,26 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
             root.join(crate::migrate::TOP).display()
         );
     }
-    let spec = spec(store, file, config, &os, &base, people.clone(), next, &index, crate::secrets::computer_key_at(root), when == When::NextStart)?;
     let os_dir = system::os_dir(root);
+    let current = std::fs::read_link(root.join("run/current-system")).ok().map(|p| root.join(p.to_string_lossy().trim_start_matches('/')));
+    // An update compares with the newest made: it may already wait for the next start. Only
+    // one that got its boot entry: a version cut short before would make it "up to date" forever.
+    let entries: Vec<u64> = system::boot_menu::entries(&root.join("boot")).iter().map(|e| e.generation).collect();
+    let newest = newest_made(&gens, &entries, root.join("boot/loader").is_dir()).map(|g| os_dir.join(format!("system-{g}")));
+    let against = if when == When::NextStart { newest.or(current.clone()) } else { current.clone() };
+    let was = against.as_deref().map(system::had).unwrap_or_default();
+    let spec = spec(store, file, config, &os, &base, people.clone(), next, &index, crate::secrets::computer_key_at(root), when == When::NextStart, &was)?;
     let tmp = os_dir.join(format!(".system-{next}"));
-    let built = system::build(store, &index, &spec, &tmp)?;
+    let built = system::build(store, &index, &spec, &tmp, &was)?;
     if let Err(e) = whole_update(when, &built.missed) {
         let _ = crate::store::remove_tree(&tmp);
         return Err(e);
     }
     for l in &built.left_out {
         crate::say!("leaving out {l}");
+    }
+    for l in &built.stays {
+        crate::say!("{l}");
     }
     for l in &built.missing {
         crate::say!("note: {l}");
@@ -1212,12 +1229,6 @@ pub fn switch(store: &Store, file: &Path, config: &Config, dry_run: bool, when: 
         use std::os::unix::fs::OpenOptionsExt;
         std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(tmp.join(MADE_FROM)).and_then(|mut f| f.write_all(&text))?;
     }
-    let current = std::fs::read_link(root.join("run/current-system")).ok().map(|p| root.join(p.to_string_lossy().trim_start_matches('/')));
-    // An update compares with the newest made: it may already wait for the next start. Only
-    // one that got its boot entry: a version cut short before would make it "up to date" forever.
-    let entries: Vec<u64> = system::boot_menu::entries(&root.join("boot")).iter().map(|e| e.generation).collect();
-    let newest = newest_made(&gens, &entries, root.join("boot/loader").is_dir()).map(|g| os_dir.join(format!("system-{g}")));
-    let against = if when == When::NextStart { newest.or(current.clone()) } else { current.clone() };
     let old: BTreeSet<String> = against.as_deref().map(system::roots_of).unwrap_or_default().into_iter().collect();
     let new: BTreeSet<String> = built.roots.iter().cloned().collect();
     let name = |p: &String| crate::store::base_name(p).get(33..).unwrap_or("").to_string();

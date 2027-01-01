@@ -421,7 +421,7 @@ impl Render for Card {
                 this.touched = true;
                 this.put_away(cx);
             }))
-            .child(glyph("close", 15., quiet));
+            .child(glyph("close", 16., quiet));
         let inside = div()
             .absolute()
             .top_0()
@@ -434,7 +434,7 @@ impl Render for Card {
             .flex()
             .flex_col()
             .items_center()
-            .child(div().max_w(px(CARD_W - 110.)).text_size(px(22.)).font_family(crate::look::headings()).font_weight(FontWeight::BOLD).child(crate::tip::cut(now.name.clone())))
+            .child(div().max_w(px(CARD_W - 110.)).text_size(px(text::DIALOG)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).child(crate::tip::cut(now.name.clone())))
             .child(div().mt(px(4.)).h(px(34.)).text_size(px(text::META)).text_color(rgb(quiet)).text_center().children(status))
             .child(div().flex_1().flex().items_center().justify_center().child(pictures(&now, self.fill.now)))
             .child(bottom);

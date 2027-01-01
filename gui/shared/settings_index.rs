@@ -329,6 +329,8 @@ pub const ELSEWHERE: &[(Part, &str, &str)] = &[
     (Part::Privacy, "Lock when the screen turns off", "lock password security away idle screen off"),
     (Part::Privacy, "Ask for the password after sleep", "lock password security suspend lid sleep wake"),
     (Part::Privacy, "Fingerprints", "fingerprint finger reader fprintd unlock add enroll biometric touch id sudo"),
+    (Part::Privacy, "Requests", "ai agents claude ask change computer propose approve"),
+    (Part::Privacy, "Dangerously skip permissions", "ai agents claude password yolo without asking root"),
     (Part::Privacy, "Developer Mode", "developer files user.nami system.nami terminal edit code"),
     (Part::Privacy, "Disk encryption", "luks encrypted password security"),
     (Part::Privacy, "Secure Boot", "uefi signed boot security"),

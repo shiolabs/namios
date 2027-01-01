@@ -67,8 +67,8 @@ pub struct Keys {
 struct Open(Option<WindowHandle<Keys>>);
 impl Global for Open {}
 
-const IN: u64 = 140;
-const OUT: u64 = 110;
+const IN: u64 = crate::motion::QUICK;
+const OUT: u64 = crate::motion::QUICK;
 
 /// Must run before the desktop's first window.
 pub fn start() {

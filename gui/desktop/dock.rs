@@ -7,8 +7,8 @@ use std::time::Instant;
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, App, Bounds, Context, CursorStyle, DragMoveEvent, ElementId, Entity, ExternalPaths, FontWeight, MouseButton, MouseMoveEvent, PlatformDisplay, Pixels, Point,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, point, pulsating_between, rgb, size,
+    Animation, AnimationExt, App, Bounds, Context, CursorStyle, DragMoveEvent, ElementId, Entity, ExternalPaths, FontWeight, MouseButton, MouseMoveEvent, PlatformDisplay, Pixels, Point, TouchDragEvent, TouchPhase,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, img, point, pulsating_between, rgb, size,
 };
 use crate::look::px;
 
@@ -72,6 +72,12 @@ pub struct Dock {
     edge: Option<WindowHandle<Edge>>,
     edge_opening: bool,
     edge_region: Vec<(f32, f32, f32, f32)>,
+    /// `EDGE_STRIP`, or `TOUCH_STRIP` on a computer with a touchscreen.
+    strip: f32,
+    /// A finger's swipe brought it, with this window in use: it stays until a touch elsewhere, or
+    /// until another window is.
+    swiped: Option<Option<u64>>,
+    elsewhere: Option<WindowHandle<Elsewhere>>,
     /// The background and the icons on it, which a menu opens clear of.
     shelf: Bounds<Pixels>,
     behind: Option<WindowHandle<Shelf>>,
@@ -96,10 +102,103 @@ impl Render for Unseen {
 }
 
 const EDGE_STRIP: f32 = 2.;
+/// With a touchscreen: a finger that comes in from the edge is first seen a little inside it.
+const TOUCH_STRIP: f32 = 6.;
+/// How far from where it began a finger brings the dock.
+const SWIPE: f32 = 16.;
 
 /// Invisible strip along a hiding dock's edge; pointer events on it count as on the dock.
 pub struct Edge {
     dock: gpui::WeakEntity<Dock>,
+    position: Position,
+}
+
+/// Under everything else while a finger's swipe has the dock out: a touch or a press on it puts the
+/// dock back.
+pub struct Elsewhere {
+    dock: gpui::WeakEntity<Dock>,
+}
+
+impl Elsewhere {
+    fn open(dock: gpui::WeakEntity<Dock>, display: &dyn PlatformDisplay, not: Bounds<Pixels>, cx: &mut App) -> Option<WindowHandle<Elsewhere>> {
+        let screen = display.bounds();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(screen)),
+            titlebar: None,
+            focus: false,
+            show: true,
+            is_movable: false,
+            display_id: Some(display.id()),
+            window_background: WindowBackgroundAppearance::Transparent,
+            app_id: Some("nami-desktop".into()),
+            kind: WindowKind::LayerShell(LayerShellOptions {
+                namespace: "nami-desktop:dock-elsewhere".into(),
+                layer: Layer::Top,
+                anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                // Over the bar's room too.
+                exclusive_zone: Some(gpui::px(-1.)),
+                keyboard_interactivity: KeyboardInteractivity::None,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| {
+            window.set_input_region(Some(&around(screen.size, not)));
+            cx.new(|_| Elsewhere { dock })
+        }).ok()
+    }
+}
+
+/// The screen but `not`.
+fn around(screen: gpui::Size<Pixels>, not: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+    let (left, top, right, bottom) = (not.left(), not.top(), not.right(), not.bottom());
+    let none = gpui::px(0.);
+    [
+        Bounds::new(point(none, none), size(screen.width, top)),
+        Bounds::new(point(none, bottom), size(screen.width, screen.height - bottom)),
+        Bounds::new(point(none, top), size(left, bottom - top)),
+        Bounds::new(point(right, top), size(screen.width - right, bottom - top)),
+    ]
+    .into_iter()
+    .filter(|b| b.size.width > none && b.size.height > none)
+    .collect()
+}
+
+impl Render for Elsewhere {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let dock = self.dock.clone();
+        let back: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+            let _ = dock.update(cx, |dock, cx| dock.put_back(cx));
+        });
+        let dragged = back.clone();
+        div().id("dock-elsewhere").size_full().on_any_mouse_down({ let back = back.clone(); move |_, _, cx| back(cx) }).child(
+            canvas(|_, _, _| (), move |_, _, window, _| {
+                window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
+                    if phase.bubble() && e.phase == TouchPhase::Started {
+                        window.prevent_default();
+                        dragged(cx);
+                    }
+                });
+            })
+            .size_full(),
+        )
+    }
+}
+
+/// Whether a finger from `from` to `to` came away from the dock's edge.
+fn swiped(position: Position, from: Point<Pixels>, to: Point<Pixels>) -> bool {
+    let away = match position {
+        Position::Bottom => from.y - to.y,
+        Position::Left => to.x - from.x,
+        Position::Right => from.x - to.x,
+    };
+    f32::from(away) / crate::look::scale() >= SWIPE
+}
+
+/// Whether the computer has a touchscreen: an input device of the kind a finger points on directly
+/// (INPUT_PROP_DIRECT), as the kernel lists them.
+fn has_touchscreen(devices: &str) -> bool {
+    devices.lines().filter_map(|l| l.strip_prefix("B: PROP=")).any(|p| u64::from_str_radix(p.trim(), 16).is_ok_and(|p| p & 2 != 0))
 }
 
 impl Edge {
@@ -130,16 +229,16 @@ impl Edge {
             }),
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(|_| Edge { dock })).ok()
+        cx.open_window(options, |_, cx| cx.new(|_| Edge { dock, position })).ok()
     }
 }
 
 /// While shown, also covers the gap under the dock so the pointer there still counts.
-fn strip_region(position: Position, length: f32, out: Option<(f32, f32)>) -> Vec<(f32, f32, f32, f32)> {
+fn strip_region(position: Position, length: f32, strip: f32, out: Option<(f32, f32)>) -> Vec<(f32, f32, f32, f32)> {
     let line = match position {
-        Position::Bottom => (0., EDGE - EDGE_STRIP, length, EDGE_STRIP),
-        Position::Left => (0., 0., EDGE_STRIP, length),
-        Position::Right => (EDGE - EDGE_STRIP, 0., EDGE_STRIP, length),
+        Position::Bottom => (0., EDGE - strip, length, strip),
+        Position::Left => (0., 0., strip, length),
+        Position::Right => (EDGE - strip, 0., strip, length),
     };
     let under = out.map(|(at, total)| if position == Position::Bottom { (at, 0., total, EDGE) } else { (0., at, EDGE, total) });
     std::iter::once(line).chain(under).collect()
@@ -147,13 +246,18 @@ fn strip_region(position: Position, length: f32, out: Option<(f32, f32)>) -> Vec
 
 impl Render for Edge {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (on, off) = (self.dock.clone(), self.dock.clone());
+        let (on, off, swipe, position) = (self.dock.clone(), self.dock.clone(), self.dock.clone(), self.position);
         div()
             .id("dock-edge")
             .size_full()
             // File drags arrive as pointer motion too, so they reveal the dock.
-            .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(move |e: &MouseMoveEvent, window, cx| {
+                let far = from_edge(e.position, window.viewport_size(), position);
                 let _ = on.update(cx, |dock, cx| {
+                    // (The strip a finger needs is wider than the pointer's.)
+                    if dock.out == 0. && far > EDGE_STRIP {
+                        return;
+                    }
                     let s = dock.settings.read(cx).dock.clone();
                     dock.pointer = Some(dock.along(e.position, &s));
                     dock.hover(true, cx);
@@ -165,6 +269,23 @@ impl Render for Edge {
                     let _ = off.update(cx, |dock, cx| dock.hover(false, cx));
                 }
             })
+            // (Wherever the finger is by then: it leaves the strip at once.)
+            .child(
+                canvas(|_, _, _| (), move |_, _, window, _| {
+                    window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
+                        if !phase.bubble() {
+                            return;
+                        }
+                        if e.phase == TouchPhase::Started {
+                            window.prevent_default();
+                        }
+                        if swiped(position, e.start_position, e.position) {
+                            let _ = swipe.update(cx, |dock, cx| dock.bring(cx));
+                        }
+                    });
+                })
+                .size_full(),
+            )
     }
 }
 
@@ -411,6 +532,9 @@ pub fn open(state: Entity<State>, settings_now: Entity<Settings>, display: &dyn 
                 edge: None,
                 edge_opening: false,
                 edge_region: Vec::new(),
+                strip: EDGE_STRIP,
+                swiped: None,
+                elsewhere: None,
                 shelf: Bounds::default(),
                 behind: Some(behind),
             }
@@ -519,12 +643,65 @@ impl Dock {
         cx.notify();
     }
 
+    /// By a finger's swipe from its edge.
+    fn bring(&mut self, cx: &mut Context<Self>) {
+        if self.swiped.is_some() || self.out > 0. {
+            return;
+        }
+        self.pointer = None;
+        self.swiped = Some(self.state.read(cx).focused);
+        cx.notify();
+    }
+
+    fn put_back(&mut self, cx: &mut Context<Self>) {
+        if self.swiped.take().is_none() {
+            return;
+        }
+        if let Some(elsewhere) = self.elsewhere.take() {
+            cx.defer(move |cx| {
+                let _ = elsewhere.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+        cx.notify();
+    }
+
+    /// Once it's out, where it rests is known: the rest of the screen puts it back.
+    fn watch_elsewhere(&mut self, cx: &mut Context<Self>) {
+        if self.swiped.is_none() || self.out < 1. || self.elsewhere.is_some() {
+            return;
+        }
+        let (me, display, position, shelf) = (cx.entity().downgrade(), self.display, self.position, self.shelf);
+        cx.defer(move |cx| {
+            let Some(d) = cx.find_display(display) else { return };
+            let screen = d.bounds().size;
+            // Its background and the strip beside it, from the dock's own surface to the screen's.
+            let edge = px(EDGE);
+            let not = match position {
+                Position::Bottom => Bounds::new(point(shelf.left(), screen.height - shelf.size.height - edge), size(shelf.size.width, shelf.size.height + edge)),
+                Position::Left => Bounds::new(point(gpui::px(0.), shelf.top()), size(shelf.size.width + edge, shelf.size.height)),
+                Position::Right => Bounds::new(point(screen.width - shelf.size.width - edge, shelf.top()), size(shelf.size.width + edge, shelf.size.height)),
+            };
+            let opened = Elsewhere::open(me.clone(), d.as_ref(), not, cx);
+            let kept = me.update(cx, |dock, _| {
+                let wanted = dock.swiped.is_some() && dock.elsewhere.is_none();
+                if wanted {
+                    dock.elsewhere = opened;
+                }
+                wanted
+            });
+            if let (Some(w), Ok(false) | Err(_)) = (opened, kept) {
+                let _ = w.update(cx, |_, window, _| window.remove_window());
+            }
+        });
+    }
+
     /// A separate surface because niri blurs behind the dock's input region, so a dock sliver would show as a line.
     fn follow_edge(&mut self, hide: bool, cx: &mut Context<Self>) {
         if hide == self.edge.is_some() || self.edge_opening {
             return;
         }
         if hide {
+            self.strip = if std::fs::read_to_string("/proc/bus/input/devices").is_ok_and(|d| has_touchscreen(&d)) { TOUCH_STRIP } else { EDGE_STRIP };
             self.edge_opening = true;
             let (me, display, position) = (cx.entity().downgrade(), self.display, self.position);
             cx.defer(move |cx| {
@@ -924,7 +1101,11 @@ impl Render for Dock {
         if held && !self.growing {
             self.left_at = Some(now);
         }
-        let showing = shows(s.hide, self.growing, held, self.left_at.map(|at| now.duration_since(at)));
+        // An app opened from it, or another window chosen; and it's not hiding any more.
+        if self.swiped.is_some_and(|with| with != focused || !s.hide) {
+            self.put_back(cx);
+        }
+        let showing = shows(s.hide, self.growing || self.swiped.is_some(), held, self.left_at.map(|at| now.duration_since(at)));
         if s.hide && showing && !self.growing {
             self.look_again(cx);
         }
@@ -983,6 +1164,7 @@ impl Render for Dock {
             Position::Left => Bounds::new(point(px(EDGE - aside), px(at)), size(px(tallest), px(total))),
             Position::Right => Bounds::new(point(px(surface_depth - EDGE - tallest + aside), px(at)), size(px(tallest), px(total))),
         };
+        self.watch_elsewhere(cx);
         // Only the icons grow: the background keeps its thickness, and they stand out of it.
         let region: Vec<Bounds<Pixels>> = if away { Vec::new() } else { icons_region(at, total, thick, &sizes) }
             .into_iter()
@@ -1004,7 +1186,7 @@ impl Render for Dock {
                 });
             });
         }
-        let strip = strip_region(s.position, length, (!away).then_some((at, total)));
+        let strip = strip_region(s.position, length, self.strip, (!away).then_some((at, total)));
         if let Some(edge) = self.edge.filter(|_| strip != self.edge_region) {
             self.edge_region = strip.clone();
             cx.defer(move |cx| {
@@ -1300,6 +1482,24 @@ mod tests {
     }
 
     #[test]
+    fn a_swipe_from_its_edge_brings_it() {
+        use super::{SWIPE, around, has_touchscreen, swiped};
+        use gpui::{Bounds, point, px, size};
+        let at = |x: f32, y: f32| point(px(x), px(y));
+        assert!(swiped(Position::Bottom, at(600., 5.), at(600., 5. - SWIPE)) && !swiped(Position::Bottom, at(600., 5.), at(700., 0.)));
+        assert!(swiped(Position::Left, at(2., 300.), at(2. + SWIPE, 300.)) && swiped(Position::Right, at(6., 300.), at(6. - SWIPE, 300.)));
+        assert!(!swiped(Position::Left, at(2., 300.), at(2., 100.)), "along the edge");
+        // The rest of the screen, and nothing of the dock.
+        let (screen, dock) = (size(px(1280.), px(800.)), Bounds::new(at(400., 740.), size(px(480.), px(60.))));
+        let rest = around(screen, dock);
+        assert_eq!(rest.len(), 3, "nothing under a dock at the screen's edge");
+        assert!(rest.iter().all(|b| !b.intersects(&dock)));
+        let area = |b: &Bounds<gpui::Pixels>| f32::from(b.size.width) * f32::from(b.size.height);
+        assert_eq!(rest.iter().map(area).sum::<f32>() + area(&dock), 1280. * 800.);
+        assert!(has_touchscreen("N: Name=\"Touch\"\nB: PROP=2\n") && !has_touchscreen("N: Name=\"Touchpad\"\nB: PROP=5\nB: PROP=0\n"));
+    }
+
+    #[test]
     fn its_menu_says_what_it_will_do_and_ticks_where_it_is() {
         use super::{Change, dock_change, dock_entries};
         let s = dock(false, 1., Position::Bottom);
@@ -1338,11 +1538,11 @@ mod tests {
     #[test]
     fn hiding_the_edge_takes_the_pointer_along_it_and_under_the_dock_while_out() {
         use super::{EDGE, EDGE_STRIP, strip_region};
-        assert_eq!(strip_region(Position::Bottom, 1280., None), [(0., EDGE - EDGE_STRIP, 1280., EDGE_STRIP)]);
-        assert_eq!(strip_region(Position::Left, 800., None), [(0., 0., EDGE_STRIP, 800.)]);
-        assert_eq!(strip_region(Position::Right, 800., None), [(EDGE - EDGE_STRIP, 0., EDGE_STRIP, 800.)]);
-        assert_eq!(strip_region(Position::Bottom, 1280., Some((500., 280.)))[1], (500., 0., 280., EDGE));
-        assert_eq!(strip_region(Position::Right, 800., Some((300., 200.)))[1], (0., 300., EDGE, 200.));
+        assert_eq!(strip_region(Position::Bottom, 1280., EDGE_STRIP, None), [(0., EDGE - EDGE_STRIP, 1280., EDGE_STRIP)]);
+        assert_eq!(strip_region(Position::Left, 800., EDGE_STRIP, None), [(0., 0., EDGE_STRIP, 800.)]);
+        assert_eq!(strip_region(Position::Right, 800., EDGE_STRIP, None), [(EDGE - EDGE_STRIP, 0., EDGE_STRIP, 800.)]);
+        assert_eq!(strip_region(Position::Bottom, 1280., EDGE_STRIP, Some((500., 280.)))[1], (500., 0., 280., EDGE));
+        assert_eq!(strip_region(Position::Right, 800., EDGE_STRIP, Some((300., 200.)))[1], (0., 300., EDGE, 200.));
     }
 
     #[test]

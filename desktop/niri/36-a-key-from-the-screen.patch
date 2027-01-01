@@ -1,0 +1,218 @@
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index 54b79fd..4825919 100644
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -392,6 +392,8 @@ pub enum Action {
+     ToggleOverview,
+     OpenOverview,
+     CloseOverview,
++    #[knuffel(skip)]
++    TypeKey { code: u16, with: Vec<u16> },
+     ZoomToggle,
+     ZoomIn,
+     ZoomOut,
+@@ -746,6 +748,7 @@ impl From<niri_ipc::Action> for Action {
+             niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
+             niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
+             niri_ipc::Action::CloseOverview {} => Self::CloseOverview,
++            niri_ipc::Action::TypeKey { code, with } => Self::TypeKey { code, with },
+             niri_ipc::Action::ZoomToggle {} => Self::ZoomToggle,
+             niri_ipc::Action::ZoomIn {} => Self::ZoomIn,
+             niri_ipc::Action::ZoomOut {} => Self::ZoomOut,
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 1af659e..4d6df54 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -1004,6 +1004,16 @@ pub enum Action {
+     OpenOverview {},
+     /// Close the Overview.
+     CloseOverview {},
++    /// Press a key and let it go, as if on a keyboard (namiOS's on-screen keyboard).
++    ///
++    /// It goes where a keyboard's would: a bind of niri's, the focused window, the lock screen.
++    TypeKey {
++        /// The key, as evdev numbers it (`KEY_A` is 30): what it types is up to the layout.
++        code: u16,
++        /// Keys held meanwhile, such as Shift (42).
++        #[cfg_attr(feature = "clap", arg(long))]
++        with: Vec<u16>,
++    },
+     /// Zoom the screen in around the pointer, or back out.
+     ZoomToggle {},
+     /// Zoom the screen in a step around the pointer.
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index c60c28e..4ce669b 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -58,6 +58,7 @@ use crate::utils::spawning::{spawn_sh, spawn_with_env};
+ use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+ 
+ mod accents;
++mod typed_key;
+ pub mod backend_ext;
+ pub mod held_popup_grab;
+ pub mod layout_keys;
+@@ -2547,6 +2548,7 @@ impl State {
+                     self.niri.queue_redraw_all();
+                 }
+             }
++            Action::TypeKey { code, with } => self.type_key(code, &with),
+             Action::ZoomToggle => {
+                 let factor = if self.niri.zoom > 1. { 1. } else { self.niri.zoom_kept };
+                 self.niri.set_zoom(factor);
+@@ -5122,6 +5124,8 @@ fn allowed_when_locked(action: &Action) -> bool {
+             // (The start held: what's under it is the lock screen, then.)
+             | Action::RevealScreen
+             // (Zoom is for reading the screen, the lock screen's too.)
++            // (The on-screen keyboard's, for the password.)
++            | Action::TypeKey { .. }
+             | Action::ZoomToggle
+             | Action::ZoomIn
+             | Action::ZoomOut
+diff --git a/src/input/typed_key.rs b/src/input/typed_key.rs
+new file mode 100644
+index 0000000..4b41772
+--- /dev/null
++++ b/src/input/typed_key.rs
+@@ -0,0 +1,141 @@
++//! namiOS's: a key typed by the on-screen keyboard (`type-key`), taken as a keyboard's own: the
++//! binds, Super as Command, the layout in use and the lock screen all have it the same way.
++
++use smithay::backend::input::{
++    Device, DeviceCapability, Event, InputBackend, InputEvent, KeyState, KeyboardKeyEvent,
++    Keycode, UnusedEvent,
++};
++
++use super::backend_ext::NiriInputDevice;
++use crate::niri::State;
++use crate::utils::get_monotonic_time;
++
++pub struct TypedKeys;
++
++#[derive(Clone, Debug, Hash, Eq, PartialEq)]
++pub struct OnScreen;
++
++pub struct TypedKey {
++    time: u64,
++    code: u16,
++    state: KeyState,
++}
++
++impl Device for OnScreen {
++    fn id(&self) -> String {
++        "on-screen keyboard".into()
++    }
++
++    fn name(&self) -> String {
++        self.id()
++    }
++
++    fn has_capability(&self, capability: DeviceCapability) -> bool {
++        capability == DeviceCapability::Keyboard
++    }
++
++    fn usb_id(&self) -> Option<(u32, u32)> {
++        None
++    }
++
++    fn syspath(&self) -> Option<std::path::PathBuf> {
++        None
++    }
++}
++
++impl NiriInputDevice for OnScreen {
++    fn output(&self, _: &State) -> Option<smithay::output::Output> {
++        None
++    }
++}
++
++impl Event<TypedKeys> for TypedKey {
++    fn time(&self) -> u64 {
++        self.time
++    }
++
++    fn device(&self) -> OnScreen {
++        OnScreen
++    }
++}
++
++impl KeyboardKeyEvent<TypedKeys> for TypedKey {
++    fn key_code(&self) -> Keycode {
++        // (xkb's codes are evdev's and 8.)
++        Keycode::new(u32::from(self.code) + 8)
++    }
++
++    fn state(&self) -> KeyState {
++        self.state
++    }
++
++    fn count(&self) -> u32 {
++        1
++    }
++}
++
++impl InputBackend for TypedKeys {
++    type Device = OnScreen;
++
++    type KeyboardKeyEvent = TypedKey;
++    type PointerAxisEvent = UnusedEvent;
++    type PointerButtonEvent = UnusedEvent;
++    type PointerMotionEvent = UnusedEvent;
++    type PointerMotionAbsoluteEvent = UnusedEvent;
++
++    type GestureSwipeBeginEvent = UnusedEvent;
++    type GestureSwipeUpdateEvent = UnusedEvent;
++    type GestureSwipeEndEvent = UnusedEvent;
++    type GesturePinchBeginEvent = UnusedEvent;
++    type GesturePinchUpdateEvent = UnusedEvent;
++    type GesturePinchEndEvent = UnusedEvent;
++    type GestureHoldBeginEvent = UnusedEvent;
++    type GestureHoldEndEvent = UnusedEvent;
++
++    type TouchDownEvent = UnusedEvent;
++    type TouchUpEvent = UnusedEvent;
++    type TouchMotionEvent = UnusedEvent;
++    type TouchCancelEvent = UnusedEvent;
++    type TouchFrameEvent = UnusedEvent;
++    type TabletToolAxisEvent = UnusedEvent;
++    type TabletToolProximityEvent = UnusedEvent;
++    type TabletToolTipEvent = UnusedEvent;
++    type TabletToolButtonEvent = UnusedEvent;
++
++    type SwitchToggleEvent = UnusedEvent;
++
++    type SpecialEvent = UnusedEvent;
++}
++
++/// What's pressed and let go, in order: `with` around the key.
++fn steps(code: u16, with: &[u16]) -> Vec<(u16, KeyState)> {
++    let down = with.iter().copied().chain([code]).map(|c| (c, KeyState::Pressed));
++    let up = [code].into_iter().chain(with.iter().rev().copied()).map(|c| (c, KeyState::Released));
++    down.chain(up).collect()
++}
++
++impl State {
++    pub(super) fn type_key(&mut self, code: u16, with: &[u16]) {
++        // (evdev's keys go to 767; xkb's, and Wayland's keymaps, to 255 with the 8.)
++        if with.iter().chain([&code]).any(|c| !(1..=247).contains(c)) {
++            return;
++        }
++        let time = get_monotonic_time().as_micros() as u64;
++        for (code, state) in steps(code, with) {
++            let event = TypedKey { time, code, state };
++            self.process_input_event::<TypedKeys>(InputEvent::Keyboard { event });
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn held_keys_go_around_the_one_typed() {
++        use KeyState::*;
++        assert_eq!(steps(30, &[]), [(30, Pressed), (30, Released)]);
++        assert_eq!(steps(46, &[125, 42]), [(125, Pressed), (42, Pressed), (46, Pressed), (46, Released), (42, Released), (125, Released)]);
++    }
++}

@@ -3,8 +3,9 @@
 // earthrise AS08-14-2383; earthset art002e009288; endeavour ISS022-E-062672 (mirrored);
 // greenland NASA Earth Observatory (EO-1, 2016-06-15); saturn PIA17172 (NASA/JPL-Caltech/SSI);
 // sea-ice ISS030-E-162344; sunrise ISS061-E-123823.
+// The drawings are namiOS's own, for the designs they're named after, each with one for Light.
 package namios-wallpapers {
-	version 2
+	version 3
 	source ./src
 	install `
 		install -Dm644 blue-marble.jpg $out/etc/backgrounds/blue-marble.jpg
@@ -17,5 +18,11 @@ package namios-wallpapers {
 		install -Dm644 saturn.jpg $out/etc/backgrounds/saturn.jpg
 		install -Dm644 sea-ice.jpg $out/etc/backgrounds/sea-ice.jpg
 		install -Dm644 sunrise.jpg $out/etc/backgrounds/sunrise.jpg
+		ln -s earthrise.jpg $out/etc/backgrounds/cupertino.jpg
+		ln -s clouds.jpg $out/etc/backgrounds/cupertino-light.jpg
+		for f in material minimal poster; do
+		  install -Dm644 $f.svg $out/etc/backgrounds/$f.svg
+		  install -Dm644 $f-light.svg $out/etc/backgrounds/$f-light.svg
+		done
 		`
 }

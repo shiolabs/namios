@@ -15,8 +15,7 @@ use crate::look::text;
 pub fn follow_theme(window: &mut Window, _cx: &mut App) {
     fn apply(window: &mut Window, ask: bool) {
         crate::pictures::screen_scale(window.scale_factor());
-        let says_dark = matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark);
-        let dark = scheme_dark(ask).unwrap_or(says_dark);
+        let dark = dark_in(window, ask);
         crate::look::color::DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
         crate::component_desktop::set("appearance.dark", dark.to_string());
         crate::settings::tell_gtk3();
@@ -26,6 +25,11 @@ pub fn follow_theme(window: &mut Window, _cx: &mut App) {
     apply(window, false);
     // Re-read once for all windows, see `scheme_dark`.
     window.observe_window_appearance(|window, _| apply(window, true)).detach();
+}
+
+/// Whether it's dark, as every window here has it.
+pub fn dark_in(window: &Window, ask: bool) -> bool {
+    scheme_dark(ask).unwrap_or_else(|| matches!(window.appearance(), gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark))
 }
 
 /// Re-read on `ask` unless read in the last 300 ms (every window hears the same change).
@@ -129,6 +133,13 @@ pub fn over_all(namespace: &str, display: &dyn PlatformDisplay) -> WindowOptions
 
 pub const DIM: u32 = 0x00000047;
 
+/// Where along a panel `width` wide and `right` from the screen's right edge what opened it is, 0
+/// to 1: it grows from there and goes back there. `x` as the pointer has it, the rest unscaled.
+pub fn grows_from(x: Option<f32>, screen: f32, right: f32, width: f32, otherwise: f32) -> f32 {
+    let scale = crate::look::scale();
+    x.map_or(otherwise, |x| ((x / scale - (screen / scale - right - width)) / width).clamp(0., 1.))
+}
+
 pub const RADIUS: f32 = crate::look::shape::PANEL;
 
 /// A panel that's opened from the bar: at its edge, this far from it.
@@ -172,7 +183,15 @@ impl Grown {
     /// `clicked`: opened by a click (else by a key).
     pub fn new(clicked: bool, cx: &App) -> Grown {
         // Keys open instantly.
-        let how = if clicked && !cx.reduce_motion() { Arrival::Fades } else { Arrival::AtOnce };
+        Grown::as_it(Arrival::of(clicked, cx))
+    }
+
+    /// A menu's: it fades and doesn't grow, as every menu in an app does.
+    pub fn menu(clicked: bool, cx: &App) -> Grown {
+        Grown::as_it(if clicked && !cx.reduce_motion() { Arrival::Fades } else { Arrival::AtOnce })
+    }
+
+    fn as_it(how: Arrival) -> Grown {
         Grown { opening: Opening::new(how), tall: Rc::new(Cell::new(None)), outside: None, keys: Keys::default() }
     }
 
@@ -223,6 +242,8 @@ impl Grown {
         }
         let p = shown.open;
         let grows = self.opening.grows();
+        // Growing, it's solid from the middle on: longer, its text is read through what's behind.
+        let seen = if grows { (p * 2.).min(1.) } else { p };
         // With blur, the blur shows at once, so start at half opacity.
         let (wide, tall, rise) = if grows { (0.94 + 0.06 * p, 0.90 + 0.10 * p, if crate::bar::at_bottom() { 4. } else { -4. } * (1. - p)) } else { (1., 1., 0.) };
 
@@ -236,8 +257,8 @@ impl Grown {
             .child(canvas(move |bounds, _, _| measured.set(Some(f32::from(bounds.size.height))), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
         let height = self.tall.get().filter(|_| tall < 1.).map(|h| gpui::px(h * tall));
         // Closing drops the blur at once, so fade fully out.
-        (if grows { crate::look::materialize(frame, p, depth) } else { crate::look::fade(frame, p, depth) })
-            .when(self.opening.leaving(), |d| d.opacity(p))
+        (if grows { crate::look::materialize(frame, seen, depth) } else { crate::look::fade(frame, p, depth) })
+            .when(self.opening.leaving(), |d| d.opacity(seen))
             .w(px(w))
             .when_some(height, |d, h| d.h(h))
             .flex()
@@ -344,7 +365,7 @@ pub fn icon_button_look(id: impl Into<gpui::ElementId>, icon: &str, what: impl I
     use crate::look::{color, px};
     use crate::tip::Tip;
     let what = what.into();
-    small_look(id, what.clone()).w(px(SMALL)).child(crate::icons::glyph(icon, 15., color::text())).tip(what)
+    small_look(id, what.clone()).w(px(SMALL)).child(crate::icons::glyph(icon, 16., color::text())).tip(what)
 }
 
 /// Works on glass and solid alike.

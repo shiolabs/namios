@@ -608,7 +608,7 @@ impl Render for Stick {
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(div().flex().items_center().gap(px(12.)).child(mark()).child(div().flex().flex_col().child(div().type_size(text::DIALOG).font_weight(FontWeight::BOLD).child(title)).child(muted("Make a USB drive to try and install namiOS"))))
+            .child(div().flex().items_center().gap(px(12.)).child(mark()).child(div().flex().flex_col().child(div().type_size(text::DIALOG).font_weight(FontWeight::SEMIBOLD).child(title)).child(muted("Make a USB drive to try and install namiOS"))))
             .child(body)
     }
 }

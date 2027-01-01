@@ -91,7 +91,7 @@ pub fn boxed(input: &Entity<TextInput>, wrong: bool, window: &Window, cx: &gpui:
         .border_color(if wrong { rgb(bad()).into() } else if focused { strong() } else { line() })
         .text_size(px(text::BODY))
         .child(div().flex_1().min_w_0().child(input.clone()))
-        .when(caps, |d| d.child(div().flex_none().child(glyph("caps-lock", 15., muted()))))
+        .when(caps, |d| d.child(div().flex_none().child(glyph("caps-lock", 16., muted()))))
 }
 
 pub fn button(id: &'static str, label: &'static str, primary: bool, cx: &gpui::App) -> gpui::Stateful<Div> {

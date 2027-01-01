@@ -91,6 +91,8 @@ package namios-niri {
 			switch-events {
 			    lid-close { spawn "/etc/namios/screens" "lid"; }
 			    lid-open { spawn "/etc/namios/screens" "lid"; }
+			    tablet-mode-on { spawn "/etc/namios/screens" "rotate" "on"; }
+			    tablet-mode-off { spawn "/etc/namios/screens" "rotate" "off"; }
 			}
 
 			cursor {

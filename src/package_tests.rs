@@ -31,6 +31,30 @@ fn script(bin: &Path, name: &str, body: &str) {
     std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Someone's own niri config that includes the system's reads the window mode too; one that only
+/// mentions it, or includes itself, doesn't.
+#[test]
+fn window_modes_with_ones_own_niri_config() {
+    let t = scratch("windows");
+    let all = file("namios-windows", "/etc/namios/windows");
+    let reads = &all[all.find("reads() {").unwrap()..all.find("\napply() {").unwrap()];
+    let state = t.join(".local/state/nami/windows.kdl");
+    let (own, system) = (t.join("config.kdl"), t.join("system.kdl"));
+    std::fs::write(&system, "input {\n}\ninclude optional=true \"~/.local/state/nami/windows.kdl\"\n").unwrap();
+    let ok = |text: &str| {
+        std::fs::write(&own, text).unwrap();
+        let test = format!("PATH=$PATH:/run/current-system/sw/bin; set -u; state={}; {reads}\nreads {} 0", state.display(), own.display());
+        std::process::Command::new("sh").arg("-c").arg(test).env("HOME", &t).status().unwrap().success()
+    };
+    assert!(ok("include optional=true \"~/.local/state/nami/windows.kdl\"\n"));
+    assert!(ok(&format!("binds {{\n}}\n  include \"{}\"\n", system.display())));
+    assert!(ok("include \"none.kdl\"\ninclude \"system.kdl\"\ninclude \"none.kdl\"\n"));
+    assert!(!ok("// include \"~/.local/state/nami/windows.kdl\"\n/-include \"system.kdl\"\n// nami/windows.kdl\n"));
+    assert!(!ok("include \"config.kdl\"\n"));
+    assert!(!ok(""));
+    std::fs::remove_dir_all(&t).unwrap();
+}
+
 /// Nothing is let in by source port alone (the sender picks it), only replies; the hotspot
 /// stays on its own network.
 #[test]

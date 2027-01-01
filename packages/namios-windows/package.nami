@@ -606,6 +606,9 @@ package namios-windows {
 				    done
 				  done
 				  # Firefox's kind (Thunderbird, LibreWolf, Zen, Floorp), wherever its profiles are, Flatpaks too.
+				  # One at a time: at login, setup and another window mode may both be at it.
+				  (
+				  flock 8 2>/dev/null || true
 				  for p in "$HOME"/.mozilla/firefox/*/ "${XDG_CONFIG_HOME:-$HOME/.config}"/mozilla/firefox/*/ \
 				    "$HOME"/.thunderbird/*/ "$HOME"/.librewolf/*/ "$HOME"/.zen/*/ "$HOME"/.floorp/*/ \
 				    "$HOME"/.var/app/*/.mozilla/firefox/*/ "$HOME"/.var/app/*/config/mozilla/firefox/*/ \
@@ -621,6 +624,7 @@ package namios-windows {
 				    grep -qs 'legacyUserProfileCustomizations.stylesheets' "$p/user.js" ||
 				      echo 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true); // namiOS window buttons' >> "$p/user.js"
 				  done
+				  ) 8>"${XDG_RUNTIME_DIR:-/tmp}/namios-firefox-$(id -u).lock"
 				}
 				# GTK reads its stylesheet only at start: restart Files if it has no window (never anyone's windows).
 				# Not in its first 5 seconds: its window is still to come, and would be lost.
@@ -630,9 +634,24 @@ package namios-windows {
 				  fi
 				}
 
+				# Whether niri's config $1 reads $state: itself, or through a file it includes (the system's,
+				# /etc/niri/config.kdl). A commented include doesn't count.
+				reads() {
+				  [ -r "$1" ] && [ "$2" -lt 10 ] || return 1
+				  sed -n 's/^[[:space:]]*include[[:space:]][^"/]*"\([^"]*\)".*/\1/p' "$1" | while IFS= read -r file; do
+				    case $file in
+				      '~/'*) file=$HOME/${file#??} ;;
+				      /*) ;;
+				      *) file=${1%/*}/$file ;;
+				    esac
+				    [ "$file" != "$state" ] && ! reads "$file" $(($2 + 1)) || exit 10
+				  done
+				  [ $? = 10 ]
+				}
+
 				apply() {
 				  # Someone's own niri config has to read the file.
-				  if [ -e "$own" ] && ! grep -q 'nami/windows\.kdl' "$own"; then
+				  if [ -e "$own" ] && ! reads "$own" 0; then
 				    echo "$own doesn't include ~/.local/state/nami/windows.kdl: add this line to it:" >&2
 				    echo 'include optional=true "~/.local/state/nami/windows.kdl"' >&2
 				    say "Window Layout Not Changed" "Your own niri config doesn't read this setting."

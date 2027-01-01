@@ -319,7 +319,7 @@ fn mine(g: &mut Shell, page: Div, cx: &mut Context<Shell>) -> Div {
             .border_color(color::hairline())
             .text_size(px(text::META))
             .child(item.clone())
-            .child(div().id(ElementId::NamedInteger("bk-mine-keep-x".into(), i as u64)).size(px(18.)).rounded_full().flex().items_center().justify_center().cursor_pointer().press_row().hover(|s| s.bg(rgb(color::line()))).tip("Back Up").child(glyph("close", 11., color::muted())).stop(cx).on_click(cx.listener(move |g, _, _, cx| set_mine(g, "leave-out", serde_json::json!(rest), cx))))
+            .child(div().id(ElementId::NamedInteger("bk-mine-keep-x".into(), i as u64)).size(px(18.)).rounded_full().flex().items_center().justify_center().cursor_pointer().press_row().hover(|s| s.bg(rgb(color::line()))).tip("Back Up").child(glyph("close", 12., color::muted())).stop(cx).on_click(cx.listener(move |g, _, _, cx| set_mine(g, "leave-out", serde_json::json!(rest), cx))))
     });
     let what: Vec<&str> = {
         let mut w: Vec<&str> = Vec::new();
@@ -660,7 +660,7 @@ fn overview(g: &mut Shell, mut page: Div, s: &Status, cx: &mut Context<Shell>) -
             (Some(f), Some(b)) => format!("{} files · {}", count(f), size(b)),
             _ => String::new(),
         };
-        let row = div().id(ElementId::NamedInteger("bk-day".into(), i as u64)).flex().items_center().gap(px(12.)).px(px(crate::look::shape::MODULE_INSET)).py(px(9.))
+        let row = div().id(ElementId::NamedInteger("bk-day".into(), i as u64)).flex().items_center().gap(px(12.)).px(px(crate::look::shape::MODULE_INSET)).py(px(10.))
             .when(i > 0, |r| r.border_t_1().border_color(color::hairline()))
             .when(open, |r| r.bg(color::push()))
             .child(div().w(px(130.)).text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(when(&d.time)))

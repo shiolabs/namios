@@ -154,9 +154,9 @@ fn chosen(g: &mut Shell, page: Div, root: String, cx: &mut Context<Shell>) -> Di
         let on = !skipped.contains(&item.key);
         let key = item.key.clone();
         let tick = div().size(px(18.)).flex_none().rounded(crate::look::round(crate::look::shape::SMALL)).border_1().border_color(if on { rgb(color::accent_fill()) } else { color::switch_off() }).bg(rgb(if on { color::accent_fill() } else { color::panel() })).flex().items_center().justify_center()
-            .when(on, |d| d.child(glyph("check", 13., color::on_accent())));
+            .when(on, |d| d.child(glyph("check", 14., color::on_accent())));
         list = list.child(
-            div().id(ElementId::NamedInteger("mv-item".into(), i as u64)).flex().items_center().gap(px(12.)).px(px(crate::look::shape::MODULE_INSET)).py(px(9.)).cursor_pointer().press_row().hover(|s| s.bg(color::hover_pill()))
+            div().id(ElementId::NamedInteger("mv-item".into(), i as u64)).flex().items_center().gap(px(12.)).px(px(crate::look::shape::MODULE_INSET)).py(px(10.)).cursor_pointer().press_row().hover(|s| s.bg(color::hover_pill()))
                 .when(i > 0, |r| r.border_t_1().border_color(color::hairline()))
                 .child(tick)
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(1.))

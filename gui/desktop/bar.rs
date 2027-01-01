@@ -859,7 +859,7 @@ impl Render for Bar {
                     .role(gpui::Role::Button)
                     .aria_label(if hushed { "Notifications, Do Not Disturb is on" } else { "Notifications" })
                     .tip_keys(if hushed { "Notifications, Do Not Disturb is on" } else { "Notifications" }, crate::app_menu::key_for_desktop("notifications"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| crate::notifications::toggle_list(cx, true)).on_mouse_down(MouseButton::Right, |_, _, cx| crate::notifications::toggle_list(cx, true))
+                    .on_mouse_down(MouseButton::Left, |e, _, cx| crate::notifications::toggle_list_from(Some(f32::from(e.position.x)), true, cx)).on_mouse_down(MouseButton::Right, |e, _, cx| crate::notifications::toggle_list_from(Some(f32::from(e.position.x)), true, cx))
                     .child(glyph("bell", 15., color::text()))
                     .when(unread && !hushed, |d| d.child(div().absolute().top(px(4.)).right(px(6.)).size(px(6.)).rounded_full().bg(rgb(color::accent()))))
             }).into_any_element());
@@ -890,7 +890,7 @@ impl Render for Bar {
                     .role(gpui::Role::Button)
                     .aria_label("Control Center")
                     .tip_keys("Control Center", crate::app_menu::key_for_desktop("controls"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| crate::controls::toggle(cx, true)).on_mouse_down(MouseButton::Right, |_, _, cx| crate::controls::toggle(cx, true))
+                    .on_mouse_down(MouseButton::Left, |e, _, cx| crate::controls::toggle_from(Some(f32::from(e.position.x)), true, cx)).on_mouse_down(MouseButton::Right, |e, _, cx| crate::controls::toggle_from(Some(f32::from(e.position.x)), true, cx))
                     .child(glyph("controls", 15., color::text()))
             }).into_any_element());
         // These say that something listens, watches or records: before the lists, whatever they name.
@@ -946,7 +946,7 @@ impl Render for Bar {
                 (false, _) => d.bg(crate::look::frosted(color::panel(), crate::look::Pane::Bar)),
             })
             .text_size(px(text::CALLOUT))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child(
                 div()
                     .flex()

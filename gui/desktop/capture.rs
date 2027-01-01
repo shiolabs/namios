@@ -709,7 +709,7 @@ impl Render for Thumb {
                         .px(px(8.))
                         .flex()
                         .items_center()
-                        .gap(px(5.))
+                        .gap(px(6.))
                         .rounded_full()
                         .bg(rgba(0x0b0d12b8))
                         .text_color(rgb(0xf5f5f7))
@@ -743,11 +743,11 @@ impl Render for Thumb {
                             this.leave(cx);
                         }))
                         .tip("Close")
-                        .child(glyph("close", 11., color::text())),
+                        .child(glyph("close", 12., color::text())),
                 )
             });
         let shown = card.left(gpui::px(offset)).opacity(opacity);
-        div().size_full().p(px(PAD)).font_family(crate::look::font()).child(shown).into_any_element()
+        div().size_full().p(px(PAD)).font_family(crate::look::font()).font_features(crate::look::figures()).child(shown).into_any_element()
     }
 }
 
@@ -829,7 +829,7 @@ impl Render for Picking {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .text_size(px(text::CALLOUT))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 this.from = Some(e.position);
                 this.to = Some(e.position);
@@ -881,7 +881,7 @@ impl Render for Picking {
                 .px(px(14.))
                 .flex()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(8.))
                 .rounded_full()
                 .cursor_pointer()
                 .press()
@@ -1037,7 +1037,7 @@ impl Render for Panel {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(7.))
+                    .gap(px(8.))
                     .rounded(crate::look::round(crate::look::shape::CARD))
                     .cursor_pointer()
                     .press_row()
@@ -1083,7 +1083,7 @@ impl Render for Panel {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child(
                 div()
                     .id("panel")

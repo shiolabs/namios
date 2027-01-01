@@ -1165,7 +1165,7 @@ fn from_file(top: &Value) -> Settings {
         niri: [niri_text(nami, false), niri_text(nami, true)],
         default_apps: nami["default-apps"].as_mapping().into_iter().flatten().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.as_str()?.to_string()))).collect(),
         wallpaper: crate::wall::with_effect(
-            &word(&nami["appearance"]["wallpaper"]).or_else(|| crate::designs::of(nami["appearance"]["design"].as_str()).wallpaper).map(|w| crate::wall::named(&w)).unwrap_or_else(|| crate::wall::default().to_string()),
+            &word(&nami["appearance"]["wallpaper"]).map(|w| crate::wall::named(&w)).unwrap_or_else(|| crate::wall::of_design(&crate::designs::of(nami["appearance"]["design"].as_str()))),
             word(&nami["appearance"]["wallpaper-effect"]).as_deref(),
         ),
         power: Power {

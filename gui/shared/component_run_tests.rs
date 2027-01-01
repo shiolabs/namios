@@ -267,8 +267,13 @@ fn watched_for(program: &str, mark: &str, time: Duration) -> (Vec<Heard>, usize)
     let running = start(&component, Place::Bar, Some(trial), &[], Arc::new(move |h| drop(tx.lock().unwrap().send(h)))).unwrap();
     std::thread::sleep(time);
     drop(running);
-    std::thread::sleep(Duration::from_millis(300));
-    let left = std::fs::read_dir("/proc").unwrap().flatten().filter(|p| std::fs::read(p.path().join("cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(mark))).count();
+    let still = || std::fs::read_dir("/proc").unwrap().flatten().filter(|p| std::fs::read(p.path().join("cmdline")).is_ok_and(|c| String::from_utf8_lossy(&c).contains(mark))).count();
+    // (A busy computer takes a moment to end them.)
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while still() > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let left = still();
     (rx.try_iter().collect(), left)
 }
 

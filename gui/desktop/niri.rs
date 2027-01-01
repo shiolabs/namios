@@ -185,6 +185,11 @@ pub fn cross_fade_then(delay_ms: u16, then: impl FnOnce() + Send + 'static) {
     });
 }
 
+/// A key pressed and let go, by its evdev code, with others held: nami's niri has it from a keyboard.
+pub fn type_key(code: u32, with: &[u32]) {
+    act(json!({"TypeKey": {"code": code, "with": with}}));
+}
+
 pub fn act(action: Value) {
     tell(json!({ "Action": action }));
 }

@@ -201,7 +201,7 @@ impl Render for Connect {
                     }
                     cx.notify();
                 }))
-                .child(div().size(px(26.)).flex().flex_none().items_center().justify_center().rounded_full().bg(color::round_off()).child(glyph("monitor", 13., color::text())))
+                .child(div().size(px(26.)).flex().flex_none().items_center().justify_center().rounded_full().bg(color::round_off()).child(glyph("monitor", 14., color::text())))
                 .child(
                     div()
                         .flex()

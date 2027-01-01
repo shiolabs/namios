@@ -555,7 +555,7 @@ impl InstallNamios {
             .gap(px(22.))
             .flex_1()
             .justify_center()
-            .child(div().flex().flex_col().items_center().gap(px(6.)).child(div().type_size(text::DIALOG).font_weight(FontWeight::BOLD).child("Welcome to namiOS")).child(muted("Try namiOS first, or install it on this computer.")))
+            .child(div().flex().flex_col().items_center().gap(px(6.)).child(div().type_size(text::DIALOG).font_weight(FontWeight::SEMIBOLD).child("Welcome to namiOS")).child(muted("Try namiOS first, or install it on this computer.")))
             .child(
                 div()
                     .flex()
@@ -932,7 +932,7 @@ impl InstallNamios {
                 div()
                     .id(("pick", i))
                     .px(px(12.))
-                    .py(px(7.))
+                    .py(px(8.))
                     .flex()
                     .gap(px(8.))
                     .text_size(px(text::BODY))
@@ -1095,7 +1095,7 @@ impl Render for InstallNamios {
             .flex_col()
             .gap(px(20.))
             .when(self.page != Page::Ask, |d| {
-                d.child(div().flex().items_center().gap(px(12.)).child(crate::icons::glyph("mark", 28., color::text())).child(div().flex().flex_col().child(div().type_size(text::DIALOG).font_weight(FontWeight::BOLD).child(title)).child(muted(line))))
+                d.child(div().flex().items_center().gap(px(12.)).child(crate::icons::glyph("mark", 28., color::text())).child(div().flex().flex_col().child(div().type_size(text::DIALOG).font_weight(FontWeight::SEMIBOLD).child(title)).child(muted(line))))
             })
             .child(body)
     }

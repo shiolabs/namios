@@ -123,6 +123,8 @@ struct Standing {
 
 #[derive(Default)]
 pub struct Studio {
+    /// More Designs is open.
+    more: bool,
     picked: Option<Piece>,
     /// Those that stand on the screen, as they're drawn in the preview.
     standing: Vec<Standing>,
@@ -745,9 +747,9 @@ fn specimen(design: &Design, h: f32) -> Div {
     let id = |what: &str| format!("specimen-{what}-{}", design.id);
     let line = h * 0.5;
     div().w_full().h(px(h)).flex().flex_col().justify_center().p(px(8.)).overflow_hidden().rounded(crate::look::round(crate::look::shape::ROW)).bg(rgb(color::grouped())).child(
-        crate::look::card().flex().flex_col().justify_center().gap(px(7.)).px(px(10.)).py(px(9.)).size_full()
+        crate::look::card().flex().flex_col().justify_center().gap(px(8.)).px(px(10.)).py(px(10.)).size_full()
             .child(div().flex().items_center().justify_between()
-                .child(div().font_family(design.headings.clone()).font_weight(FontWeight::SEMIBOLD).text_size(px(20.)).line_height(px(24.)).text_color(rgb(color::text())).child("Aa"))
+                .child(div().font_family(design.headings.clone()).font_weight(FontWeight::SEMIBOLD).text_size(px(text::DIALOG)).line_height(px(24.)).text_color(rgb(color::text())).child("Aa"))
                 .child(crate::ui::switch_look(id("switch"), true)))
             .child(crate::ui::level(ElementId::Name(id("level").into()), 60., 0.).w_full().min_w(px(line))),
     )
@@ -832,7 +834,7 @@ fn board(g: &Shell, design: &Design, wall: Option<Arc<gpui::RenderImage>>, face:
     }
     // Control Center, open: the look on a panel with something in it.
     let module = |name: &'static str, on: bool| {
-        div().w(px(82.)).h(px(40.)).flex().items_center().gap(px(7.)).px(px(8.)).rounded(px(design.round(11., None))).bg(rgba((color::tile() << 8) | if design.surface == Surface::Solid { 0xff } else { 0x90 }))
+        div().w(px(82.)).h(px(40.)).flex().items_center().gap(px(8.)).px(px(8.)).rounded(px(design.round(11., None))).bg(rgba((color::tile() << 8) | if design.surface == Surface::Solid { 0xff } else { 0x90 }))
             .when(design.line != Line::None, |d| d.border_1().border_color(design.edge()))
             .child(div().size(px(18.)).flex_none().rounded_full().bg(if on { rgb(color::accent_fill()) } else { color::round_off() }))
             .child(said(text::CAPTION, color::text(), name).font_weight(FontWeight::MEDIUM))
@@ -860,12 +862,12 @@ fn board(g: &Shell, design: &Design, wall: Option<Arc<gpui::RenderImage>>, face:
     // A window, where there's nothing else to see the letters on.
     if items.is_empty() && !drafting && g.os.studio.standing.iter().all(|s| !matches!(s.piece, Piece::Component(_))) {
         let window = surface(design, 250., 150., 16.).flex_col().p(px(16.)).gap(px(8.))
-            .child(div().font_family(design.headings.clone()).font_weight(FontWeight::SEMIBOLD).text_size(px(20.)).line_height(px(26.)).text_color(rgb(color::text())).child("Good morning"))
+            .child(div().font_family(design.headings.clone()).font_weight(FontWeight::SEMIBOLD).text_size(px(text::DIALOG)).line_height(px(26.)).text_color(rgb(color::text())).child("Good morning"))
             .child(said(text::CALLOUT, color::muted(), "Wednesday, 8° and clear"))
             .child(div().flex_1())
             .child(div().flex().justify_end().gap(px(8.))
-                .child(div().h(px(24.)).px(px(11.)).flex().items_center().rounded(px(design.round(8., None))).bg(color::round_off()).child(said(text::META, color::text(), "Later")))
-                .child(div().h(px(24.)).px(px(11.)).flex().items_center().rounded(px(design.round(8., None))).bg(rgb(color::fill())).child(said(text::META, color::on_text(), "Open"))));
+                .child(div().h(px(24.)).px(px(12.)).flex().items_center().rounded(px(design.round(8., None))).bg(color::round_off()).child(said(text::META, color::text(), "Later")))
+                .child(div().h(px(24.)).px(px(12.)).flex().items_center().rounded(px(design.round(8., None))).bg(rgb(color::fill())).child(said(text::META, color::on_text(), "Open"))));
         all.push(div().absolute().left(relative(0.12)).top(relative(0.28)).child(window).into_any_element());
     }
     match face {
@@ -877,7 +879,7 @@ fn board(g: &Shell, design: &Design, wall: Option<Arc<gpui::RenderImage>>, face:
         let (at, drawn) = match filled(&Piece::Notifications) {
             Some(s) => (s.component.program.as_ref().map(|p| p.program.screen_at.at.clone()).unwrap_or_default(), s.view.clone().into_any_element()),
             None => {
-                let banner = surface(design, 178., 42., 12.).items_center().gap(px(8.)).px(px(9.))
+                let banner = surface(design, 178., 42., 12.).items_center().gap(px(8.)).px(px(10.))
                     .child(div().size(px(22.)).flex_none().rounded(px(6.)).bg(rgb(0xef4444)))
                     .child(div().flex().flex_col().child(said(text::CAPTION, color::text(), "Design review").font_weight(FontWeight::SEMIBOLD)).child(said(text::CAPTION, color::muted(), "In 10 minutes")));
                 ("top-right".to_string(), banner.into_any_element())
@@ -892,7 +894,7 @@ fn board(g: &Shell, design: &Design, wall: Option<Arc<gpui::RenderImage>>, face:
     match filled(&Piece::Bar) {
         Some(Standing { component: c, view, .. }) => {
             let at = c.program.as_ref().map(|p| if p.dock { p.program.dock_at.at.clone() } else { p.program.screen_at.at.clone() }).unwrap_or_default();
-            all.push(stood(&at).p(px(5.)).child(piece(g, Piece::Bar, "Menu Bar".into(), 6., view.clone(), cx)).into_any_element());
+            all.push(stood(&at).p(px(6.)).child(piece(g, Piece::Bar, "Menu Bar".into(), 6., view.clone(), cx)).into_any_element());
         }
         None => {
             let bar = div().w_full().h(px(24.)).px(px(12.)).flex().items_center().justify_between()
@@ -926,7 +928,7 @@ fn board(g: &Shell, design: &Design, wall: Option<Arc<gpui::RenderImage>>, face:
                 let line = |w: f32, on: bool| div().h(px(22.)).px(px(8.)).flex().items_center().gap(px(8.)).rounded(px(design.round(7., None))).when(on, |d| d.bg(color::row_picked()))
                     .child(div().size(px(12.)).rounded(px(4.)).bg(rgb(color::accent_fill()))).child(ink(design, w, 5., rgb(color::muted())));
                 let panel = surface(design, 260., 128., 14.).flex_col().p(px(8.)).gap(px(4.))
-                    .child(div().h(px(28.)).px(px(8.)).flex().items_center().gap(px(8.)).child(crate::icons::glyph("search", 13., color::muted())).child(said(text::CALLOUT, color::muted(), "Search")))
+                    .child(div().h(px(28.)).px(px(8.)).flex().items_center().gap(px(8.)).child(crate::icons::glyph("search", 14., color::muted())).child(said(text::CALLOUT, color::muted(), "Search")))
                     .child(line(90., true)).child(line(120., false)).child(line(70., false));
                 ("center".to_string(), panel.into_any_element())
             }
@@ -952,7 +954,7 @@ fn board(g: &Shell, design: &Design, wall: Option<Arc<gpui::RenderImage>>, face:
             None if is == Piece::Island => {
                 let white = rgb(0xffffff);
                 let row = div().flex().items_center().w(px(150.)).h(px(34.)).px(px(12.)).gap(px(8.)).rounded(px(17.)).bg(rgb(0x000000)).text_color(white)
-                    .child(crate::icons::glyph("music", 13., 0xffffff)).child(div().flex_1().h(px(5.)).rounded_full().bg(rgba(0xffffff66))).child(div().text_size(px(11.)).child("4:32"));
+                    .child(crate::icons::glyph("music", 14., 0xffffff)).child(div().flex_1().h(px(5.)).rounded_full().bg(rgba(0xffffff66))).child(div().text_size(px(text::CAPTION)).child("4:32"));
                 ("top".to_string(), row.into_any_element())
             }
             None if is == Piece::LockScreen => {
@@ -1122,7 +1124,13 @@ fn templates(g: &Shell, now: &Design, cx: &mut Context<Shell>) -> Div {
     let chosen = g.user["namios"]["appearance"]["design"].as_str().unwrap_or(designs::DEFAULT);
     // (The person's own first: the one just made is in sight.)
     let designs = &g.os.settings.live.designs;
-    let tiles = designs.iter().filter(|d| !d.built_in()).chain(designs.iter().filter(|d| d.built_in())).map(|design| {
+    let more = g.os.studio.more;
+    let first = |d: &&Design| designs::FIRST.contains(&d.id.as_str());
+    // (The one in use is in sight, whichever it is.)
+    let shown = designs.iter().filter(|d| !d.built_in())
+        .chain(designs::FIRST.iter().filter_map(|id| designs.iter().find(|d| d.id == *id)))
+        .chain(designs.iter().filter(|d| d.built_in() && !first(d) && (more || d.id == chosen)));
+    let tiles = shown.map(|design| {
         let (id, on, brings) = (design.id.clone(), design.id == chosen, design.colors.is_some());
         div()
             .id(ElementId::Name(format!("design-{id}").into()))
@@ -1152,7 +1160,11 @@ fn templates(g: &Shell, now: &Design, cx: &mut Context<Shell>) -> Div {
     }).collect::<Vec<_>>();
     let id = now.id.clone();
     let delete = (g.os.studio.draft.is_none() && is_own(now)).then(|| div().flex().child(pill("design-delete".into(), format!("Delete {}", now.name), false).stop(cx).on_click(cx.listener(move |g, _, _, cx| remove(g, id.clone(), cx)))));
-    card("Templates", vec![div().flex().flex_col().gap(px(10.)).p(px(crate::look::shape::MODULE_INSET)).child(div().grid().grid_cols(4).gap_x(px(12.)).gap_y(px(14.)).children(tiles)).children(delete)])
+    let open = pill("design-more".into(), if more { "Fewer Designs" } else { "More Designs" }, false).stop(cx).on_click(cx.listener(|g, _, _, cx| {
+        g.os.studio.more = !g.os.studio.more;
+        cx.notify();
+    }));
+    card("Templates", vec![div().flex().flex_col().gap(px(12.)).p(px(crate::look::shape::MODULE_INSET)).child(div().grid().grid_cols(5).gap_x(px(12.)).gap_y(px(14.)).children(tiles)).child(div().flex().justify_center().gap(px(8.)).child(open).children(delete))])
 }
 
 /// What a design is made of, each part drawn as it would be with the rest as it is.
@@ -1166,7 +1178,7 @@ fn blocks(now: &Design, cx: &mut Context<Shell>) -> Div {
         }
     };
     let letters = |value: &str| {
-        div().w(px(64.)).h(px(44.)).flex().items_center().justify_center().rounded(crate::look::round(crate::look::shape::ROW)).bg(color::push()).font_family(value.to_string()).font_weight(FontWeight::SEMIBOLD).text_size(px(20.)).text_color(rgb(color::text())).child("Aa").into_any_element()
+        div().w(px(64.)).h(px(44.)).flex().items_center().justify_center().rounded(crate::look::round(crate::look::shape::ROW)).bg(color::push()).font_family(value.to_string()).font_weight(FontWeight::SEMIBOLD).text_size(px(text::DIALOG)).text_color(rgb(color::text())).child("Aa").into_any_element()
     };
     let near = CORNERS.iter().min_by(|a, b| (a.0.parse::<f32>().unwrap_or(1.) - now.corners).abs().total_cmp(&(b.0.parse::<f32>().unwrap_or(1.) - now.corners).abs())).map_or("1", |c| c.0);
     let surface_now = match now.surface { Surface::Glass => "glass", Surface::Clear => "clear", Surface::Solid => "solid" };

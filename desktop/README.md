@@ -90,7 +90,9 @@
   plymouth drew it (the `picture`s nearest `picture-size` on that screen's height) and no
   pointer, until `reveal-screen` says the desktop's all there, or `max-ms` has gone; then all
   of it fades in at once, the pointer with it (`animations { screen-reveal }`, 500 ms eased
-  out; `off` at once). It's rebuilt only when the patches change.
+  out; `off` at once). A key from the screen (36): the action `type-key <code> [--with <code>…]`
+  presses a key by its evdev code and lets it go, through the same path as a keyboard's (binds,
+  layout, lock screen), for the on-screen keyboard. It's rebuilt only when the patches change.
 
 namiOS's niri is niri 26.04's source (github.com/YaLTeR/niri, tag v26.04) with
 these patches applied in order (`patch -p1`), built with `niri/project.nami.yaml`'s

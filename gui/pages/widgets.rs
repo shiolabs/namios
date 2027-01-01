@@ -72,7 +72,7 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
                 list.remove(i);
                 write(this, list, cx);
             }));
-            let icon = div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded(crate::look::round(shape::ROW)).bg(color::push()).child(crate::icons::glyph(item.kind.icon(), 15., color::muted()));
+            let icon = div().size(px(28.)).flex_none().flex().items_center().justify_center().rounded(crate::look::round(shape::ROW)).bg(color::push()).child(crate::icons::glyph(item.kind.icon(), 16., color::muted()));
             crate::look::group_row(i + 1 == n)
                 .min_h(px(52.))
                 .child(icon)

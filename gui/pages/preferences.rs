@@ -294,7 +294,7 @@ fn airpods_header(p: &crate::pods::Pods) -> Div {
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(div().text_size(px(text::DIALOG)).font_family(crate::look::headings()).font_weight(FontWeight::BOLD).child(p.name.clone()))
+                .child(div().text_size(px(text::DIALOG)).font_family(crate::look::headings()).font_weight(FontWeight::SEMIBOLD).child(p.name.clone()))
                 .child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(if p.connected { kind.name.to_string() } else { format!("{} · Not Connected", kind.name) })),
         )
 }
@@ -474,7 +474,7 @@ fn control(g: &Shell, s: &'static Setting, cx: &mut Context<Shell>) -> AnyElemen
                     .stop(cx)
                     .tip(if icon == "back" { "Previous" } else { "Next" })
                     .on_click(cx.listener(move |this, _, _, cx| set(this, s, json!(values[to]), cx)))
-                    .child(glyph(icon, 13., color::text()))
+                    .child(glyph(icon, 14., color::text()))
             };
             let n = values.len();
             div()
@@ -1351,7 +1351,7 @@ pub fn glance() -> Glance {
 
 pub fn overview_wallpaper() -> String {
     let chosen = chosen_wall();
-    if chosen.is_empty() { crate::wall::default().to_string() } else { chosen }
+    if chosen.is_empty() { crate::wall::of_design(&crate::designs::now()) } else { chosen }
 }
 
 /// Cached once made (`wall::preview`).
@@ -1617,7 +1617,7 @@ fn connected_or(connected: bool, button: Stateful<Div>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(div().flex().items_center().gap(px(4.)).text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(glyph("check", 13., color::muted())).child("Connected"))
+        .child(div().flex().items_center().gap(px(4.)).text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(glyph("check", 14., color::muted())).child("Connected"))
         .child(button)
         .into_any_element()
 }
@@ -1862,7 +1862,7 @@ pub(crate) fn wallpapers(chosen: &str) -> Vec<String> {
     let home = std::env::var("HOME").unwrap_or_default();
     let mut walls = Vec::new();
     for dir in ["/etc/backgrounds".to_string(), format!("{home}/Pictures/Wallpapers"), format!("{home}/Pictures/Wallpaper")] {
-        let mut here: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| ["svg", "png", "jpg", "jpeg", "webp"].contains(&e.to_string_lossy().to_lowercase().as_str()))).map(|p| p.to_string_lossy().into_owned()).filter(|p| p != crate::wall::OWN_LIGHT).collect();
+        let mut here: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| ["svg", "png", "jpg", "jpeg", "webp"].contains(&e.to_string_lossy().to_lowercase().as_str()))).map(|p| p.to_string_lossy().into_owned()).filter(|p| !crate::wall::is_no_choice(p)).collect();
         here.sort();
         walls.extend(here);
     }
@@ -2189,7 +2189,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(5.))
+                    .gap(px(6.))
                     .cursor_pointer()
                     .press()
                     .role(gpui::Role::RadioButton)
@@ -2243,7 +2243,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(5.))
+                    .gap(px(6.))
                     .cursor_pointer()
                     .press()
                     .role(gpui::Role::RadioButton)

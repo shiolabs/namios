@@ -291,7 +291,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .items_center()
                 .gap(px(12.))
                 .px(px(crate::look::shape::MODULE_INSET))
-                .py(px(9.))
+                .py(px(10.))
                 .when(i > 0, |r| r.border_t_1().border_color(color::hairline()))
                 .child(div().flex_1().min_w_0().flex().flex_col().child(div().text_size(px(text::BODY)).child(p.name())).child(muted(format!("Requires {}", package_name(&p.package)))))
                 .child(right),
@@ -341,7 +341,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                         .cursor_pointer()
                         .press_row()
                         .hover(|s| s.bg(color::hover_pill()))
-                        .child(if bad.is_empty() { glyph("check", 15., color::good()) } else { glyph("report", 15., color::bad()) })
+                        .child(if bad.is_empty() { glyph("check", 16., color::good()) } else { glyph("report", 16., color::bad()) })
                         .child(div().flex_1().text_size(px(text::BODY)).child(match (bad.is_empty(), topic) {
                             (true, true) => format!("{name}: OK"),
                             (true, false) => name.clone(),

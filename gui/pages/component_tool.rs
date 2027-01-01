@@ -923,7 +923,7 @@ mod picture {
                 return base.bg(rgb(color::grouped())).child(page);
             }
             // The bar's item and the panel under it, as component_panel.rs draws them, on a plain ground.
-            let line = self.bar.clone().map(|b| div().flex().items_center().gap(px(6.)).h(px(24.)).px(px(8.)).when(!b.icon.is_empty(), |d| d.child(crate::icons::glyph(&b.icon, 15., color::text()))).child(b.shown(self.now)));
+            let line = self.bar.clone().map(|b| div().flex().items_center().gap(px(6.)).h(px(24.)).px(px(8.)).when(!b.icon.is_empty(), |d| d.child(crate::icons::glyph(&b.icon, 16., color::text()))).child(b.shown(self.now)));
             let panel = div()
                 .w(px(PANEL)).flex().flex_col().gap(px(8.)).p(px(10.))
                 .rounded(crate::look::round(crate::look::shape::CONTROLS)).border_1().border_color(color::hairline()).bg(rgb(color::controls_ground()))

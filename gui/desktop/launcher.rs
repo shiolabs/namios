@@ -419,7 +419,7 @@ fn chip(keys: &str, lit: bool) -> gpui::Div {
         .items_center()
         .rounded(crate::look::round(4.))
         .bg(fill)
-        .text_size(px(11.))
+        .text_size(px(text::CAPTION))
         .text_color(rgb(if lit { color::text() } else { color::muted() }))
         .child(keys.replace('+', " "))
 }
@@ -1695,7 +1695,7 @@ impl Launcher {
                 None => plain("window"),
             },
             Row::File(path) => {
-                let soft = |glyph: &str, fill: gpui::Rgba| div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(crate::look::round(5.)).bg(fill).child(icons::glyph(glyph, 15., color::accent())).into_any_element();
+                let soft = |glyph: &str, fill: gpui::Rgba| div().size(px(24.)).flex().flex_none().items_center().justify_center().rounded(crate::look::round(5.)).bg(fill).child(icons::glyph(glyph, 16., color::accent())).into_any_element();
                 match file_kind(path) {
                     "Folder" => div().size(px(24.)).flex().flex_none().items_center().justify_center().child(icons::glyph("folder", 22., color::accent())).into_any_element(),
                     "Image" => soft("image", rgba((color::accent() << 8) | 0x38)),
@@ -1808,12 +1808,12 @@ impl Launcher {
         let p = self.chosen(package);
         let quiet = color::muted();
         let busy = |label: &str, turning: bool| {
-            div().flex().flex_none().items_center().gap(px(6.)).text_size(px(12.5)).text_color(rgb(quiet))
+            div().flex().flex_none().items_center().gap(px(6.)).text_size(px(text::META)).text_color(rgb(quiet))
                 .child(crate::motion::spinner(gpui::ElementId::NamedInteger("installing".into(), i as u64), 12., color::text(), turning))
                 .child(label.to_string())
                 .into_any_element()
         };
-        let plain = |label: String, tone: u32| div().flex_none().text_size(px(12.5)).text_color(rgb(tone)).child(label).into_any_element();
+        let plain = |label: String, tone: u32| div().flex_none().text_size(px(text::META)).text_color(rgb(tone)).child(label).into_any_element();
         match store::going(&p.attr) {
             Some(Going::Waiting) => busy("Waiting…", false),
             Some(Going::Installing) => busy("Installing…", true),
@@ -1838,7 +1838,7 @@ impl Launcher {
         let kind: Option<AnyElement> = match row {
             _ if numbered => Some(chip(&format!("Ctrl {}", number + 1), false).into_any_element()),
             Row::Package(p) => Some(self.install_hint(i, p)),
-            _ => self.kind_of(row, query).map(|k| div().flex_none().text_size(px(12.5)).text_color(rgb(color::muted())).child(k).into_any_element()),
+            _ => self.kind_of(row, query).map(|k| div().flex_none().text_size(px(text::META)).text_color(rgb(color::muted())).child(k).into_any_element()),
         };
         let about = self.about_of(row, query, cx);
         div()
@@ -1891,7 +1891,7 @@ impl Launcher {
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.start(i, window, cx)))
             .child(app_icon(app, 40.))
-            .child(div().w_full().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_center().truncate().child(app.name.clone()))
+            .child(div().w_full().text_size(px(text::META)).font_weight(FontWeight::MEDIUM).text_center().truncate().child(app.name.clone()))
             .into_any_element()
     }
 
@@ -1910,7 +1910,7 @@ impl Launcher {
                 .gap(px(8.))
                 .px(px(12.))
                 .child(div().max_w_full().font_family("Geist Mono").text_size(px(size)).line_height(px(size * 1.2)).font_weight(FontWeight::MEDIUM).truncate().child(figure))
-                .when_some(unit, |d, u| d.child(div().flex_none().text_size(px(12.5)).text_color(rgb(color::muted())).bg(crate::surface::well(0x0f)).rounded(crate::look::round(10.)).px(px(10.)).py(px(2.)).child(u)))
+                .when_some(unit, |d, u| d.child(div().flex_none().text_size(px(text::META)).text_color(rgb(color::muted())).bg(crate::surface::well(0x0f)).rounded(crate::look::round(10.)).px(px(10.)).py(px(2.)).child(u)))
         };
         div()
             .id(i)
@@ -1965,9 +1965,9 @@ impl Launcher {
                 div()
                     .id(("launcher-source", n))
                     .px(px(10.))
-                    .py(px(5.))
+                    .py(px(6.))
                     .rounded(crate::look::round(7.))
-                    .text_size(px(12.5))
+                    .text_size(px(text::META))
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(color::accent_fill())).text_color(rgb(color::on_accent())).font_weight(FontWeight::MEDIUM))
                     .when(!on, |d| d.bg(crate::surface::well(0x12)).text_color(rgb(color::text())))
@@ -1990,7 +1990,7 @@ impl Launcher {
             facts.push(("Source", chosen.origin.name().to_string()));
         }
         facts.push(("For", "Just Me".into()));
-        let facts = div().flex().flex_col().gap(px(7.)).text_size(px(text::CALLOUT)).children(facts.into_iter().map(|(label, value)| {
+        let facts = div().flex().flex_col().gap(px(8.)).text_size(px(text::CALLOUT)).children(facts.into_iter().map(|(label, value)| {
             div().flex().child(div().w(px(70.)).flex_none().text_color(rgb(quiet)).child(label)).child(div().flex_1().min_w_0().line_clamp(2).child(value))
         }));
         let written = chosen.attr.clone();
@@ -2008,7 +2008,7 @@ impl Launcher {
             .child(head)
             .children(picker)
             .child(facts)
-            .child(div().text_size(px(12.5)).text_color(rgb(quiet)).line_height(px(18.)).child(line))
+            .child(div().text_size(px(text::META)).text_color(rgb(quiet)).line_height(px(18.)).child(line))
             .into_any_element()
     }
 
@@ -2081,7 +2081,7 @@ impl Launcher {
             .px(px(14.))
             .border_t_1()
             .border_color(color::hairline())
-            .text_size(px(12.5))
+            .text_size(px(text::META))
             .text_color(rgb(color::muted()))
             .child(div().flex_1().min_w_0().flex().child(crate::tip::cut(status)))
             .when_some(enter, |d, e| {
@@ -2119,7 +2119,7 @@ impl Launcher {
                     .gap(px(10.))
                     .px(px(8.))
                     .rounded(crate::look::round(7.))
-                    .text_size(px(13.5))
+                    .text_size(px(text::CALLOUT))
                     .cursor_pointer()
                     .when(n == menu.lit, |d| d.bg(picked()))
                     .when(a.danger, |d| d.text_color(rgb(color::bad())))
@@ -2138,7 +2138,7 @@ impl Launcher {
             );
         }
         if lines.is_empty() {
-            lines.push(div().h(px(MENU_ROW)).flex().items_center().px(px(8.)).text_size(px(13.5)).text_color(rgb(color::muted())).child(if menu.with.is_some() { "No Apps" } else { "No Actions" }).into_any_element());
+            lines.push(div().h(px(MENU_ROW)).flex().items_center().px(px(8.)).text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(if menu.with.is_some() { "No Apps" } else { "No Actions" }).into_any_element());
         }
         let panel = div()
             .id("launcher-actions")
@@ -2163,7 +2163,7 @@ impl Launcher {
             panel.into_any_element()
         } else {
             panel
-                .with_animation(gpui::ElementId::NamedInteger("launcher-actions-in".into(), menu.count), Animation::new(Duration::from_millis(120)).with_easing(crate::motion::ease_out()), |el, t| el.opacity(t).bottom(px(FOOTER + 8. - 4. * (1. - t))))
+                .with_animation(gpui::ElementId::NamedInteger("launcher-actions-in".into(), menu.count), Animation::new(crate::motion::ms(crate::motion::PANEL_IN)).with_easing(crate::motion::ease_out()), |el, t| el.opacity(t).bottom(px(FOOTER + 8. - 4. * (1. - t))))
                 .into_any_element()
         })
     }
@@ -2317,7 +2317,7 @@ impl Render for Launcher {
         if only_beyond && !self.rows.is_empty() {
             lines.insert(
                 0,
-                div().flex().flex_none().items_center().gap(px(8.)).h(px(34.)).px(px(10.)).text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(icons::glyph("search", 15., color::faint())).child(crate::tip::cut(format!("No results for “{}”", query.trim()))).into_any_element(),
+                div().flex().flex_none().items_center().gap(px(8.)).h(px(34.)).px(px(10.)).text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(icons::glyph("search", 16., color::faint())).child(crate::tip::cut(format!("No results for “{}”", query.trim()))).into_any_element(),
             );
         }
         let list = div()
@@ -2353,7 +2353,7 @@ impl Render for Launcher {
             .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child(
                 crate::surface::sheet_round("panel", RADIUS, cx)
                     .relative()

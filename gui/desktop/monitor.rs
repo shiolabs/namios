@@ -940,7 +940,7 @@ impl Render for Monitor {
             .h(px(if self.part == Part::Processes { 52. } else { 24. }))
             .px(px(20.))
             .on_mouse_down(MouseButton::Left, dragged)
-            .when(self.part == Part::Processes, |d| d.justify_between().child(div().type_size(text::TITLE - 4.).font_weight(FontWeight::BOLD).child("Processes")).child(div().w(px(220.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(self.search.clone())));
+            .when(self.part == Part::Processes, |d| d.justify_between().child(div().type_size(text::TITLE - 4.).font_weight(FontWeight::SEMIBOLD).child("Processes")).child(div().w(px(220.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(self.search.clone())));
         let body = self.page(cx);
         div()
             .size_full()
@@ -949,7 +949,7 @@ impl Render for Monitor {
             .on_key_down(cx.listener(Self::key))
             .text_size(px(text::CALLOUT))
             .text_color(rgb(color::text()))
-            .font_family(crate::look::font())
+            .font_family(crate::look::font()).font_features(crate::look::figures())
             .child(sidebar)
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().bg(rgb(color::panel())).child(top).child(body))
     }

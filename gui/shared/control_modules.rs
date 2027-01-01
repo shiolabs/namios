@@ -13,12 +13,14 @@ pub enum Module {
     Power,
     Capture,
     Screens,
+    Rotation,
+    Keyboard,
     Vpn,
     Timer,
     Accessibility,
 }
 
-pub const ALL: [Module; 8] = [Module::AirPods, Module::KeepAwake, Module::Power, Module::Capture, Module::Screens, Module::Vpn, Module::Timer, Module::Accessibility];
+pub const ALL: [Module; 10] = [Module::AirPods, Module::KeepAwake, Module::Power, Module::Capture, Module::Screens, Module::Rotation, Module::Keyboard, Module::Vpn, Module::Timer, Module::Accessibility];
 
 impl Module {
     pub fn word(self) -> &'static str {
@@ -28,6 +30,8 @@ impl Module {
             Module::Power => "power",
             Module::Capture => "capture",
             Module::Screens => "screens",
+            Module::Rotation => "rotation",
+            Module::Keyboard => "keyboard",
             Module::Vpn => "vpn",
             Module::Timer => "timer",
             Module::Accessibility => "accessibility",
@@ -45,6 +49,8 @@ impl Module {
             Module::Power => "Energy",
             Module::Capture => "Screenshot",
             Module::Screens => "Screens",
+            Module::Rotation => "Rotation",
+            Module::Keyboard => "Keyboard",
             Module::Vpn => "VPN",
             Module::Timer => "Timer",
             Module::Accessibility => "Accessibility",
@@ -58,6 +64,8 @@ impl Module {
             Module::Power => "Turn the processor limit on or off, and choose a power mode.",
             Module::Capture => "Take a screenshot or record the screen.",
             Module::Screens => "Mirror or extend displays when more than one is connected.",
+            Module::Rotation => "In tablet mode, locks the screen's rotation.",
+            Module::Keyboard => "With a touchscreen, shows the on-screen keyboard.",
             Module::Vpn => "Shows when a VPN is set up in Network settings.",
             Module::Timer => "Shows the timer when Live Updates timers are on.",
             Module::Accessibility => "Quick access to Reduce Motion, Zoom and Larger Text.",
@@ -132,7 +140,7 @@ mod tests {
     fn in_the_order_picked() {
         let list = read(&json!(["timer", "capture", "nonsense", "timer"]), &json!(["power"]));
         let words: Vec<_> = list.iter().map(|(m, _)| m.word()).collect();
-        assert_eq!(words, ["airpods", "timer", "capture", "keep-awake", "power", "screens", "vpn", "accessibility"]);
+        assert_eq!(words, ["airpods", "timer", "capture", "keep-awake", "power", "screens", "rotation", "keyboard", "vpn", "accessibility"]);
         assert!(list.iter().all(|(m, on)| *on == (*m != Module::Power)));
     }
 
@@ -140,7 +148,7 @@ mod tests {
     fn written_and_read_back_the_same() {
         let list = turned(&moved(&read(&Value::Null, &Value::Null), 3, true), 1);
         let (order, off) = written(&list);
-        assert_eq!(order, json!(["airpods", "keep-awake", "capture", "power", "screens", "vpn", "timer", "accessibility"]));
+        assert_eq!(order, json!(["airpods", "keep-awake", "capture", "power", "screens", "rotation", "keyboard", "vpn", "timer", "accessibility"]));
         assert_eq!(off, json!(["keep-awake", "accessibility"]));
         assert_eq!(read(&order, &off), list);
         // All on writes `off: []`; nothing would mean the defaults.

@@ -973,7 +973,7 @@ impl AllApps {
                     .flex_none()
                     .items_center()
                     .h(px(TAB_HEIGHT))
-                    .px(px(9.))
+                    .px(px(10.))
                     .rounded_full()
                     .cursor_pointer()
                     .text_size(px(text::META))
@@ -1062,7 +1062,7 @@ impl Render for AllApps {
                 .items_end()
                 .pb(px(4.))
                 .text_size(px(text::CALLOUT))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(title.clone())
         });
 

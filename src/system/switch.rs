@@ -53,6 +53,45 @@ pub fn renamed_units(old: &Path, new: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The per-person units `new` starts and `old` doesn't, each with the target that wants it.
+pub fn new_per_person(old: &Path, new: &Path) -> Vec<(String, String)> {
+    let wanted = |system: &Path| -> std::collections::BTreeSet<(String, String)> {
+        let mut out = std::collections::BTreeSet::new();
+        for dir in std::fs::read_dir(system.join("units/user")).into_iter().flatten().flatten() {
+            let name = dir.file_name().to_string_lossy().into_owned();
+            let Some(target) = name.strip_suffix(".wants").or_else(|| name.strip_suffix(".requires")) else { continue };
+            for unit in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+                out.insert((target.to_string(), unit.file_name().to_string_lossy().into_owned()));
+            }
+        }
+        out
+    };
+    wanted(new).difference(&wanted(old)).cloned().collect()
+}
+
+/// Has everyone who's logged in read their units again, and starts the new ones, as their next
+/// login would.
+pub fn start_new_per_person(new: &[(String, String)]) {
+    use std::os::unix::process::CommandExt;
+    for d in std::fs::read_dir("/run/user").into_iter().flatten().flatten() {
+        let Some(uid) = d.file_name().to_str().and_then(|u| u.parse::<u32>().ok()).filter(|u| *u >= 1000) else { continue };
+        let bus = d.path().join("bus");
+        let Some((_, gid)) = crate::profile::user_by_uid(uid).filter(|_| bus.exists()) else { continue };
+        let systemctl = |args: &[&str]| {
+            let mut c = crate::services::systemctl();
+            c.arg("--user").args(args).uid(uid).gid(gid).env("XDG_RUNTIME_DIR", d.path()).env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", bus.display()));
+            c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            c.status().is_ok_and(|s| s.success())
+        };
+        systemctl(&["daemon-reload"]);
+        for (target, unit) in new {
+            if systemctl(&["is-active", "--quiet", target]) {
+                systemctl(&["start", "--no-block", unit]);
+            }
+        }
+    }
+}
+
 /// An instance's file is its template's; links followed (absolute ones within `root`).
 fn unit_of(root: &Path, system: &Path, name: &str) -> Option<String> {
     let units = system.join("units/system");

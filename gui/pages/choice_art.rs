@@ -72,7 +72,7 @@ pub fn drawn(name: &str, said: &str, w: f32, choices: &[(&'static str, &'static 
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(5.))
+            .gap(px(6.))
             .cursor_pointer()
             .press()
             .role(gpui::Role::RadioButton)

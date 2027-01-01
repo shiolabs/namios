@@ -107,7 +107,7 @@ pub fn battery(charge: Option<Charge>, name: &str, size: f32, along: f32, ink: I
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(5.))
+        .gap(px(6.))
         .child(ring(charge, size, along, ink))
         .child(div().text_size(px(text::CALLOUT)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(words)).child(charge.map_or("–".to_string(), |c| format!("{}%", c.percent))))
         .when(!name.is_empty(), |d| d.child(div().text_size(px(text::META)).text_color(rgb(quiet)).child(name.to_string())))

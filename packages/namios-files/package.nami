@@ -6,6 +6,7 @@ from nixpkgs import {
 	gnome-font-viewer
 	decibels
 	nautilus-python
+	libmtp.out
 	localsearch
 	tinysparql
 	squashfs-tools
@@ -43,6 +44,8 @@ package namios-files {
 		nautilus-python
 		localsearch
 		tinysparql
+		// Its udev rules: an Android phone in file transfer mode is shown in Files.
+		libmtp.out
 	}
 	// Sushi before 51 loads viewers from here.
 	environment {

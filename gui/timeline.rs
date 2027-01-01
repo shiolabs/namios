@@ -683,7 +683,7 @@ impl GoBack {
                         // Not on selected rows.
                         .when(!picked, |r| r.hover(move |s| s.bg(rgb(if i % 2 == 1 { color::line() } else { color::soft() }))).press_row())
                         .text_color(rgb(fg))
-                        .child(glyph(if e.dir { "folder" } else { "file" }, 15., if picked { color::on_text() } else { color::accent() }))
+                        .child(glyph(if e.dir { "folder" } else { "file" }, 16., if picked { color::on_text() } else { color::accent() }))
                         .child(
                             div()
                                 .flex_1()
@@ -696,7 +696,7 @@ impl GoBack {
                                     d.child(
                                         div()
                                             .flex_none()
-                                            .px(px(7.))
+                                            .px(px(8.))
                                             .py(px(1.))
                                             .rounded_full()
                                             .text_size(px(text::CAPTION))
@@ -782,7 +782,7 @@ impl GoBack {
                     .when_some(show, |d, t| {
                         d.child(
                             div()
-                                .text_size(px(if picked { 12.5 } else { 11.5 }))
+                                .text_size(px(if picked { text::META } else { text::CAPTION }))
                                 .font_weight(if picked { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                                 .text_color(rgb(if picked { color::accent() } else { color::muted() }))
                                 .whitespace_nowrap()

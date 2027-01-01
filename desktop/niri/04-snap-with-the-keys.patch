@@ -1,6 +1,43 @@
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index e3787498..956cb5e0 100644
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -5,7 +5,7 @@ use bitflags::bitflags;
+ use knuffel::errors::DecodeError;
+ use miette::miette;
+ use niri_ipc::{
+-    ColumnDisplay, LayoutSwitchTarget, PositionChange, SizeChange, WorkspaceReferenceArg,
++    ColumnDisplay, LayoutSwitchTarget, PositionChange, SizeChange, SnapTo, WorkspaceReferenceArg,
+ };
+ use smithay::input::keyboard::keysyms::KEY_NoSymbol;
+ use smithay::input::keyboard::xkb::{keysym_from_name, KEYSYM_CASE_INSENSITIVE, KEYSYM_NO_FLAGS};
+@@ -384,6 +384,12 @@ pub enum Action {
+     CenterWindow,
+     #[knuffel(skip)]
+     CenterWindowById(u64),
++    SnapWindow(#[knuffel(argument, str)] SnapTo),
++    #[knuffel(skip)]
++    SnapWindowById {
++        id: u64,
++        to: SnapTo,
++    },
+     CenterVisibleColumns,
+     FocusWorkspaceDown(#[knuffel(property(name = "skip-animation"), default)] bool),
+     #[knuffel(skip)]
+@@ -759,6 +765,8 @@ impl From<niri_ipc::Action> for Action {
+             niri_ipc::Action::CenterColumn {} => Self::CenterColumn,
+             niri_ipc::Action::CenterWindow { id: None } => Self::CenterWindow,
+             niri_ipc::Action::CenterWindow { id: Some(id) } => Self::CenterWindowById(id),
++            niri_ipc::Action::SnapWindow { to, id: None } => Self::SnapWindow(to),
++            niri_ipc::Action::SnapWindow { to, id: Some(id) } => Self::SnapWindowById { id, to },
+             niri_ipc::Action::CenterVisibleColumns {} => Self::CenterVisibleColumns,
+             niri_ipc::Action::FocusWorkspaceDown { skip_animation } => {
+                 Self::FocusWorkspaceDown(skip_animation)
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 5096b28a..7855ee63 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
-@@ -477,6 +477,22 @@
+@@ -658,6 +658,22 @@ pub enum Action {
          #[cfg_attr(feature = "clap", arg(long))]
          id: Option<u64>,
      },
@@ -23,7 +60,7 @@
      /// Center all fully visible columns on the screen.
      CenterVisibleColumns {},
      /// Focus the workspace below.
-@@ -1006,6 +1022,32 @@
+@@ -1302,6 +1318,32 @@ pub enum LayoutSwitchTarget {
      Index(u8),
  }
  
@@ -56,11 +93,10 @@
  /// How windows display in a column.
  #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
  #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-@@ -1846,6 +1888,26 @@
-         }
+@@ -2228,6 +2270,26 @@ impl FromStr for LayoutSwitchTarget {
      }
  }
-+
+ 
 +impl FromStr for SnapTo {
 +    type Err = &'static str;
 +
@@ -80,45 +116,15 @@
 +        }
 +    }
 +}
- 
++
  impl FromStr for ColumnDisplay {
      type Err = &'static str;
---- a/niri-config/src/binds.rs
-+++ b/niri-config/src/binds.rs
-@@ -7,7 +7,7 @@
- use knuffel::errors::DecodeError;
- use miette::miette;
- use niri_ipc::{
--    ColumnDisplay, LayoutSwitchTarget, PositionChange, SizeChange, WorkspaceReferenceArg,
-+    ColumnDisplay, LayoutSwitchTarget, PositionChange, SizeChange, SnapTo, WorkspaceReferenceArg,
- };
- use smithay::input::keyboard::keysyms::KEY_NoSymbol;
- use smithay::input::keyboard::xkb::{keysym_from_name, KEYSYM_CASE_INSENSITIVE, KEYSYM_NO_FLAGS};
-@@ -215,6 +215,12 @@
-     CenterWindow,
-     #[knuffel(skip)]
-     CenterWindowById(u64),
-+    SnapWindow(#[knuffel(argument, str)] SnapTo),
-+    #[knuffel(skip)]
-+    SnapWindowById {
-+        id: u64,
-+        to: SnapTo,
-+    },
-     CenterVisibleColumns,
-     FocusWorkspaceDown,
-     #[knuffel(skip)]
-@@ -508,6 +514,8 @@
-             niri_ipc::Action::CenterColumn {} => Self::CenterColumn,
-             niri_ipc::Action::CenterWindow { id: None } => Self::CenterWindow,
-             niri_ipc::Action::CenterWindow { id: Some(id) } => Self::CenterWindowById(id),
-+            niri_ipc::Action::SnapWindow { to, id: None } => Self::SnapWindow(to),
-+            niri_ipc::Action::SnapWindow { to, id: Some(id) } => Self::SnapWindowById { id, to },
-             niri_ipc::Action::CenterVisibleColumns {} => Self::CenterVisibleColumns,
-             niri_ipc::Action::FocusWorkspaceDown {} => Self::FocusWorkspaceDown,
-             niri_ipc::Action::FocusWorkspaceUp {} => Self::FocusWorkspaceUp,
+ 
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index fa0be589..9f90e32f 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -1640,6 +1640,18 @@
+@@ -2083,6 +2083,18 @@ impl State {
                  // FIXME: granular
                  self.niri.queue_redraw_all();
              }
@@ -135,114 +141,13 @@
 +                }
 +            }
              Action::CenterWindowById(id) => {
-                 let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
-                 let window = window.map(|(_, m)| m.window.clone());
---- a/src/layout/mod.rs
-+++ b/src/layout/mod.rs
-@@ -2266,6 +2266,22 @@
-         workspace.center_window(id);
-     }
- 
-+    pub fn snap_window(&mut self, id: Option<&W::Id>, to: niri_ipc::SnapTo) {
-+        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
-+            if id.is_none() || id == Some(move_.tile.window().id()) {
-+                return;
-+            }
-+        }
-+
-+        let workspace = match id {
-+            Some(id) => self.workspaces_mut().find(|ws| ws.has_window(id)),
-+            None => self.active_workspace_mut(),
-+        };
-+        if let Some(workspace) = workspace {
-+            workspace.snap_window(id, to);
-+        }
-+    }
-+
-     pub fn center_visible_columns(&mut self) {
-         let Some(workspace) = self.active_workspace_mut() else {
-             return;
-@@ -4020,6 +4036,7 @@
-                 // Dragged away from where it snapped: as big as it was.
-                 if let Some(size) = tile.size_before_snap.take() {
-                     tile.window_mut().request_size_once(size, true);
-+                    tile.pos_before_snap = None;
-                 }
- 
-                 let mut data = InteractiveMoveData {
---- a/src/layout/tile.rs
-+++ b/src/layout/tile.rs
-@@ -68,6 +68,8 @@
-     /// The window's size from before it snapped to a screen's edge: it gets it back as it's
-     /// dragged away.
-     pub(super) size_before_snap: Option<Size<i32, Logical>>,
-+    /// And where it was, when it was snapped with the keys: it goes back there.
-+    pub(super) pos_before_snap: Option<Point<f64, Logical>>,
- 
-     /// The size that the window should assume when going floating.
-     ///
-@@ -205,6 +207,7 @@
-             restore_to_floating: false,
-             minimized: false,
-             size_before_snap: None,
-+            pos_before_snap: None,
-             floating_window_size: None,
-             floating_pos: None,
-             floating_preset_width_idx: None,
---- a/src/layout/workspace.rs
-+++ b/src/layout/workspace.rs
-@@ -1935,6 +1935,48 @@
-         Some(Rectangle::new(Point::from((x, y)), Size::from((half_w, h))))
-     }
- 
-+    /// Snaps a floating window to a part of the screen (all of it again: back), or puts it back.
-+    pub fn snap_window(&mut self, id: Option<&W::Id>, to: niri_ipc::SnapTo) {
-+        use niri_ipc::SnapTo;
-+
-+        let id = match id {
-+            Some(id) => id.clone(),
-+            None if self.floating_is_active.get() => match self.floating.active_window() {
-+                Some(window) => window.id().clone(),
-+                None => return,
-+            },
-+            None => return,
-+        };
-+        if !self.floating.has_window(&id) {
-+            return;
-+        }
-+
-+        let gap = self.options.layout.gaps;
-+        let area = self.working_area;
-+        let area = Rectangle::new(
-+            area.loc + Point::from((gap, gap)),
-+            Size::from((area.size.w - gap * 2., area.size.h - gap * 2.)),
-+        );
-+        let half: Size<f64, Logical> =
-+            Size::from(((area.size.w - gap) / 2., (area.size.h - gap) / 2.));
-+        let (x1, y1) = (area.loc.x, area.loc.y);
-+        let (x2, y2) = (x1 + half.w + gap, y1 + half.h + gap);
-+        let at = |x: f64, y: f64, w: f64, h: f64| Some(Rectangle::new(Point::from((x, y)), Size::from((w, h))));
-+        let target = match to {
-+            SnapTo::Restore => None,
-+            SnapTo::Fill => Some(area),
-+            SnapTo::Left => at(x1, y1, half.w, area.size.h),
-+            SnapTo::Right => at(x2, y1, half.w, area.size.h),
-+            SnapTo::Top => at(x1, y1, area.size.w, half.h),
-+            SnapTo::Bottom => at(x1, y2, area.size.w, half.h),
-+            SnapTo::TopLeft => at(x1, y1, half.w, half.h),
-+            SnapTo::TopRight => at(x2, y1, half.w, half.h),
-+            SnapTo::BottomLeft => at(x1, y2, half.w, half.h),
-+            SnapTo::BottomRight => at(x2, y2, half.w, half.h),
-+        };
-+        self.floating.snap_window(&id, target, to == SnapTo::Fill);
-+    }
-+
-     pub fn view_offset_gesture_begin(&mut self, is_touchpad: bool) {
-         self.scrolling.view_offset_gesture_begin(is_touchpad);
-     }
+                 let id = MappedId::specific(id);
+                 if let Some(window) = self.niri.find_window_by_id(id) {
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index 7ac80c54..ec58f31d 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
-@@ -1060,6 +1060,63 @@
+@@ -1070,6 +1070,63 @@ impl<W: LayoutElement> FloatingSpace<W> {
          self.move_to(idx, pos, animate);
      }
  
@@ -306,3 +211,112 @@
      pub fn center_window(&mut self, id: Option<&W::Id>) {
          let Some(id) = id.or(self.active_window_id.as_ref()).cloned() else {
              return;
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 1578ace4..d378821c 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -2445,6 +2445,22 @@ impl<W: LayoutElement> Layout<W> {
+         workspace.center_window(id);
+     }
+ 
++    pub fn snap_window(&mut self, id: Option<&W::Id>, to: niri_ipc::SnapTo) {
++        if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
++            if id.is_none() || id == Some(move_.tile.window().id()) {
++                return;
++            }
++        }
++
++        let workspace = match id {
++            Some(id) => self.workspaces_mut().find(|ws| ws.has_window(id)),
++            None => self.active_workspace_mut(),
++        };
++        if let Some(workspace) = workspace {
++            workspace.snap_window(id, to);
++        }
++    }
++
+     pub fn center_visible_columns(&mut self) {
+         let Some(workspace) = self.active_workspace_mut() else {
+             return;
+@@ -4211,6 +4227,7 @@ impl<W: LayoutElement> Layout<W> {
+                 // Dragged away from where it snapped: as big as it was.
+                 if let Some(size) = tile.size_before_snap.take() {
+                     tile.window_mut().request_size_once(size, true);
++                    tile.pos_before_snap = None;
+                 }
+ 
+                 let mut data = InteractiveMoveData {
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index 8704f067..b78c8ad3 100644
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -68,6 +68,8 @@ pub struct Tile<W: LayoutElement> {
+     /// The window's size from before it snapped to a screen's edge: it gets it back as it's
+     /// dragged away.
+     pub(super) size_before_snap: Option<Size<i32, Logical>>,
++    /// And where it was, when it was snapped with the keys: it goes back there.
++    pub(super) pos_before_snap: Option<Point<f64, Logical>>,
+ 
+     /// The size that the window should assume when going floating.
+     ///
+@@ -210,6 +212,7 @@ impl<W: LayoutElement> Tile<W> {
+             restore_to_floating: false,
+             minimized: false,
+             size_before_snap: None,
++            pos_before_snap: None,
+             floating_window_size: None,
+             floating_pos: None,
+             floating_preset_width_idx: None,
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+index 92284c3f..8e4fa722 100644
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -1965,6 +1965,48 @@ impl<W: LayoutElement> Workspace<W> {
+         Some(Rectangle::new(Point::from((x, y)), Size::from((half_w, h))))
+     }
+ 
++    /// Snaps a floating window to a part of the screen (all of it again: back), or puts it back.
++    pub fn snap_window(&mut self, id: Option<&W::Id>, to: niri_ipc::SnapTo) {
++        use niri_ipc::SnapTo;
++
++        let id = match id {
++            Some(id) => id.clone(),
++            None if self.floating_is_active.get() => match self.floating.active_window() {
++                Some(window) => window.id().clone(),
++                None => return,
++            },
++            None => return,
++        };
++        if !self.floating.has_window(&id) {
++            return;
++        }
++
++        let gap = self.options.layout.gaps;
++        let area = self.working_area;
++        let area = Rectangle::new(
++            area.loc + Point::from((gap, gap)),
++            Size::from((area.size.w - gap * 2., area.size.h - gap * 2.)),
++        );
++        let half: Size<f64, Logical> =
++            Size::from(((area.size.w - gap) / 2., (area.size.h - gap) / 2.));
++        let (x1, y1) = (area.loc.x, area.loc.y);
++        let (x2, y2) = (x1 + half.w + gap, y1 + half.h + gap);
++        let at = |x: f64, y: f64, w: f64, h: f64| Some(Rectangle::new(Point::from((x, y)), Size::from((w, h))));
++        let target = match to {
++            SnapTo::Restore => None,
++            SnapTo::Fill => Some(area),
++            SnapTo::Left => at(x1, y1, half.w, area.size.h),
++            SnapTo::Right => at(x2, y1, half.w, area.size.h),
++            SnapTo::Top => at(x1, y1, area.size.w, half.h),
++            SnapTo::Bottom => at(x1, y2, area.size.w, half.h),
++            SnapTo::TopLeft => at(x1, y1, half.w, half.h),
++            SnapTo::TopRight => at(x2, y1, half.w, half.h),
++            SnapTo::BottomLeft => at(x1, y2, half.w, half.h),
++            SnapTo::BottomRight => at(x2, y2, half.w, half.h),
++        };
++        self.floating.snap_window(&id, target, to == SnapTo::Fill);
++    }
++
+     pub fn view_offset_gesture_begin(&mut self, is_touchpad: bool) {
+         self.scrolling.view_offset_gesture_begin(is_touchpad);
+     }

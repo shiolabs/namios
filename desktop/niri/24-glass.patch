@@ -1,7 +1,8 @@
-diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/appearance.rs src2/niri-config/src/appearance.rs
---- orig2/niri-config/src/appearance.rs	2026-11-13 22:29:03.626141169 +0100
-+++ src2/niri-config/src/appearance.rs	2026-11-13 22:29:03.911176243 +0100
-@@ -1068,6 +1068,10 @@
+diff --git a/niri-config/src/appearance.rs b/niri-config/src/appearance.rs
+index 9decb381..25d6e796 100644
+--- a/niri-config/src/appearance.rs
++++ b/niri-config/src/appearance.rs
+@@ -1083,6 +1083,10 @@ pub struct BackgroundEffectRule {
      pub noise: Option<FloatOrInt<0, 1000>>,
      #[knuffel(child, unwrap(argument))]
      pub saturation: Option<FloatOrInt<0, 1000>>,
@@ -12,7 +13,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/appearanc
  }
  
  /// Resolved background effect rule.
-@@ -1093,6 +1097,9 @@
+@@ -1108,6 +1112,9 @@ pub struct BackgroundEffect {
  
      pub noise: Option<f64>,
      pub saturation: Option<f64>,
@@ -22,7 +23,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/appearanc
  }
  
  impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
-@@ -1106,6 +1113,10 @@
+@@ -1121,6 +1128,10 @@ impl MergeWith<BackgroundEffectRule> for BackgroundEffect {
          if let Some(x) = part.saturation {
              self.saturation = Some(x.0);
          }
@@ -33,10 +34,11 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/appearanc
      }
  }
  
-diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/lib.rs src2/niri-config/src/lib.rs
---- orig2/niri-config/src/lib.rs	2026-11-13 22:29:03.684671504 +0100
-+++ src2/niri-config/src/lib.rs	2026-11-13 22:29:03.911575591 +0100
-@@ -1930,6 +1930,7 @@
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index b8532a47..3539a244 100644
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -2469,6 +2469,7 @@ mod tests {
                          blur_input_region: None,
                          noise: None,
                          saturation: None,
@@ -44,7 +46,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/lib.rs sr
                      },
                      popups: PopupsRule {
                          opacity: None,
-@@ -1940,6 +1941,7 @@
+@@ -2479,6 +2480,7 @@ mod tests {
                              blur_input_region: None,
                              noise: None,
                              saturation: None,
@@ -52,7 +54,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/lib.rs sr
                          },
                          tooltips_only: None,
                      },
-@@ -1984,6 +1986,7 @@
+@@ -2527,6 +2529,7 @@ mod tests {
                          blur_input_region: None,
                          noise: None,
                          saturation: None,
@@ -60,7 +62,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/lib.rs sr
                      },
                      popups: PopupsRule {
                          opacity: None,
-@@ -1994,6 +1997,7 @@
+@@ -2537,6 +2540,7 @@ mod tests {
                              blur_input_region: None,
                              noise: None,
                              saturation: None,
@@ -68,23 +70,11 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/lib.rs sr
                          },
                          tooltips_only: None,
                      },
-diff -ruN -x project.nami -x nami.lock -x target orig2/niri-config/src/.lib.rs.pending-snap src2/niri-config/src/.lib.rs.pending-snap
---- orig2/niri-config/src/.lib.rs.pending-snap	2026-11-13 22:29:03.619934887 +0100
-+++ src2/niri-config/src/.lib.rs.pending-snap	2026-11-13 22:35:10.357266310 +0100
-@@ -2,3 +2,9 @@
- {"run_id":"1793555703-724115318","line":2437,"new":null,"old":null}
- {"run_id":"1793556416-521151989","line":969,"new":null,"old":null}
- {"run_id":"1793556416-521151989","line":2438,"new":null,"old":null}
-+{"run_id":"1794597837-91061279","line":2500,"new":null,"old":null}
-+{"run_id":"1794597837-91061279","line":988,"new":null,"old":null}
-+{"run_id":"1794597871-281101560","line":988,"new":null,"old":null}
-+{"run_id":"1794597871-281101560","line":2500,"new":null,"old":null}
-+{"run_id":"1794605710-357252936","line":2500,"new":null,"old":null}
-+{"run_id":"1794605710-357252936","line":988,"new":null,"old":null}
-diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/background_effect.rs src2/src/render_helpers/background_effect.rs
---- orig2/src/render_helpers/background_effect.rs	2026-11-13 22:29:03.689464414 +0100
-+++ src2/src/render_helpers/background_effect.rs	2026-11-13 22:30:08.425435368 +0100
-@@ -37,12 +37,15 @@
+diff --git a/src/render_helpers/background_effect.rs b/src/render_helpers/background_effect.rs
+index 79b38686..759de2b8 100644
+--- a/src/render_helpers/background_effect.rs
++++ b/src/render_helpers/background_effect.rs
+@@ -37,12 +37,15 @@ pub struct Options {
      pub xray: bool,
      pub noise: Option<f64>,
      pub saturation: Option<f64>,
@@ -100,7 +90,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/backgr
              || self.noise.is_some_and(|x| x > 0.)
              || self.saturation.is_some_and(|x| x != 1.)
      }
-@@ -127,6 +130,7 @@
+@@ -127,6 +130,7 @@ impl BackgroundEffect {
              xray: effect.xray == Some(true),
              noise: effect.noise,
              saturation: effect.saturation,
@@ -108,7 +98,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/backgr
          };
  
          // If we have some background effect but xray wasn't explicitly set, default it to true
-@@ -135,6 +139,11 @@
+@@ -135,6 +139,11 @@ impl BackgroundEffect {
              options.xray = true;
          }
  
@@ -120,7 +110,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/backgr
          if self.options == options && self.corner_radius == corner_radius {
              return;
          }
-@@ -199,15 +208,255 @@
+@@ -199,15 +208,255 @@ impl BackgroundEffect {
                  &mut |elem| push(elem.into()),
              );
          } else {
@@ -378,7 +368,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/backgr
  /// Where the surface takes the pointer, as a blur region.
  fn input_region_rects(states: &SurfaceData) -> Option<Arc<Vec<Rectangle<i32, Logical>>>> {
      let mut attributes = states.cached_state.get::<SurfaceAttributes>();
-@@ -384,7 +633,9 @@
+@@ -381,7 +630,9 @@ impl BlurFade {
          radius: CornerRadius,
          effect: niri_config::BackgroundEffect,
      ) {
@@ -389,19 +379,20 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/backgr
              *self = Self::default();
              return;
          }
-diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/framebuffer_effect.rs src2/src/render_helpers/framebuffer_effect.rs
---- orig2/src/render_helpers/framebuffer_effect.rs	2026-11-13 22:29:03.689637343 +0100
-+++ src2/src/render_helpers/framebuffer_effect.rs	2026-11-13 22:30:02.770620156 +0100
-@@ -5,7 +5,7 @@
+diff --git a/src/render_helpers/framebuffer_effect.rs b/src/render_helpers/framebuffer_effect.rs
+index 62a07f83..e5250b03 100644
+--- a/src/render_helpers/framebuffer_effect.rs
++++ b/src/render_helpers/framebuffer_effect.rs
+@@ -6,7 +6,7 @@ use niri_config::CornerRadius;
  use smithay::backend::allocator::Fourcc;
  use smithay::backend::renderer::element::{Element, Id, RenderElement};
  use smithay::backend::renderer::gles::{
--    ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform,
-+    ffi, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform, UniformValue,
+-    ffi, Capability, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform,
++    ffi, Capability, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform, UniformValue,
  };
  use smithay::backend::renderer::utils::CommitCounter;
  use smithay::backend::renderer::{Frame as _, FrameContext, Offscreen, Texture as _};
-@@ -14,7 +14,7 @@
+@@ -15,7 +15,7 @@ use smithay::utils::user_data::UserDataMap;
  use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
  
  use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
@@ -410,7 +401,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/frameb
  use crate::render_helpers::blur::{Blur, BlurOptions};
  use crate::render_helpers::renderer::AsGlesFrame as _;
  use crate::render_helpers::shaders::{mat3_uniform, Shaders};
-@@ -38,6 +38,7 @@
+@@ -39,6 +39,7 @@ pub struct FramebufferEffectElement {
      blur_options: Option<BlurOptions>,
      noise: f32,
      saturation: f32,
@@ -418,7 +409,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/frameb
      alpha: f32,
  }
  
-@@ -69,6 +70,7 @@
+@@ -70,6 +71,7 @@ impl FramebufferEffect {
          blur_options: Option<BlurOptions>,
          noise: f32,
          saturation: f32,
@@ -426,7 +417,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/frameb
          alpha: f32,
      ) -> FramebufferEffectElement {
          let (clip_geo, corner_radius) = params
-@@ -91,31 +93,64 @@
+@@ -92,31 +94,64 @@ impl FramebufferEffect {
              blur_options,
              noise,
              saturation,
@@ -454,7 +445,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/frameb
 -
 -        // Revert the effect of the texture transform.
          let transform_mat = Mat3::from_translation(Vec2::new(0.5, 0.5))
-             * Mat3::from_cols_array(transform.matrix().as_ref())
+             * transform.matrix()
              * Mat3::from_translation(Vec2::new(-0.5, -0.5));
 -        let input_to_clip_geo = input_to_clip_geo * transform_mat;
 +        input_to_clip_geo * transform_mat
@@ -501,7 +492,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/frameb
  
          let clip_geo_size = (self.clip_geo.size.w as f32, self.clip_geo.size.h as f32);
  
-@@ -391,11 +426,22 @@
+@@ -401,11 +436,22 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
              clamped_dst.size.to_f64().upscale(dst_to_src).to_logical(1.),
          );
  
@@ -529,9 +520,11 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/frameb
  
          frame.render_texture_from_to(
              texture,
-diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/shaders/glass.frag src2/src/render_helpers/shaders/glass.frag
---- orig2/src/render_helpers/shaders/glass.frag	1970-01-01 01:00:00.000000000 +0100
-+++ src2/src/render_helpers/shaders/glass.frag	2026-11-13 22:30:29.610480793 +0100
+diff --git a/src/render_helpers/shaders/glass.frag b/src/render_helpers/shaders/glass.frag
+new file mode 100644
+index 00000000..2c979572
+--- /dev/null
++++ b/src/render_helpers/shaders/glass.frag
 @@ -0,0 +1,189 @@
 +#version 100
 +
@@ -722,10 +715,11 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/shader
 +
 +    gl_FragColor = color;
 +}
-diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/shaders/mod.rs src2/src/render_helpers/shaders/mod.rs
---- orig2/src/render_helpers/shaders/mod.rs	2026-11-13 22:29:03.625837147 +0100
-+++ src2/src/render_helpers/shaders/mod.rs	2026-11-13 22:30:02.770771526 +0100
-@@ -15,6 +15,8 @@
+diff --git a/src/render_helpers/shaders/mod.rs b/src/render_helpers/shaders/mod.rs
+index c2510c0d..e2febd76 100644
+--- a/src/render_helpers/shaders/mod.rs
++++ b/src/render_helpers/shaders/mod.rs
+@@ -15,6 +15,8 @@ pub struct Shaders {
      pub shadow: Option<ShaderProgram>,
      pub clipped_surface: Option<GlesTexProgram>,
      pub postprocess_and_clip: Option<GlesTexProgram>,
@@ -734,7 +728,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/shader
      pub resize: Option<ShaderProgram>,
      pub minimize: Option<ShaderProgram>,
      pub gradient_fade: Option<GlesTexProgram>,
-@@ -128,6 +130,39 @@
+@@ -128,6 +130,39 @@ impl Shaders {
              })
              .ok();
  
@@ -774,7 +768,7 @@ diff -ruN -x project.nami -x nami.lock -x target orig2/src/render_helpers/shader
          let resize = compile_resize_program(renderer, include_str!("resize.frag"))
              .map_err(|err| {
                  warn!("error compiling resize shader: {err:?}");
-@@ -160,6 +195,7 @@
+@@ -160,6 +195,7 @@ impl Shaders {
              shadow,
              clipped_surface,
              postprocess_and_clip,

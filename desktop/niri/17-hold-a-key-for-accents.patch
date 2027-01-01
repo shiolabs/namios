@@ -1,4 +1,7 @@
---- a/niri-config/src/accents.rs
+diff --git a/niri-config/src/accents.rs b/niri-config/src/accents.rs
+new file mode 100644
+index 00000000..be656328
+--- /dev/null
 +++ b/niri-config/src/accents.rs
 @@ -0,0 +1,94 @@
 +//! Holding a letter for its accents (namiOS's). With `hold-for-accents {}` in the
@@ -95,9 +98,11 @@
 +        assert!(crate::Config::parse_mem("").unwrap().hold_for_accents.is_none());
 +    }
 +}
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index c57d116a..4b9f3dcf 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -28,6 +28,7 @@
+@@ -28,6 +28,7 @@ use miette::{miette, Context as _, IntoDiagnostic as _};
  #[macro_use]
  pub mod macros;
  
@@ -105,7 +110,7 @@
  pub mod animations;
  pub mod appearance;
  pub mod binds;
-@@ -45,6 +46,7 @@
+@@ -45,6 +46,7 @@ pub mod utils;
  pub mod window_rule;
  pub mod workspace;
  
@@ -113,7 +118,7 @@
  pub use crate::animations::{Animation, Animations};
  pub use crate::appearance::*;
  pub use crate::binds::*;
-@@ -96,6 +98,8 @@
+@@ -96,6 +98,8 @@ pub struct Config {
      pub recent_windows: RecentWindows,
      /// Super as Command, in apps (`mac-keys {}`); None for niri's own.
      pub mac_keys: Option<MacKeys>,
@@ -122,7 +127,7 @@
  }
  
  #[derive(Debug, Clone)]
-@@ -240,6 +244,10 @@
+@@ -245,6 +249,10 @@ where
                      let part = MacKeys::decode_node(node, ctx)?;
                      config.borrow_mut().mac_keys = (!part.off).then_some(part);
                  }
@@ -133,7 +138,7 @@
                  "environment" => {
                      let part = Environment::decode_node(node, ctx)?;
                      config.borrow_mut().environment.0.extend(part.0);
-@@ -2421,6 +2429,7 @@
+@@ -3059,6 +3067,7 @@ mod tests {
                  ],
              },
              mac_keys: None,
@@ -141,24 +146,26 @@
          }
          "#);
      }
---- a/src/input/accents.rs
+diff --git a/src/input/accents.rs b/src/input/accents.rs
+new file mode 100644
+index 00000000..fb8468ae
+--- /dev/null
 +++ b/src/input/accents.rs
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,215 @@
 +//! namiOS's: a letter held for its accents (`hold-for-accents`, niri-config's
 +//! accents.rs), and where the text cursor is, for what's shown there.
 +
 +use std::time::Duration;
 +
 +use calloop::timer::{TimeoutAction, Timer};
-+use smithay::backend::input::KeyState;
-+use smithay::input::keyboard::{FilterResult, Keycode, Keysym, ModifiersState};
++use smithay::backend::input::{InputTime, KeyState};
++use smithay::input::keyboard::{Keycode, Keysym, ModifiersState};
 +use smithay::utils::SERIAL_COUNTER;
 +use smithay::wayland::input_method::InputMethodSeat;
 +use smithay::wayland::text_input::TextInputSeat;
 +
++use super::ShouldInterceptResult;
 +use crate::niri::{KeyboardFocus, State};
-+use crate::utils::get_monotonic_time;
-+use crate::utils::spawning::spawn_with_env;
 +
 +impl State {
 +    /// Another key pressed, or the letter let go: it isn't held alone any more. (The key
@@ -180,11 +187,11 @@
 +        modified: Keysym,
 +        pressed: bool,
 +        mods: ModifiersState,
-+    ) -> Option<FilterResult<Option<niri_config::Bind>>> {
++    ) -> Option<ShouldInterceptResult> {
 +        // The letter held, let go: the app heard that already.
 +        if !pressed && self.niri.accent_held_key == Some(key_code) {
 +            self.niri.accent_held_key = None;
-+            return Some(FilterResult::Intercept(None));
++            return Some(ShouldInterceptResult::InterceptOnly);
 +        }
 +        let n = self.niri.accents_up?;
 +        if !pressed || super::is_modifier(modified) {
@@ -215,7 +222,7 @@
 +                }
 +                self.accents_tell(&said);
 +                self.niri.suppressed_keys.insert(key_code);
-+                Some(FilterResult::Intercept(None))
++                Some(ShouldInterceptResult::InterceptOnly)
 +            }
 +            None => {
 +                // Typing on: they go, and the key's the app's.
@@ -282,7 +289,7 @@
 +    fn accent_held(&mut self, key_code: Keycode, typed: char, n: usize) {
 +        let keyboard = self.niri.seat.get_keyboard().unwrap();
 +        let serial = SERIAL_COUNTER.next_serial();
-+        let time = get_monotonic_time().as_millis() as u32;
++        let time = InputTime::now();
 +        keyboard.input_forward(self, key_code, KeyState::Released, serial, time, false);
 +        self.niri.accent_held_key = Some(key_code);
 +        self.niri.accents_up = Some(n);
@@ -297,7 +304,7 @@
 +        };
 +        let mut command = command;
 +        command.extend(what.split(' ').map(str::to_string));
-+        spawn_with_env(command, None, self.text_spot_env());
++        self.spawner.spawn_with_env(command, None, self.text_spot_env());
 +    }
 +
 +    /// Where the text cursor is, if the app with the keyboard said (text-input: smithay hears
@@ -360,21 +367,19 @@
 +        assert_eq!(super::said_rect("nothing"), None);
 +    }
 +}
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 06518aaf..459a5a73 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -54,9 +54,10 @@
- use crate::ui::mru::{WindowMru, WindowMruUi};
- use crate::ui::screenshot_ui::ScreenshotUi;
- use crate::ui::title_bar::TitleBarPart;
--use crate::utils::spawning::{spawn, spawn_sh};
-+use crate::utils::spawning::{spawn_sh, spawn_with_env};
- use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+@@ -70,6 +70,7 @@ use crate::utils::{center, get_monotonic_time, with_toplevel_role, CastSessionId
+ use crate::window::mapped::MappedId;
+ use crate::window::Mapped;
  
 +mod accents;
  pub mod backend_ext;
+ pub mod click_grab;
  pub mod move_grab;
- pub mod pick_color_grab;
-@@ -388,6 +389,8 @@
+@@ -506,6 +507,8 @@ impl State {
                  self.niri.event_loop.remove(token);
              }
          }
@@ -383,41 +388,43 @@
  
          if pressed {
              self.hide_cursor_if_needed();
-@@ -534,6 +537,11 @@
-                     this.niri.screenshot_ui.set_space_down(pressed);
-                 }
+@@ -796,6 +799,11 @@ impl State {
+                 let is_locked = this.niri.is_locked();
+                 let is_in_screenshot = this.niri.screenshot_ui.is_open();
  
 +                // The accents up, or the letter held for them let go (namiOS's: `hold-for-accents`).
-+                if let Some(res) = this.accent_key(key_code, raw, modified, pressed, *mods) {
++                if let Some(res) = this.accent_key(key_code, raw_one, modified.unwrap_or(Keysym::NoSymbol), pressed, *mods) {
 +                    return res;
 +                }
 +
                  // A key that went to the app as another (Super as Command): let go as that.
                  if !pressed {
                      if let Some(sent) = this.niri.mac_keys_held.remove(&key_code) {
-@@ -582,6 +590,11 @@
+@@ -855,6 +863,11 @@ impl State {
                          }
                      }
  
 +                    // A letter that has accents, held: they show.
 +                    if pressed && !is_inhibiting_shortcuts {
-+                        this.accent_hold_start(key_code, modified, *mods);
++                        this.accent_hold_start(key_code, modified.unwrap_or(Keysym::NoSymbol), *mods);
 +                    }
 +
                      // Interaction with the active window, immediately update the active window's
                      // focus timestamp without waiting for a possible pending MRU lock-in delay.
                      this.niri.mru_apply_keyboard_commit();
-@@ -849,7 +862,8 @@
+@@ -1205,8 +1218,10 @@ impl State {
+                 }
              }
              Action::Spawn(command) => {
-                 let (token, _) = self.niri.activation_state.create_external_token(None);
--                spawn(command, Some(token.clone()));
 +                // (With where the text cursor and the pointer are: the emoji picker's.)
-+                spawn_with_env(command, Some(token.clone()), self.text_spot_env());
++                let env = self.text_spot_env();
+                 let (token, _) = self.niri.activation_state.create_external_token(None);
+-                self.spawner.spawn(command, Some(token.clone()));
++                self.spawner.spawn_with_env(command, Some(token.clone()), env);
              }
              Action::SpawnSh(command) => {
                  let (token, _) = self.niri.activation_state.create_external_token(None);
-@@ -2953,6 +2967,11 @@
+@@ -3690,6 +3705,11 @@ impl State {
      fn on_pointer_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
          let pointer = self.niri.seat.get_pointer().unwrap();
  
@@ -429,10 +436,12 @@
          let serial = SERIAL_COUNTER.next_serial();
  
          let button = event.button();
+diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
+index 5c4add8c..10560af9 100644
 --- a/src/layout/monitor.rs
 +++ b/src/layout/monitor.rs
-@@ -1349,6 +1349,19 @@
-     /// Returns the geometry of the active tile relative to and clamped to the output.
+@@ -1373,6 +1373,19 @@ impl<W: LayoutElement> Monitor<W> {
+     /// Returns the geometry of the active window relative to and clamped to the output.
      ///
      /// During animations, assumes the final view position.
 +    /// Where a window's own top-left is drawn within the output (not its tile's: below a title
@@ -448,12 +457,14 @@
 +        })
 +    }
 +
-     pub fn active_tile_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+     pub fn active_window_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
          if self.overview_open {
              return None;
+diff --git a/src/niri.rs b/src/niri.rs
+index b2f8103b..8bdcc279 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -330,6 +330,12 @@
+@@ -379,6 +379,12 @@ pub struct Niri {
      /// Keys pressed with Super that went to the app as others (`mac-keys`): what each went as,
      /// held until it's let go (None: several, already pressed and let go).
      pub mac_keys_held: HashMap<Keycode, Option<Keycode>>,
@@ -465,8 +476,8 @@
 +    pub accents_up: Option<usize>,
      /// Button codes of the mouse buttons to suppress.
      pub suppressed_buttons: HashSet<u32>,
-     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
-@@ -2701,6 +2707,9 @@
+     /// Binds whose release action is pending, keyed by the key code.
+@@ -3251,6 +3257,9 @@ impl Niri {
              popup_grab: None,
              suppressed_keys: HashSet::new(),
              mac_keys_held: HashMap::new(),
@@ -474,45 +485,75 @@
 +            accent_held_key: None,
 +            accents_up: None,
              suppressed_buttons: HashSet::new(),
-             bind_cooldown_timers: HashMap::new(),
-             bind_repeat_timer: Option::default(),
+             pending_release_binds: HashMap::new(),
+             pending_mouse_release_binds: HashMap::new(),
+diff --git a/src/utils/spawning.rs b/src/utils/spawning.rs
+index c2b4b282..991566f3 100644
 --- a/src/utils/spawning.rs
 +++ b/src/utils/spawning.rs
-@@ -64,6 +64,16 @@
+@@ -26,7 +26,12 @@ pub static CHILD_DISPLAY: RwLock<Option<String>> = RwLock::new(None);
+ static ORIGINAL_NOFILE_RLIMIT_CUR: Atomic<rlim_t> = Atomic::new(0);
+ static ORIGINAL_NOFILE_RLIMIT_MAX: Atomic<rlim_t> = Atomic::new(0);
  
- /// Spawns the command to run independently of the compositor.
- pub fn spawn<T: AsRef<OsStr> + Send + 'static>(command: Vec<T>, token: Option<XdgActivationToken>) {
-+    spawn_with_env(command, token, Vec::new());
-+}
+-type Message = (Vec<String>, Option<XdgActivationToken>);
++/// The command, its activation token, and what else goes in its environment.
++type Message = (
++    Vec<String>,
++    Option<XdgActivationToken>,
++    Vec<(String, String)>,
++);
+ pub struct Spawner(async_channel::Sender<Message>);
+ 
+ impl Spawner {
+@@ -38,11 +43,11 @@ impl Spawner {
+             .spawn(move || {
+                 async_io::block_on(async {
+                     let mut spawnserver = prepare_spawnserver();
+-                    while let Ok((command, token)) = receiver.recv().await {
++                    while let Ok((command, token, extra)) = receiver.recv().await {
+                         let Some((command, args)) = command.split_first() else {
+                             continue;
+                         };
+-                        let spawnee = prepare_command(command, args, token);
++                        let spawnee = prepare_command(command, args, token, &extra);
+ 
+                         let server = spawnserver.take();
+                         if let Some(server) = server {
+@@ -61,13 +66,24 @@ impl Spawner {
+ 
+     /// Spawns the command to run independently of the compositor.
+     pub fn spawn(&self, command: Vec<String>, token: Option<XdgActivationToken>) {
++        self.spawn_with_env(command, token, Vec::new());
++    }
 +
-+/// The same, with these in its environment too (namiOS's: where the text cursor and the pointer
-+/// are, for what's shown there).
-+pub fn spawn_with_env<T: AsRef<OsStr> + Send + 'static>(
-+    command: Vec<T>,
-+    token: Option<XdgActivationToken>,
-+    extra: Vec<(String, String)>,
-+) {
-     let _span = tracy_client::span!();
++    /// The same, with these in its environment too (namiOS's: where the text cursor and the pointer
++    /// are, for what's shown there).
++    pub fn spawn_with_env(
++        &self,
++        command: Vec<String>,
++        token: Option<XdgActivationToken>,
++        extra: Vec<(String, String)>,
++    ) {
+         let _span = tracy_client::span!();
  
-     if command.is_empty() {
-@@ -75,7 +85,7 @@
-         .name("Command Spawner".to_owned())
-         .spawn(move || {
-             let (command, args) = command.split_first().unwrap();
--            spawn_sync(command, args, token);
-+            spawn_sync(command, args, token, &extra);
-         });
+         if command.is_empty() {
+             return;
+         }
  
-     if let Err(err) = res {
-@@ -97,6 +107,7 @@
+-        if let Err(err) = self.0.send_blocking((command, token)) {
++        if let Err(err) = self.0.send_blocking((command, token, extra)) {
+             warn!("error sending command to the spawning thread: {err:?}");
+         }
+     }
+@@ -138,6 +154,7 @@ fn prepare_command(
      command: impl AsRef<OsStr>,
      args: impl IntoIterator<Item = impl AsRef<OsStr>>,
      token: Option<XdgActivationToken>,
 +    extra: &[(String, String)],
- ) {
+ ) -> async_process::Command {
      let _span = tracy_client::span!();
  
-@@ -149,6 +160,10 @@
+@@ -188,6 +205,10 @@ fn prepare_command(
      }
      drop(env);
  

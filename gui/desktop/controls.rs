@@ -14,12 +14,18 @@ use gpui::{
 };
 use crate::look::px;
 
+use crate::component_run::Place;
+use crate::component_view::{self, ComponentView};
+use crate::control_tiles::{Band, Cell as Stood, Size, bands, high};
 use crate::icons::glyph;
 use crate::input::TextInput;
 use crate::look::{Stop, color, module, module_title, text};
 use crate::surface::well;
 use crate::tip::Tip;
 use crate::{niri, power, surface, wifi};
+
+#[path = "controls_edit.rs"]
+mod edit;
 
 const WIDTH: f32 = 380.;
 const MENU_WIDTH: f32 = 320.;
@@ -37,6 +43,8 @@ const LINE: f32 = 40.;
 const LINE_GAP: f32 = 4.;
 /// Two stacked beside the three-row connectivity module match its height.
 const SMALL_TILE: f32 = (3. * LINE + 2. * LINE_GAP + 2. * INSET + 2. * EDGE - GAP) / 2.;
+/// Two of those, with what's between them.
+const LARGE_TILE: f32 = 2. * SMALL_TILE + GAP;
 const TITLE_ROW: f32 = 24.;
 const ROW_ICON: f32 = 26.;
 use crate::ui::{GLYPH_ROOM, TRACK};
@@ -347,11 +355,10 @@ fn level(of: &str) -> Level {
 /// Also used by `nami desktop output`.
 pub fn devices_in(status: &str, section: &str) -> Vec<Device> {
     let found = devices(status, section);
-    if section == "Sinks:" { named(found) } else { found }
+    if section == "Sinks:" { named(found, crate::sound::outputs()) } else { found }
 }
 
-fn named(mut outputs: Vec<Device>) -> Vec<Device> {
-    let (names, offers) = crate::sound::outputs();
+fn named(mut outputs: Vec<Device>, (names, offers): (std::collections::HashMap<u32, String>, Vec<(String, String)>)) -> Vec<Device> {
     for d in &mut outputs {
         if let Some(name) = d.id.parse::<u32>().ok().and_then(|i| names.get(&i)) {
             d.name = name.clone();
@@ -467,8 +474,9 @@ fn quick(now: &mut Now) {
     }
     (now.sound, now.mic) = (level("@DEFAULT_AUDIO_SINK@"), level("@DEFAULT_AUDIO_SOURCE@"));
     let status = run("wpctl", &["status"]);
-    now.outputs = named(devices(&status, "Sinks:"));
-    now.inputs = devices(&status, "Sources:");
+    let (outputs, inputs) = crate::sound::outputs_and_inputs();
+    now.outputs = named(devices(&status, "Sinks:"), outputs);
+    now.inputs = inputs.into_iter().map(|(id, name, on)| Device { id, name, on, ..Default::default() }).collect();
     let screens = niri::screens();
     now.lights = crate::screen_light::read(&screens);
     now.screens = screens;
@@ -534,6 +542,20 @@ pub fn mode_name(mode: &str) -> &str {
     }
 }
 
+/// As last scanned, the one in use first.
+fn networks_now() -> Vec<Device> {
+    let (mut all, mut seen) = (Vec::new(), std::collections::HashSet::new());
+    for line in run("nmcli", &["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"]).lines() {
+        // nmcli escapes colons in names.
+        let f = wifi::fields(line);
+        if f.len() >= 4 && !f[1].is_empty() && seen.insert(f[1].clone()) {
+            all.push(Device { id: f[1].clone(), name: f[1].clone(), on: f[0] == "*", strength: f[2].parse().unwrap_or(0), locked: !f[3].is_empty(), enterprise: wifi::enterprise(&f[3]) });
+        }
+    }
+    all.sort_by_key(|n| (!n.on, 100 - n.strength.min(100)));
+    all
+}
+
 /// From `nmcli -t -f NAME,UUID,TYPE,ACTIVE connection show`.
 fn vpns_in(said: &str) -> Vec<Device> {
     said.lines()
@@ -561,15 +583,7 @@ fn slow(now: &mut Now) {
     (now.wifi_on, now.networks, now.known) = (false, Vec::new(), Vec::new());
     if now.wifi_there {
         now.wifi_on = run("nmcli", &["radio", "wifi"]).trim() == "enabled";
-        let mut seen = std::collections::HashSet::new();
-        for line in run("nmcli", &["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"]).lines() {
-            // nmcli escapes colons in names.
-            let f = wifi::fields(line);
-            if f.len() >= 4 && !f[1].is_empty() && seen.insert(f[1].clone()) {
-                now.networks.push(Device { id: f[1].clone(), name: f[1].clone(), on: f[0] == "*", strength: f[2].parse().unwrap_or(0), locked: !f[3].is_empty(), enterprise: wifi::enterprise(&f[3]) });
-            }
-        }
-        now.networks.sort_by_key(|n| (!n.on, 100 - n.strength.min(100)));
+        now.networks = networks_now();
         now.known = wifi::known();
     }
     let shown = run("bluetoothctl", &["show"]);
@@ -624,7 +638,7 @@ fn note(now: &Now, menu: Menu, wanted: &Wanted) {
             Some(_) => "plugged",
         },
         if now.lights.is_empty() { "none".to_string() } else { now.lights.iter().map(|l| format!("{}:{}", l.screen, l.percent)).collect::<Vec<_>>().join(",") },
-        layout(now, false, false, wanted).tiles().iter().map(|t| t.word()).collect::<Vec<_>>().join(","),
+        standing(now, false, false, wanted).iter().map(Stands::word).collect::<Vec<_>>().join(","),
     );
     let _ = std::fs::write(std::path::Path::new(&dir).join("nami-desktop-controls"), said);
 }
@@ -656,6 +670,8 @@ enum View {
     Timer,
     Access,
     AirPods,
+    /// A component's view, behind its tile (`behind`).
+    Component,
     /// Choices from `power::choices`.
     Leave,
 }
@@ -688,16 +704,34 @@ enum Tile {
     Accessibility,
 }
 
+/// The tiles as the file has them, and what they depend on.
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Wanted {
-    modules: Vec<crate::control_modules::Module>,
+    tiles: Vec<crate::control_tiles::Tile>,
+    /// Components with a tile, and the size each starts with.
+    components: Vec<(String, Size)>,
     timers: bool,
 }
 
 impl Wanted {
-    fn of(s: &crate::settings::Settings) -> Wanted {
-        Wanted { modules: s.controls.iter().filter(|(_, on)| *on).map(|(m, _)| *m).collect(), timers: s.bar.live.on && s.bar.live.timer }
+    fn of(s: &crate::settings::Settings, cx: &App) -> Wanted {
+        let components = crate::component_desk::tiles(cx).iter().filter_map(|c| Some((c.id.clone(), c.program.as_ref()?.tile?))).collect();
+        Wanted { tiles: s.controls.clone(), components, timers: s.bar.live.on && s.bar.live.timer }
     }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum What {
+    Ours(Tile),
+    Component(String),
+}
+
+/// A tile on this computer, by its name in the file.
+#[derive(Clone, PartialEq, Debug)]
+struct Stands {
+    name: String,
+    what: What,
+    size: Size,
 }
 
 impl Tile {
@@ -757,32 +791,60 @@ impl Tile {
         }
     }
 
-    fn of(module: crate::control_modules::Module) -> Tile {
-        use crate::control_modules::Module;
-        match module {
-            Module::AirPods => Tile::AirPods,
-            Module::KeepAwake => Tile::KeepAwake,
-            Module::Power => Tile::Power,
-            Module::Capture => Tile::Capture,
-            Module::Screens => Tile::Screens,
-            Module::Rotation => Tile::Rotation,
-            Module::Keyboard => Tile::Keyboard,
-            Module::Vpn => Tile::Vpn,
-            Module::Timer => Tile::Timer,
-            Module::Accessibility => Tile::Accessibility,
-        }
+    /// By its name in the file. Ethernet is where there's no Wi-Fi.
+    fn of(word: &str, now: &Now) -> Option<Tile> {
+        Some(match word {
+            "wifi" if now.wifi_there => Tile::Wifi,
+            "wifi" => Tile::Network,
+            "bluetooth" => Tile::Bluetooth,
+            "receiving" => Tile::Receiving,
+            "focus" => Tile::Focus,
+            "microphone" => Tile::Microphone,
+            "brightness" => Tile::Brightness,
+            "sound" => Tile::Sound,
+            "airpods" => Tile::AirPods,
+            "media" => Tile::Media,
+            "dark" => Tile::Dark,
+            "night-light" => Tile::Night,
+            "windows" => Tile::Windows,
+            "keep-awake" => Tile::KeepAwake,
+            "power" => Tile::Power,
+            "capture" => Tile::Capture,
+            "screens" => Tile::Screens,
+            "rotation" => Tile::Rotation,
+            "keyboard" => Tile::Keyboard,
+            "vpn" => Tile::Vpn,
+            "timer" => Tile::Timer,
+            "accessibility" => Tile::Accessibility,
+            _ => return None,
+        })
     }
 
-    fn makes_sense(self, now: &Now, wanted: &Wanted) -> bool {
+    /// Whether this computer has it. `playing`: media present, paused or not; `pods`: AirPods connected.
+    fn is_there(self, now: &Now, playing: bool, pods: bool, timers: bool) -> bool {
         match self {
+            Tile::Wifi => now.wifi_there,
+            // Shown with networking off so it can be turned back on.
+            Tile::Network => now.cable.is_some() || now.networking_off,
+            Tile::Bluetooth => now.bluetooth_there,
+            Tile::Receiving => now.receiving.is_some(),
+            Tile::Microphone => !now.inputs.is_empty(),
+            Tile::Brightness => !now.lights.is_empty(),
+            Tile::AirPods => pods,
+            Tile::Media => playing,
+            Tile::Windows => now.windows.is_some(),
             Tile::Power => now.limit.is_some() || !now.modes.is_empty(),
             Tile::Screens => now.screens.len() > 1,
             Tile::Rotation => now.turns.is_some(),
             Tile::Keyboard => now.keyboard.is_some(),
             Tile::Vpn => !now.vpns.is_empty(),
-            Tile::Timer => wanted.timers,
-            _ => true,
+            Tile::Timer => timers,
+            Tile::Focus | Tile::Sound | Tile::Dark | Tile::Night | Tile::KeepAwake | Tile::Capture | Tile::Accessibility => true,
         }
+    }
+
+    fn connects(self) -> bool {
+        matches!(self, Tile::Wifi | Tile::Network | Tile::Bluetooth | Tile::Receiving)
     }
 
     /// VPN only with more than one to choose from.
@@ -836,6 +898,15 @@ impl Tile {
     }
 }
 
+impl Stands {
+    fn word(&self) -> &str {
+        match &self.what {
+            What::Ours(tile) => tile.word(),
+            What::Component(id) => id,
+        }
+    }
+}
+
 fn tile_of(view: View) -> Option<Tile> {
     match view {
         View::Wifi => Some(Tile::Wifi),
@@ -853,76 +924,28 @@ fn tile_of(view: View) -> Option<Tile> {
         View::Vpn => Some(Tile::Vpn),
         View::Timer => Some(Tile::Timer),
         View::Access => Some(Tile::Accessibility),
-        View::Main | View::Leave => None,
+        View::Main | View::Component | View::Leave => None,
     }
 }
 
-/// Also the keyboard navigation order.
-#[derive(PartialEq, Debug)]
-struct Layout {
-    connect: Vec<Tile>,
-    quiet: Vec<Tile>,
-    screen: Vec<Tile>,
-    sound: Vec<Tile>,
-    looks: Vec<Tile>,
-    more: Vec<Tile>,
+/// What stands in Control Center, in its order, which is the keyboard's too.
+fn standing(now: &Now, playing: bool, pods: bool, wanted: &Wanted) -> Vec<Stands> {
+    let ids: Vec<String> = wanted.components.iter().map(|(id, _)| id.clone()).collect();
+    crate::control_tiles::named(&wanted.tiles, &ids)
+        .into_iter()
+        .filter_map(|t| {
+            let (what, first) = match Tile::of(&t.name, now) {
+                Some(tile) => (tile.is_there(now, playing, pods, wanted.timers).then_some(What::Ours(tile))?, Size::Small),
+                // (One that's off, or gone, leaves its line for when it's back.)
+                None => (What::Component(t.name.clone()), wanted.components.iter().find(|(id, _)| *id == t.name)?.1),
+            };
+            Some(Stands { size: t.size_or(first), name: t.name, what })
+        })
+        .collect()
 }
 
-impl Layout {
-    fn tiles(&self) -> Vec<Tile> {
-        [&self.connect, &self.quiet, &self.screen, &self.sound, &self.looks, &self.more].into_iter().flatten().copied().collect()
-    }
-
-    fn small_rows(&self) -> Vec<Vec<Tile>> {
-        rows_of(&[&self.looks[..], &self.more[..]].concat())
-    }
-}
-
-fn shares_one_module(connect: &[Tile]) -> bool {
-    connect.len() > 2
-}
-
-/// A leftover last module keeps single-module width.
-fn rows_of(more: &[Tile]) -> Vec<Vec<Tile>> {
-    more.chunks(2).map(<[Tile]>::to_vec).collect()
-}
-
-/// `playing`: media present, paused or not; `pods`: AirPods connected.
-fn layout(now: &Now, playing: bool, pods: bool, wanted: &Wanted) -> Layout {
-    let mut connect = Vec::new();
-    // Wi-Fi hardware wins over Ethernet. Shown with networking off so it can be turned back on.
-    if now.wifi_there {
-        connect.push(Tile::Wifi);
-    } else if now.cable.is_some() || now.networking_off {
-        connect.push(Tile::Network);
-    }
-    if now.bluetooth_there {
-        connect.push(Tile::Bluetooth);
-    }
-    if now.receiving.is_some() {
-        connect.push(Tile::Receiving);
-    }
-    let mut quiet = vec![Tile::Focus];
-    if !now.inputs.is_empty() {
-        quiet.push(Tile::Microphone);
-    }
-    let mut screen = Vec::new();
-    if !now.lights.is_empty() {
-        screen.push(Tile::Brightness);
-    }
-    let mut looks = vec![Tile::Dark, Tile::Night];
-    if now.windows.is_some() {
-        looks.push(Tile::Windows);
-    }
-    let mut sound = vec![Tile::Sound];
-    if pods && wanted.modules.contains(&crate::control_modules::Module::AirPods) {
-        sound.push(Tile::AirPods);
-    }
-    if playing {
-        sound.push(Tile::Media);
-    }
-    let more: Vec<Tile> = wanted.modules.iter().filter(|m| !m.placed()).map(|m| Tile::of(*m)).filter(|t| t.makes_sense(now, wanted)).collect();
-    Layout { connect, quiet, screen, sound, looks, more }
+fn bands_of(all: &[Stands]) -> Vec<Band> {
+    bands(&all.iter().map(|t| (t.size, matches!(t.what, What::Ours(tile) if tile.connects()))).collect::<Vec<_>>())
 }
 
 /// Cancel the password prompt first, then leave a detail view, then close.
@@ -965,6 +988,8 @@ pub struct Controls {
     view: View,
     focus: FocusHandle,
     asking: Option<String>,
+    /// The password's field was drawn last.
+    asked: bool,
     password: Entity<TextInput>,
     /// An 802.1X network asks a name too, and a domain to check its certificate.
     asking_enterprise: bool,
@@ -1007,6 +1032,15 @@ pub struct Controls {
     rings: crate::motion::Sprung,
     rings_in: Option<View>,
     choosing: power::Choosing,
+    /// Components' tiles, while this is open.
+    tiles: Vec<(String, Entity<ComponentView>)>,
+    /// The component whose view is shown.
+    behind: Option<Entity<ComponentView>>,
+    /// Edit Controls.
+    edit: Option<edit::Edit>,
+    /// Each wide tile's height, as it was last drawn.
+    heights: Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
+    pods_there: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -1032,6 +1066,25 @@ pub fn toggle_from(x: Option<f32>, arrive: bool, cx: &mut App) {
 fn demo_view() -> Option<View> {
     let word = demo().then(|| std::env::var("NAMI_DESKTOP_DEMO").ok()).flatten()?;
     [View::Wifi, View::Network, View::Bluetooth, View::Receiving, View::Sound, View::Mic, View::Focus, View::Night, View::Power, View::Screens, View::Vpn, View::Timer, View::Access, View::AirPods, View::Windows, View::Leave].into_iter().find(|v| format!("{v:?}").eq_ignore_ascii_case(&word))
+}
+
+/// Settings' button: open and being edited, whatever it was before.
+pub fn edit_tiles(cx: &mut App) {
+    if crate::component_screen::control_center(cx).is_some() {
+        return toggle(cx, false);
+    }
+    let there = |cx: &mut App| cx.default_global::<Open>().0.and_then(|(w, menu)| (menu == Menu::All && w.update(cx, |this, _, _| !this.grown.leaving()).unwrap_or(false)).then_some(w));
+    if there(cx).is_none() {
+        open_as(Menu::All, None, false, cx);
+    }
+    if let Some(window) = there(cx) {
+        let _ = window.update(cx, |this, window, cx| {
+            if this.edit.is_none() {
+                this.view = View::Main;
+                this.begin_edit(window, cx);
+            }
+        });
+    }
 }
 
 pub fn receiving(cx: &mut App) {
@@ -1074,7 +1127,7 @@ fn open_as(menu: Menu, x: Option<f32>, arrive: bool, cx: &mut App) {
     let outside = surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_screen("controls", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_screen(window, cx);
         MODES_WANTED.store(menu == Menu::Battery, std::sync::atomic::Ordering::Relaxed);
         cx.new(|cx: &mut Context<Controls>| {
             let focus = cx.focus_handle();
@@ -1102,7 +1155,11 @@ fn open_as(menu: Menu, x: Option<f32>, arrive: bool, cx: &mut App) {
             let settings = cx.global::<crate::settings::Now>().0.clone();
             cx.observe(&settings, |this: &mut Controls, settings, cx| {
                 let s = settings.read(cx);
-                this.wanted = Wanted::of(s);
+                let tiles = this.arranged_just_now().then(|| std::mem::take(&mut this.wanted.tiles));
+                this.wanted = Wanted::of(s, cx);
+                if let Some(tiles) = tiles {
+                    this.wanted.tiles = tiles;
+                }
                 this.a11y.clear();
                 if this.dragging.is_none() && this.set_at.is_none_or(|at| at.elapsed() > SET_HERE) {
                     (this.night, this.warmth, this.quiet_power) = (s.night.clone(), warmth_along(s.night_warmth), s.power.quiet.clone());
@@ -1111,6 +1168,18 @@ fn open_as(menu: Menu, x: Option<f32>, arrive: bool, cx: &mut App) {
             })
             .detach();
             window.focus(&focus, cx);
+            if let Some(panel) = menu.panel() {
+                crate::component_desktop::panel(panel, true);
+            }
+            cx.on_release(|this: &mut Controls, cx| {
+                if let Some(panel) = this.menu.panel() {
+                    crate::component_desktop::panel(panel, false);
+                }
+                for view in std::mem::take(&mut this.tiles).into_iter().map(|t| t.1).chain(this.behind.take()) {
+                    component_view::close(view, cx);
+                }
+            })
+            .detach();
             // Every 2 s: quick and slow values separately. Wi-Fi rescan every fifth round while listed.
             cx.spawn(async move |this, cx| {
                 let mut ticks = 0u32;
@@ -1141,7 +1210,7 @@ fn open_as(menu: Menu, x: Option<f32>, arrive: bool, cx: &mut App) {
                 }
             }).detach();
             let settings = cx.global::<crate::settings::Now>().0.read(cx);
-            let (night, warmth, quiet_power, wanted) = (settings.night.clone(), warmth_along(settings.night_warmth), settings.power.quiet.clone(), Wanted::of(settings));
+            let (night, warmth, quiet_power, wanted) = (settings.night.clone(), warmth_along(settings.night_warmth), settings.power.quiet.clone(), Wanted::of(settings, cx));
             remember(&NIGHT_WAS, &night);
             remember(&QUIET_WAS, &quiet_power);
             let mut now = last();
@@ -1155,7 +1224,7 @@ fn open_as(menu: Menu, x: Option<f32>, arrive: bool, cx: &mut App) {
             note(&now, menu, &wanted);
             let mut grown = surface::Grown::new(arrive, cx);
             grown.outside = outside;
-            Controls { now, menu, grown, from_x: x, right, view: View::Main, focus, asking: None, password: cx.new(|cx| TextInput::new(cx, "Password", "", true)), asking_enterprise: false, identity: cx.new(|cx| TextInput::new(cx, "Name", "", false)), domain: cx.new(|cx| TextInput::new(cx, "Domain (optional)", "", false)), joining: None, failed: None, wrong_password: false, dragging: None, shown: Vec::new(), frame: None, set_at: None, scrolled: 0., screen_width, night, warmth, quiet_power, wanted, timer: crate::island::timer_left(cx), main_scroll: gpui::ScrollHandle::new(), screen_height, a11y: Vec::new(), rows: gpui::ScrollHandle::new(), apps: Default::default(), who: who(), playing: demo_playing().or_else(|| crate::island::playing(cx)), measured: Rc::new(Cell::new(None)), tall: None, turn: crate::motion::Sprung::at(1.), forward: true, rings: crate::motion::Sprung::at(0.), rings_in: None, choosing: power::Choosing::default() }
+            Controls { now, menu, grown, from_x: x, right, view: View::Main, focus, asking: None, asked: false, password: cx.new(|cx| TextInput::new(cx, "Password", "", true)), asking_enterprise: false, identity: cx.new(|cx| TextInput::new(cx, "Name", "", false)), domain: cx.new(|cx| TextInput::new(cx, "Domain (optional)", "", false)), joining: None, failed: None, wrong_password: false, dragging: None, shown: Vec::new(), frame: None, set_at: None, scrolled: 0., screen_width, night, warmth, quiet_power, wanted, timer: crate::island::timer_left(cx), main_scroll: gpui::ScrollHandle::new(), screen_height, a11y: Vec::new(), rows: gpui::ScrollHandle::new(), apps: Default::default(), who: who(), playing: demo_playing().or_else(|| crate::island::playing(cx)), measured: Rc::new(Cell::new(None)), tall: None, turn: crate::motion::Sprung::at(1.), forward: true, rings: crate::motion::Sprung::at(0.), rings_in: None, choosing: power::Choosing::default(), tiles: Vec::new(), behind: None, edit: None, heights: Default::default(), pods_there: Cell::new(false) }
         })
     });
     let opened = opened.ok();
@@ -1270,7 +1339,167 @@ pub fn set_dark(dark: bool) {
 
 const CROSS_FADE_WAIT: u16 = 180;
 
+impl Menu {
+    /// Its word in a component's `replaces`. Control Center has a place of its own.
+    fn panel(self) -> Option<&'static str> {
+        match self {
+            Menu::All => None,
+            Menu::Network => Some("network"),
+            Menu::Sound => Some("sound"),
+            Menu::Focus => Some("do-not-disturb"),
+            Menu::Battery => Some("battery"),
+        }
+    }
+}
+
+/// What's beside a network that is being joined, or couldn't be.
+struct Joining<'a> {
+    now: Option<&'a str>,
+    failed: Option<&'a str>,
+    password: bool,
+}
+
+fn networks_told(all: &[Device], j: &Joining) -> serde_json::Value {
+    all.iter().map(|n| {
+        let joining = j.now == Some(n.name.as_str());
+        let trouble = (!joining && j.failed == Some(n.name.as_str())).then_some(if j.password { "Incorrect Password" } else { "Couldn't Connect" });
+        serde_json::json!({ "id": n.id, "name": n.name, "strength": n.strength.min(100), "secured": n.locked, "connected": n.on, "joining": joining, "trouble": trouble })
+    }).collect()
+}
+
+fn devices_told(all: &[Device], symbol: fn(&str) -> &'static str) -> serde_json::Value {
+    all.iter().map(|d| serde_json::json!({ "id": d.id, "name": d.name, "symbol": symbol(&d.name), "selected": d.on })).collect()
+}
+
+fn modes_told(modes: &[String], now: &str) -> serde_json::Value {
+    modes.iter().map(|m| serde_json::json!({ "id": m, "name": mode_name(m), "selected": m == now })).collect()
+}
+
+fn apps_told(ids: &[String], known: &mut crate::apps::Apps) -> serde_json::Value {
+    ids.iter().map(|id| {
+        let name = known.find(id).map_or_else(|| id.clone(), |a| a.name.clone());
+        serde_json::json!({ "id": id, "name": name, "icon": format!("app:{id}") })
+    }).collect()
+}
+
+/// Read for the components that want it while no panel is open. `of`: wifi, sound or battery.
+pub fn tell_read(of: &str) {
+    // (The panel tells its own.)
+    if crate::component_desktop::is_open(if of == "wifi" { "network" } else { of }) {
+        return;
+    }
+    let mut now = if demo() { demo_now() } else { Now::default() };
+    let set = crate::component_desktop::set;
+    match of {
+        "wifi" => {
+            if !demo() && run("nmcli", &["radio", "wifi"]).trim() == "enabled" {
+                now.networks = networks_now();
+            }
+            set("wifi.networks", networks_told(&now.networks, &Joining { now: None, failed: None, password: false }).to_string());
+        }
+        "sound" => {
+            if !demo() {
+                let status = run("wpctl", &["status"]);
+                (now.outputs, now.inputs) = (devices_in(&status, "Sinks:"), devices(&status, "Sources:"));
+            }
+            set("sound.outputs", devices_told(&now.outputs, output_glyph).to_string());
+            set("sound.inputs", devices_told(&now.inputs, |_| "mic").to_string());
+        }
+        _ => {
+            if !demo() {
+                power_modes(&mut now);
+                now.battery = crate::battery::now();
+                now.hungry = crate::energy::hungry();
+            }
+            set("battery.modes", modes_told(&now.modes, &now.mode).to_string());
+            set("battery.status", now.battery.map(|b| b.said()).unwrap_or_default());
+            set("battery.apps", apps_told(&now.hungry, &mut Default::default()).to_string());
+        }
+    }
+}
+
+/// A component's press. One on a network is the network panel's, which asks for a password.
+pub fn told(what: &str, arg: &str, at: (Option<f32>, bool), cx: &mut App) {
+    let open = |cx: &mut App| cx.default_global::<Open>().0;
+    match what {
+        "wifi.join" => {
+            if !matches!(open(cx), Some((w, Menu::Network)) if w.update(cx, |this, _, _| !this.grown.leaving()).unwrap_or(false)) {
+                open_as(Menu::Network, at.0, at.1, cx);
+            }
+            let Some((window, _)) = open(cx) else { return };
+            let _ = window.update(cx, |this, window, cx| {
+                if let Some(n) = this.now.networks.iter().find(|n| n.id == arg).cloned() {
+                    this.press_network(n, window, cx);
+                }
+            });
+        }
+        "battery.choose-mode" if ["power-saver", "balanced", "performance"].contains(&arg) => {
+            match open(cx) {
+                Some((window, _)) => drop(window.update(cx, |this, _, cx| this.set_mode(arg, cx))),
+                None => go("powerprofilesctl", &["set", arg]),
+            }
+        }
+        // (A node's number or a card's offer: nothing else goes to a program.)
+        "sound.choose" if arg.bytes().all(|b| b.is_ascii_digit()) || arg.starts_with("card:") => play_through(arg.to_string()),
+        _ => {}
+    }
+}
+
 impl Controls {
+    /// For the component that draws it.
+    fn tell(&mut self, cx: &App) {
+        let set = crate::component_desktop::set;
+        match self.menu {
+            Menu::Network => {
+                let networks: &[Device] = if self.now.wifi_on { &self.now.networks } else { &[] };
+                set("wifi.networks", networks_told(networks, &Joining { now: self.joining.as_deref(), failed: self.failed.as_deref(), password: self.wrong_password }).to_string());
+                set("wifi.available", self.now.wifi_there.to_string());
+                set("wifi.on", self.now.wifi_on.to_string());
+                set("wifi.network", self.now.wifi_name.clone().unwrap_or_default());
+            }
+            Menu::Sound => {
+                set("sound.outputs", devices_told(&self.now.outputs, output_glyph).to_string());
+                set("sound.inputs", devices_told(&self.now.inputs, |_| "mic").to_string());
+                if demo() {
+                    set("sound.level", self.now.sound.percent.to_string());
+                }
+            }
+            Menu::Battery => {
+                set("battery.modes", modes_told(&self.now.modes, &self.now.mode).to_string());
+                set("battery.status", self.now.battery.as_ref().map(|b| b.said()).unwrap_or_default());
+                set("battery.apps", apps_told(&self.now.hungry, &mut self.apps).to_string());
+                if demo() {
+                    set("battery.level", self.now.battery.as_ref().map(|b| b.percent.to_string()).unwrap_or_default());
+                }
+            }
+            Menu::Focus => set("notifications.modes", crate::focus::told(cx.global::<crate::settings::Now>().0.read(cx)).to_string()),
+            Menu::All => {}
+        }
+    }
+
+    /// Joins it, asks for its password, or leaves the one that's in use.
+    fn press_network(&mut self, network: Device, window: &mut Window, cx: &mut Context<Self>) {
+        if self.joining.is_some() {
+            return;
+        }
+        if network.on {
+            if !demo() {
+                std::thread::spawn(wifi::leave);
+            }
+            self.set_here(cx);
+        } else if network.locked && !self.now.known.contains(&network.name) {
+            self.asking = Some(network.name.clone());
+            self.asking_enterprise = network.enterprise;
+            self.failed = None;
+            self.wrong_password = false;
+            let handle = gpui::Focusable::focus_handle(if network.enterprise { self.identity.read(cx) } else { self.password.read(cx) }, cx);
+            window.focus(&handle, cx);
+            cx.notify();
+        } else {
+            self.join(network.name, None, window, cx);
+        }
+    }
+
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Focus has been released while closing.
         if self.grown.leaving() {
@@ -1283,6 +1512,7 @@ impl Controls {
         let typing = [&self.password, &self.identity, &self.domain].iter().any(|f| gpui::Focusable::focus_handle(f.read(cx), cx).is_focused(window));
         let leave = self.view == View::Leave;
         match event.keystroke.key.as_str() {
+            "escape" if self.edit.is_some() => self.escape_edit(window, cx),
             "escape" if leave && power::escape(&self.choosing) == power::Esc::Cancel => power::cancel(self, window, cx),
             "escape" => match escape(self.menu, self.view, self.asking.is_some()) {
                 Esc::Password => self.cancel_asking(window, cx),
@@ -1317,6 +1547,7 @@ impl Controls {
         self.asking = None;
         self.failed = None;
         self.choosing = power::Choosing::default();
+        self.leave_component(cx);
         self.turn_to(View::Main, false, cx);
         match from {
             Some(tile) if window.last_input_was_keyboard() => crate::look::focus_stop(tile.more_id(), window, cx),
@@ -1632,7 +1863,7 @@ impl Controls {
             return None;
         }
         match self.view {
-            View::Main => layout(&self.now, self.playing.is_some(), true, &self.wanted).sound.contains(&Tile::AirPods).then_some(View::Main),
+            View::Main => standing(&self.now, self.playing.is_some(), true, &self.wanted).iter().any(|t| t.what == What::Ours(Tile::AirPods)).then_some(View::Main),
             View::AirPods => Some(View::AirPods),
             _ => None,
         }
@@ -1778,7 +2009,8 @@ impl Controls {
                     .bg(rgb(color::accent_fill()))
                     .with_spring((tile.word(), 3usize), crate::motion::spring(crate::motion::SNAP).to(if on { 1f32 } else { 0f32 }), |el, t| el.opacity(t.clamp(0., 1.))),
             )
-            .child(glyph(icon, 16., if on { color::on_accent() } else { color::text() }));
+            .child(glyph(icon, 16., if on { color::on_accent() } else { color::text() }))
+            .when(tile == Tile::Focus, |d| d.child(crate::look::placed("controls-focus")));
         let press: Option<std::rc::Rc<dyn Fn(&mut Self, &mut Context<Self>)>> = press.map(Into::into);
         // Under the button, out to the tile's edges. The button is what the keyboard and a screen
         // reader use.
@@ -1821,6 +2053,7 @@ impl Controls {
             .child(div().text_size(px(text::META)).line_height(px(15.)).text_color(rgb(color::muted())).child(crate::tip::cut(said.clone())));
         let body_id: gpui::ElementId = if detail.is_some() { tile.more_id().into() } else { (tile.word(), 4usize).into() };
         let body = div().id(body_id).flex_1().min_w_0().h_full().flex().items_center().gap(px(4.)).pl(px(2.)).pr(px(4.)).rounded(crate::look::round(crate::look::shape::ROW)).child(words);
+        let body = body.when(tile == Tile::Focus, |d| d.relative().child(crate::look::placed("controls-focus-more")));
         let body = match detail {
             Some(view) => body
                 .cursor_pointer()
@@ -2309,6 +2542,62 @@ impl Controls {
             .child(div().flex().gap(px(6.)).children(buttons))
     }
 
+    /// The components' tiles that stand here run; any other is let go.
+    fn follow_components(&mut self, all: &[Stands], cx: &mut Context<Self>) {
+        let wanted: Vec<(&str, Size)> = all.iter().filter_map(|t| if let What::Component(id) = &t.what { Some((id.as_str(), t.size)) } else { None }).collect();
+        let (keep, gone) = std::mem::take(&mut self.tiles).into_iter().partition(|(id, _)| wanted.iter().any(|w| w.0 == id));
+        self.tiles = keep;
+        for (_, view) in gone {
+            component_view::close(view, cx);
+        }
+        for (id, size) in wanted {
+            let had = self.tiles.iter().find(|t| t.0 == id).map(|t| t.1.clone());
+            let view = had.or_else(|| {
+                let component = crate::component_desk::tiles(cx).iter().find(|c| c.id == id)?.clone();
+                let view = component_view::open(component, Place::Tile, cx);
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                self.tiles.push((id.to_string(), view.clone()));
+                Some(view)
+            });
+            if let Some(view) = view {
+                view.update(cx, |v, _| v.size = size);
+            }
+        }
+    }
+
+    fn open_component(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(component) = crate::component_desk::tiles(cx).iter().find(|c| c.id == id).cloned() else { return };
+        self.leave_component(cx);
+        let view = component_view::open(component, Place::Panel, cx);
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        self.behind = Some(view);
+        self.open_detail(View::Component, window, cx);
+    }
+
+    fn leave_component(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.behind.take() {
+            component_view::close(view, cx);
+            // (Allowed there, its tile runs too.)
+            for (_, view) in &self.tiles {
+                view.update(cx, |v, cx| v.look_again(cx));
+            }
+        }
+    }
+
+    /// The whole of it opens its view, when there is one or it has to be allowed first.
+    fn component_tile(&self, id: &str, size: Size, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let Some(view) = self.tiles.iter().find(|t| t.0 == id).map(|t| t.1.clone()) else { return module().id(id.to_string()) };
+        let v = view.read(cx);
+        let opens = v.needs_a_hand() || v.component.program.as_ref().is_some_and(|p| !p.program.view.is_empty());
+        let (bare, name) = (v.to_the_edge(), v.component.name.clone());
+        let d = component_view::tile::framed(size, bare).id(gpui::ElementId::Name(format!("cc-{id}").into())).aria_label(name).child(view);
+        let id = id.to_string();
+        if !opens {
+            return d.role(gpui::Role::Group);
+        }
+        d.cursor_pointer().role(gpui::Role::Button).press_row().stop(cx).on_click(cx.listener(move |this, _, window, cx| this.open_component(&id, window, cx)))
+    }
+
     fn small_module(&self, tile: Tile, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let d = match tile {
             Tile::Capture => self.capture_card(cx),
@@ -2317,44 +2606,118 @@ impl Controls {
         d.id(gpui::ElementId::Name(format!("cc-{}", tile.word()).into())).min_h(px(SMALL_TILE)).role(gpui::Role::Group).aria_label(tile.name())
     }
 
-    fn pair(&self, tiles: &[Tile], cx: &mut Context<Self>) -> gpui::Div {
-        let mut d = div().flex().gap(px(GAP));
-        for tile in tiles {
-            // (In its own box: a module's padding would make a lone one wider than half.)
-            d = d.child(div().flex_1().min_w_0().flex().child(self.small_module(*tile, cx).flex_1().min_w_0()));
+    /// A small one as wide as all of Control Center has what's chosen most at its right.
+    fn wider_module(&self, tile: Tile, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        if tile == Tile::Capture {
+            return self.small_module(tile, cx);
         }
-        d.when(tiles.len() == 1, |d| d.child(div().flex_1()))
+        let quick = self.quick(tile, cx);
+        module()
+            .id(gpui::ElementId::Name(format!("cc-{}", tile.word()).into()))
+            .h(px(SMALL_TILE))
+            .role(gpui::Role::Group)
+            .aria_label(tile.name())
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .child(div().flex_1().min_w_0().child(self.tile_line(tile, cx)))
+            .child(div().flex().flex_none().gap(px(6.)).children(quick))
+    }
+
+    fn quick(&self, tile: Tile, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let word = |id: &'static str, label: &'static str, said: &'static str, cx: &App| {
+            div().id(id).h(px(OUTPUT)).px(px(12.)).flex().flex_none().items_center().rounded_full().bg(color::round_off()).text_size(px(text::META)).font_weight(FontWeight::MEDIUM).cursor_pointer().occlude().press().role(gpui::Role::Button).aria_label(said).stop(cx).child(label)
+        };
+        match tile {
+            Tile::Windows => {
+                let now = self.now.windows.unwrap_or("scrolling");
+                crate::look::WINDOWS_MODES.iter().map(|&(mode, label, icon)| round_button(mode, icon, label, mode == now, cx).occlude().on_click(cx.listener(move |this, _, _, cx| this.set_windows(mode, cx))).into_any_element()).collect()
+            }
+            Tile::Focus if cx.global::<crate::notifications::Shared>().0.read(cx).focus.is_none() => {
+                use crate::focus::Choice;
+                [("focus-hour", "1 hour", "Do Not Disturb for 1 hour", Choice::Hour), ("focus-tomorrow", "Until tomorrow", "Do Not Disturb until tomorrow morning", Choice::Tomorrow)]
+                    .into_iter()
+                    .map(|(id, label, said, choice)| word(id, label, said, cx).on_click(cx.listener(move |this, _, _, cx| {
+                        crate::focus::set(Some(choice), cx);
+                        this.set_here(cx);
+                    })).into_any_element())
+                    .collect()
+            }
+            Tile::Timer if self.timer.is_some() => vec![word("timer-more-time", "+1 min", "Add 1 Minute", cx).on_click(cx.listener(|this, _, _, cx| {
+                crate::island::more_time(60, cx);
+                this.set_here(cx);
+            })).into_any_element()],
+            Tile::Timer => [("timer-5", "5 min", "Start a timer of 5 minutes", 300), ("timer-15", "15 min", "Start a timer of 15 minutes", 900), ("timer-30", "30 min", "Start a timer of 30 minutes", 1800)]
+                .into_iter()
+                .map(|(id, label, said, secs)| word(id, label, said, cx).on_click(cx.listener(move |this, _, _, cx| {
+                    crate::island::start_timer(secs, cx);
+                    this.timer = Some(secs);
+                    this.set_here(cx);
+                })).into_any_element())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// One of any size, as wide as where it's put.
+    fn module_of(&self, t: &Stands, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let none = || div().id("none");
+        let d = match &t.what {
+            What::Component(id) => self.component_tile(id, t.size, cx),
+            What::Ours(Tile::Brightness) => self.display_card(cx).unwrap_or_else(none),
+            What::Ours(Tile::Sound) => self.sound_card(cx),
+            What::Ours(Tile::AirPods) => crate::airpods::connected(cx).map_or_else(none, |p| self.airpods_card(&p, cx).id("cc-airpods")),
+            What::Ours(Tile::Media) => self.media_card(cx).unwrap_or_else(none),
+            What::Ours(tile) if t.size == Size::Medium => self.wider_module(*tile, cx),
+            What::Ours(tile) => self.small_module(*tile, cx),
+        };
+        if t.size != Size::Medium {
+            return d;
+        }
+        let (heights, name) = (self.heights.clone(), t.name.clone());
+        d.relative().child(gpui::canvas(move |b, _, _| { heights.borrow_mut().insert(name.clone(), f32::from(b.size.height) / crate::look::scale()); }, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
+    }
+
+    fn cards_room(&self) -> f32 {
+        (self.screen_height / crate::look::scale() * 0.8 - CC_PADDING * 2. - MARGIN - HEAD - 4. - GAP).max(200.)
+    }
+
+    /// Three connections share one module, as tall as two small ones.
+    fn shared_module(&self, all: &[Stands], three: [usize; 3], cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let lines: Vec<_> = three.iter().filter_map(|i| if let What::Ours(tile) = all[*i].what { Some(self.tile_line(tile, cx)) } else { None }).collect();
+        module().id("cc-connect").role(gpui::Role::Group).aria_label("Connectivity").h(px(LARGE_TILE)).justify_center().gap(px(LINE_GAP)).children(lines)
+    }
+
+    fn band(&self, band: &Band, all: &[Stands], cx: &mut Context<Self>) -> gpui::AnyElement {
+        let columns = match band {
+            Band::Wide(i) => return self.module_of(&all[*i], cx).into_any_element(),
+            Band::Columns(columns) => columns,
+        };
+        let most = high(&columns[0]).max(high(&columns[1]));
+        let beside_three = columns.iter().flatten().any(|c| matches!(c, Stood::Shared(_)));
+        let column = |cells: &[Stood], cx: &mut Context<Self>| {
+            // (One beside the connections with none under it is as tall as they are.)
+            let tall = beside_three && cells.len() == 1 && high(cells) < most;
+            // (Each in its own box: a module's padding would make a lone one wider than half.)
+            div().flex_1().min_w_0().flex().flex_col().gap(px(GAP)).children(cells.iter().map(|c| match c {
+                Stood::One(i) => div().w_full().flex().flex_col().when(tall, |d| d.h(px(LARGE_TILE))).child(self.module_of(&all[*i], cx).flex_1()).into_any_element(),
+                Stood::Shared(three) => self.shared_module(all, *three, cx).into_any_element(),
+            }).collect::<Vec<_>>())
+        };
+        div().flex().gap(px(GAP)).child(column(&columns[0], cx)).child(column(&columns[1], cx)).into_any_element()
+    }
+
+    fn standing(&self, cx: &App) -> Vec<Stands> {
+        standing(&self.now, self.playing.is_some(), crate::airpods::connected(cx).is_some(), &self.wanted)
     }
 
     fn main(&mut self, cx: &mut Context<Self>) -> gpui::Div {
-        let pods = crate::airpods::connected(cx);
-        let layout = layout(&self.now, self.playing.is_some(), pods.is_some(), &self.wanted);
-        // Three connections share one module, as tall as two small ones. Fewer would leave it half
-        // empty, so each has a small module of its own. A column with one stretches to the other's.
-        let column = |tiles: &[Tile], cx: &mut Context<Self>| {
-            let tiles: Vec<_> = tiles.iter().map(|t| self.small_module(*t, cx).flex_1()).collect();
-            div().flex_1().min_w_0().flex().flex_col().gap(px(GAP)).children(tiles)
-        };
-        let connect = (!layout.connect.is_empty()).then(|| {
-            if shares_one_module(&layout.connect) {
-                // (In its own box, so the module's padding isn't counted in its half.)
-                div().flex_1().min_w_0().flex().child(module().id("cc-connect").role(gpui::Role::Group).aria_label("Connectivity").flex_1().min_w_0().justify_center().gap(px(LINE_GAP)).children(layout.connect.iter().map(|t| self.tile_line(*t, cx)).collect::<Vec<_>>()))
-            } else {
-                column(&layout.connect, cx)
-            }
-        });
-        let top = match connect {
-            Some(connect) => div().flex().gap(px(GAP)).child(connect).child(column(&layout.quiet, cx)),
-            None => self.pair(&layout.quiet, cx),
-        };
-        let display = self.display_card(cx);
-        let sound = self.sound_card(cx);
-        let airpods = pods.filter(|_| layout.sound.contains(&Tile::AirPods)).map(|p| self.airpods_card(&p, cx));
-        let media = layout.sound.contains(&Tile::Media).then(|| self.media_card(cx)).flatten();
-        let more: Vec<gpui::Div> = layout.small_rows().iter().map(|row| self.pair(row, cx)).collect();
-        let cards = div().flex().flex_col().gap(px(GAP)).child(top).children(display).child(sound).children(airpods).children(media).children(more).child(surface::words_ground(to_settings(("Edit Controls", "menubar"), cx).child(keyboard_shortcuts(cx))));
+        let all = self.standing(cx);
+        self.follow_components(&all, cx);
+        let cards: Vec<_> = bands_of(&all).iter().map(|b| self.band(b, &all, cx)).collect();
+        let cards = div().flex().flex_col().gap(px(GAP)).children(cards).child(surface::words_ground(surface::foot().child(surface::foot_row("edit-controls", "Edit Controls", None, cx).on_click(cx.listener(|this, _, window, cx| this.begin_edit(window, cx)))).child(keyboard_shortcuts(cx))));
         // Tab scrolls the focused item into view.
-        let room = (self.screen_height / crate::look::scale() * 0.8 - CC_PADDING * 2. - MARGIN - HEAD - 4. - GAP).max(200.);
+        let room = self.cards_room();
         crate::look::set_scroller(self.main_scroll.clone());
         div().flex().flex_col().gap(px(GAP)).child(surface::words_ground(self.header(cx))).child(div().id("cc-cards").mr(px(-crate::look::shadow_room())).pr(px(crate::look::shadow_room())).pb(px(crate::look::shadow_room())).max_h(px(room)).overflow_y_scroll().track_scroll(&self.main_scroll).child(cards))
     }
@@ -2381,8 +2744,8 @@ impl Controls {
             .left_0()
             .size_full(),
         );
-        let shadow = crate::look::shadow_room();
-        div().flex().flex_col().mr(px(-shadow)).pr(px(shadow)).overflow_hidden().when_some(self.tall.filter(|_| moves), |d, tall| d.h(gpui::px(tall.now))).child(content)
+        let shadow = crate::look::shadow_room().max(CC_PADDING);
+        div().flex().flex_col().mr(px(-shadow)).pr(px(shadow)).ml(px(-CC_PADDING)).pl(px(CC_PADDING)).overflow_hidden().when_some(self.tall.filter(|_| moves), |d, tall| d.h(gpui::px(tall.now))).child(content)
     }
 
     fn toggle_sound(&mut self, cx: &mut Context<Self>) {
@@ -2587,29 +2950,8 @@ impl Controls {
                 .when(failed && !joining, |d| d.text_color(rgb(color::bad())).child(if self.wrong_password { "Incorrect Password" } else { "Couldn't Connect" }))
                 .when(n.locked, |d| d.child(glyph("lock", 12., color::muted())))
                 .child(crate::look::signal_bars(n.strength));
-            let known = self.now.known.contains(&n.name);
             let network = n.clone();
-            self.device_row(i, "wifi", n.name.clone(), n.on, right, move |this, window, cx| {
-                if this.joining.is_some() {
-                    return;
-                }
-                if network.on {
-                    if !demo() {
-                        std::thread::spawn(wifi::leave);
-                    }
-                    this.set_here(cx);
-                } else if network.locked && !known {
-                    this.asking = Some(network.name.clone());
-                    this.asking_enterprise = network.enterprise;
-                    this.failed = None;
-                    this.wrong_password = false;
-                    let handle = gpui::Focusable::focus_handle(if network.enterprise { this.identity.read(cx) } else { this.password.read(cx) }, cx);
-                    window.focus(&handle, cx);
-                    cx.notify();
-                } else {
-                    this.join(network.name.clone(), None, window, cx);
-                }
-            }, cx)
+            self.device_row(i, "wifi", n.name.clone(), n.on, right, move |this, window, cx| this.press_network(network.clone(), window, cx), cx)
         }).collect()
     }
 
@@ -2697,6 +3039,7 @@ impl Controls {
         let now = self.now.clone();
         let sound_icon = self.sound_icon(cx);
         let rows = self.output_rows(now.outputs, cx);
+        let inputs = self.input_rows(600, cx);
         div()
             .flex()
             .flex_col()
@@ -2705,6 +3048,7 @@ impl Controls {
             .child(self.slider(Slider::Sound, "Sound".into(), sound_icon, Some(Self::toggle_sound), cx))
             .child(surface::section("Output").pt(px(4.)))
             .child(self.list_of(rows, "No Output Devices", 56.))
+            .when(!inputs.is_empty(), |d| d.child(surface::section("Microphone").pt(px(4.))).child(div().flex().flex_col().gap(px(2.)).children(inputs)))
             .children(self.airpods_part(cx))
             .child(to_settings(("Sound Settings", "sound"), cx))
     }
@@ -2989,36 +3333,16 @@ impl Controls {
 impl Controls {
     /// Pressing the active one again turns focus off.
     fn focus_rows(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        use crate::focus::{Choice, Kind};
-        let focus = cx.global::<crate::notifications::Shared>().0.read(cx).focus.filter(|f| !f.hours);
+        let focus = cx.global::<crate::notifications::Shared>().0.read(cx).focus;
         let clock = cx.global::<crate::settings::Now>().0.read(cx).bar.clock.clone();
-        let now = crate::focus::seconds_now();
-        // Timed choices match within two minutes of the stored value.
-        let near = |a: i64, choice: Choice| crate::focus::until_of(choice, now).is_some_and(|b| (a - b).abs() < 120);
-        let ticked = focus.map(|f| match (f.kind, f.until) {
-            (Kind::Sleep, _) => Choice::Sleep,
-            (_, None) => Choice::On,
-            (_, Some(at)) if near(at, Choice::Evening) => Choice::Evening,
-            (_, Some(at)) if near(at, Choice::Tomorrow) => Choice::Tomorrow,
-            _ => Choice::Hour,
-        });
-        let mut choices = vec![(Choice::On, "Do Not Disturb"), (Choice::Hour, "For 1 hour")];
-        if crate::focus::evening_ahead(now) || ticked == Some(Choice::Evening) {
-            choices.push((Choice::Evening, "Until this evening"));
-        }
-        choices.extend([(Choice::Tomorrow, "Until tomorrow morning"), (Choice::Sleep, "Sleep")]);
-        choices.into_iter().enumerate().map(|(i, (choice, label))| {
-            let on = ticked == Some(choice);
-            let ends = if on { focus.and_then(|f| f.until) } else { crate::focus::until_of(choice, now) };
-            let said = match ends {
-                Some(at) => format!("Until {}", crate::focus::time_of(at, &clock)),
-                None => "Until turned off".to_string(),
-            };
-            let right = div().child(said).when(on, |d| d.child(glyph("check", 14., color::text())));
-            self.row(100 + i, label.to_string(), on, right, move |this, _, cx| {
+        crate::focus::offered(focus, crate::focus::seconds_now(), &clock).into_iter().enumerate().map(|(i, o)| {
+            let (choice, on) = (o.choice, o.on);
+            let right = div().child(o.until).when(on, |d| d.child(glyph("check", 14., color::text())));
+            let row = self.row(100 + i, o.name.to_string(), on, right, move |this, _, cx| {
                 crate::focus::set((!on).then_some(choice), cx);
                 this.set_here(cx);
-            }, cx).into_any_element()
+            }, cx);
+            div().relative().child(row).child(crate::look::placed(choice.place())).into_any_element()
         }).collect()
     }
 
@@ -3271,15 +3595,20 @@ impl Controls {
         let top = self.top("Microphone", None, true, cx);
         let icon = if self.now.mic.muted { "mic-off" } else { "mic" };
         let level = wide_module("cc-input-level", "Input Level").child(title_row("Input Level", None)).child(self.slider(Slider::Mic, "Input Level".into(), icon, Some(Self::toggle_mic), cx));
-        let rows: Vec<gpui::AnyElement> = self.now.inputs.clone().into_iter().enumerate().map(|(i, d)| {
+        let rows = self.input_rows(0, cx);
+        let body = self.body_of(rows, "No Microphones", ("Sound Settings", "sound"), cx);
+        div().flex().flex_col().gap(px(8.)).child(top).child(level).child(body)
+    }
+
+    /// `first`: the rows' ids, where another list is beside it.
+    fn input_rows(&mut self, first: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        self.now.inputs.clone().into_iter().enumerate().map(|(i, d)| {
             let id = d.id.clone();
-            self.device_row(i, "mic", d.name.clone(), d.on, div(), move |this, _, cx| {
+            self.device_row(first + i, "mic", d.name.clone(), d.on, div(), move |this, _, cx| {
                 go("wpctl", &["set-default", &id]);
                 this.set_here(cx);
             }, cx)
-        }).collect();
-        let body = self.body_of(rows, "No Microphones", ("Sound Settings", "sound"), cx);
-        div().flex().flex_col().gap(px(8.)).child(top).child(level).child(body)
+        }).collect()
     }
 
     fn toggle_mic(&mut self, cx: &mut Context<Self>) {
@@ -3415,12 +3744,32 @@ impl Render for Controls {
         if self.step_all(cx) {
             window.request_animation_frame();
         }
+        if let Some(panel) = self.menu.panel().filter(|_| self.asking.is_none()) && let Some(drawn) = crate::component_screen::panel_by(panel, cx) {
+            if self.grown.leaving() {
+                window.remove_window();
+            }
+            self.tell(cx);
+            // (After the password, the focus is on a field that isn't drawn.)
+            if std::mem::take(&mut self.asked) {
+                window.focus(&self.focus, cx);
+            }
+            return div()
+                .size_full()
+                .relative()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(Self::key))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
+                .child(drawn.placed(false, cx))
+                .into_any_element();
+        }
+        self.asked = self.asking.is_some();
         let body = match (self.menu, self.view) {
             (Menu::Network, _) => self.network_menu(cx),
             (Menu::Sound, _) => self.sound_menu(cx),
             (Menu::Focus, _) => self.focus_body(false, cx),
             (Menu::Battery, _) => self.battery_menu(cx),
             (_, View::Focus) => self.focus_body(true, cx),
+            (_, View::Main) if self.edit.is_some() => self.editor(window, cx),
             (_, View::Main) => self.main(cx),
             (_, View::Wifi) => self.wifi(cx),
             (_, View::Network) => {
@@ -3442,6 +3791,11 @@ impl Render for Controls {
             (_, View::Timer) => self.timer_view(cx),
             (_, View::Access) => self.access_view(cx),
             (_, View::Windows) => self.windows_view(cx),
+            (_, View::Component) => {
+                let name = self.behind.as_ref().map(|v| v.read(cx).component.name.clone()).unwrap_or_default();
+                let top = self.top(&name, None, true, cx);
+                div().flex().flex_col().gap(px(8.)).child(top).children(self.behind.clone())
+            }
             (_, View::Leave) => {
                 let top = self.top("Power", None, true, cx);
                 let name = self.who.0.clone();
@@ -3473,14 +3827,16 @@ impl Render for Controls {
             .text_size(px(text::BODY))
             .text_color(rgb(color::text()))
             .font_family(crate::look::font()).font_features(crate::look::figures())
-            .child(panel)
+            .children(self.edit.is_some().then(|| self.gallery(cx)))
+            .child(self.beside(panel, cx))
+            .children(self.in_hand(cx))
+            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Device, Esc, GLYPH_ROOM, Layout, MARGIN, MENU_WIDTH, Menu, Now, TRACK, Tile, View, Wanted, devices, drawn, escape, kelvin_at, layout, rows_of, tile_of, vpns_in, warmth_along, windows_said};
-    use crate::control_modules::{ALL, Module};
+    use super::{Device, Esc, GLYPH_ROOM, MARGIN, MENU_WIDTH, Menu, Now, Size, Stands, TRACK, Tile, View, Wanted, What, devices, drawn, escape, kelvin_at, standing, tile_of, vpns_in, warmth_along, windows_said};
     use crate::screen_light::{Level, Output, Way};
 
     #[test]
@@ -3522,89 +3878,74 @@ mod tests {
     }
 
     fn as_they_start() -> Wanted {
-        Wanted { modules: ALL.into_iter().filter(|m| m.on_at_first()).collect(), timers: true }
+        Wanted { tiles: crate::control_tiles::start(), components: Vec::new(), timers: true }
+    }
+
+    fn words(now: &Now, playing: bool, pods: bool, wanted: &Wanted) -> String {
+        standing(now, playing, pods, wanted).iter().map(Stands::word).collect::<Vec<_>>().join(" ")
+    }
+
+    fn listed(said: serde_json::Value) -> Wanted {
+        Wanted { tiles: crate::control_tiles::read(&said), components: vec![("desk-lamp".into(), Size::Small), ("habits".into(), Size::Large)], timers: true }
     }
 
     #[test]
     fn a_laptop_has_it_all() {
-        assert_eq!(
-            layout(&laptop(), true, false, &Wanted::default()),
-            Layout {
-                connect: vec![Tile::Wifi, Tile::Bluetooth],
-                quiet: vec![Tile::Focus, Tile::Microphone],
-                screen: vec![Tile::Brightness],
-                sound: vec![Tile::Sound, Tile::Media],
-                looks: vec![Tile::Dark, Tile::Night],
-                more: vec![],
-            }
-        );
+        assert_eq!(words(&laptop(), true, true, &as_they_start()), "wifi bluetooth focus mic brightness sound airpods media dark night awake capture timer");
+        let namios = Now { windows: Some("tiling"), receiving: Some(Default::default()), limit: Some(100), ..laptop() };
+        assert_eq!(words(&namios, false, false, &as_they_start()), "wifi bluetooth receiving focus mic brightness sound dark night windows awake power capture timer");
+        // A monitor it dims over its cable has brightness.
+        assert_eq!(words(&mini_pc(), false, false, &as_they_start()), "network focus brightness sound dark night awake power capture timer");
     }
 
     #[test]
     fn what_the_computer_hasnt_got_isnt_there() {
-        let desktop = Now { cable: Some(("enp3s0".into(), true)), wired: Some("Wired connection 1".into()), outputs: vec![device("Speakers", true)], ..Now::default() };
-        let l = layout(&desktop, false, false, &Wanted::default());
-        assert_eq!(l.connect, vec![Tile::Network]);
-        assert_eq!(l.quiet, vec![Tile::Focus]);
-        assert!(l.screen.is_empty());
-        assert_eq!(l.looks, vec![Tile::Dark, Tile::Night]);
-        assert_eq!(l.sound, vec![Tile::Sound]);
-        let bare = Now::default();
-        assert!(layout(&bare, false, false, &Wanted::default()).connect.is_empty());
-        let off = Now { networking_off: true, ..Now::default() };
-        assert_eq!(layout(&off, false, false, &Wanted::default()).connect, vec![Tile::Network]);
-        let both = Now { wifi_there: true, cable: Some(("enp3s0".into(), true)), ..Now::default() };
-        assert_eq!(layout(&both, false, false, &Wanted::default()).connect, vec![Tile::Wifi]);
+        let has = |now: Now, word: &str| words(&now, false, false, &listed(serde_json::json!(["wifi", "power", "screens", "vpn", "rotation", "keyboard", "windows"]))).split(' ').any(|w| w == word);
+        assert!(!has(Now::default(), "network") && !has(Now::default(), "wifi"));
+        assert!(has(Now { networking_off: true, ..Now::default() }, "network"));
+        assert!(has(Now { wifi_there: true, cable: Some(("enp3s0".into(), true)), ..Now::default() }, "wifi"));
+        assert!(!has(Now::default(), "power"));
+        assert!(has(Now { modes: vec!["balanced".into()], ..Now::default() }, "power") && has(Now { limit: Some(100), ..Now::default() }, "power"));
+        assert!(!has(laptop(), "screens"));
+        assert!(has(Now { screens: vec![screen("eDP-1"), Output { on: false, ..screen("HDMI-A-1") }], ..laptop() }, "screens"));
+        assert!(!has(laptop(), "vpn") && has(Now { vpns: vec![device("Work", false)], ..laptop() }, "vpn"));
+        assert!(!has(laptop(), "rotation") && has(Now { turns: Some(false), ..laptop() }, "rotation"));
+        assert!(!has(laptop(), "keyboard") && has(Now { keyboard: Some(false), ..laptop() }, "keyboard"));
+        assert!(!has(laptop(), "windows") && has(Now { windows: Some("tiling"), ..laptop() }, "windows"));
+        assert!(!words(&laptop(), false, false, &Wanted { timers: false, ..as_they_start() }).contains("timer"));
     }
 
     #[test]
-    fn how_windows_go_beside_dark_and_night_on_namios() {
-        let namios = Now { windows: Some("tiling"), ..laptop() };
-        let l = layout(&namios, false, false, &Wanted::default());
-        assert_eq!(l.looks, vec![Tile::Dark, Tile::Night, Tile::Windows]);
-        let words: Vec<_> = l.tiles().iter().map(|t| t.word()).collect();
-        assert_eq!(words, ["wifi", "bluetooth", "focus", "mic", "brightness", "sound", "dark", "night", "windows"]);
-        assert!(!layout(&laptop(), false, false, &Wanted::default()).looks.contains(&Tile::Windows));
-        assert_eq!(Tile::Windows.detail(&namios), Some(View::Windows));
-        assert_eq!(tile_of(View::Windows), Some(Tile::Windows));
-        let said: Vec<_> = crate::look::WINDOWS_MODES.iter().map(|(m, _, _)| windows_said(m)).collect();
-        assert_eq!(said, ["Place windows side by side in a row", "Split the screen for each new window", "Place windows freely, overlapping"]);
+    fn a_list_is_what_stands_there() {
+        let all = listed(serde_json::json!(["sound", "desk-lamp", { "wifi": "medium" }, "gone", { "habits": "medium" }, "dark"]));
+        let got = standing(&laptop(), false, false, &all);
+        assert_eq!(got.iter().map(|t| (t.name.as_str(), t.size)).collect::<Vec<_>>(), [("sound", Size::Medium), ("desk-lamp", Size::Small), ("wifi", Size::Medium), ("habits", Size::Medium), ("dark", Size::Small)]);
+        assert_eq!(got[1].what, What::Component("desk-lamp".into()));
+        // No line names them: they stand where `components` does, in the size they start with.
+        let got = standing(&laptop(), false, false, &listed(serde_json::json!(["dark", "components"])));
+        assert_eq!(got.iter().map(|t| (t.name.as_str(), t.size)).collect::<Vec<_>>(), [("dark", Size::Small), ("desk-lamp", Size::Small), ("habits", Size::Large)]);
+        assert!(standing(&laptop(), true, true, &listed(serde_json::json!([]))).is_empty());
     }
 
     #[test]
-    fn the_small_modules_flow_on_two_to_a_row() {
-        let namios = Now { windows: Some("scrolling"), ..mini_pc() };
-        let l = layout(&namios, false, false, &as_they_start());
-        use Tile::*;
-        assert_eq!(l.small_rows(), vec![vec![Dark, Night], vec![Windows, KeepAwake], vec![Power, Capture], vec![Timer]]);
-    }
-
-    #[test]
-    fn the_rotation_is_there_in_tablet_mode() {
-        let wanted = Wanted { modules: vec![Module::Rotation], timers: false };
-        assert_eq!(layout(&laptop(), false, false, &wanted).more, vec![]);
-        assert_eq!(layout(&Now { turns: Some(false), ..laptop() }, false, false, &wanted).more, vec![Tile::Rotation]);
-    }
-
-    #[test]
-    fn the_keyboard_is_there_with_a_touchscreen() {
-        let wanted = Wanted { modules: vec![Module::Keyboard], timers: false };
-        assert_eq!(layout(&laptop(), false, false, &wanted).more, vec![]);
-        assert_eq!(layout(&Now { keyboard: Some(false), ..laptop() }, false, false, &wanted).more, vec![Tile::Keyboard]);
-    }
-
-    #[test]
-    fn two_connections_have_a_module_each() {
-        let shares = |now: &Now| super::shares_one_module(&layout(now, false, false, &Wanted::default()).connect);
-        assert!(!shares(&laptop()));
-        assert!(shares(&Now { receiving: Some(Default::default()), ..laptop() }));
+    fn three_connections_share_one() {
+        use crate::control_tiles::{Band, Cell};
+        let of = |now: &Now| super::bands_of(&standing(now, false, false, &as_they_start())).into_iter().next();
+        let three = Now { receiving: Some(Default::default()), ..laptop() };
+        assert_eq!(of(&three), Some(Band::Columns([vec![Cell::Shared([0, 1, 2])], vec![Cell::One(3), Cell::One(4)]])));
+        assert_eq!(of(&laptop()), Some(Band::Columns([vec![Cell::One(0), Cell::One(2)], vec![Cell::One(1), Cell::One(3)]])));
     }
 
     #[test]
     fn the_grid_is_one_grid() {
         use super::{EDGE, GAP, INSET, LINE, LINE_GAP, SMALL_TILE};
         assert_eq!(2. * SMALL_TILE + GAP, 3. * LINE + 2. * LINE_GAP + 2. * (INSET + EDGE));
+        // `nami check` has the same.
+        let checked: Vec<(&str, Vec<&str>)> = crate::control_words::TILES.iter().map(|(n, s)| (*n, s.to_vec())).collect();
+        assert_eq!(crate::control_tiles::OURS.iter().map(|o| (o.word, o.sizes.iter().map(|s| s.word()).collect::<Vec<_>>())).collect::<Vec<_>>(), checked);
+        assert!(crate::control_tiles::OURS.iter().all(|o| gpui::AssetSource::load(&crate::icons::Assets, &format!("icons/{}.svg", o.icon)).is_ok_and(|i| i.is_some())));
         assert!(SMALL_TILE >= LINE + 2. * (INSET + EDGE));
+        assert_eq!(crate::component_view::tile::HIGH, [SMALL_TILE, super::LARGE_TILE]);
     }
 
     #[test]
@@ -3624,68 +3965,13 @@ mod tests {
     }
 
     #[test]
-    fn a_monitor_it_dims_over_its_cable_has_brightness() {
-        let l = layout(&mini_pc(), false, false, &as_they_start());
-        assert_eq!(l.screen, vec![Tile::Brightness]);
-        assert_eq!(l.more, vec![Tile::KeepAwake, Tile::Power, Tile::Capture, Tile::Timer]);
-    }
-
-    #[test]
-    fn whats_picked_shows_only_where_it_makes_sense() {
-        let everything = Wanted { modules: ALL.to_vec(), timers: true };
-        let mut now = Now::default();
-        assert!(!layout(&now, false, false, &everything).more.contains(&Tile::Power));
-        now.modes = vec!["balanced".into()];
-        assert!(layout(&now, false, false, &everything).more.contains(&Tile::Power));
-        now.modes.clear();
-        now.limit = Some(100);
-        assert!(layout(&now, false, false, &everything).more.contains(&Tile::Power));
-        now.screens = vec![screen("eDP-1")];
-        assert!(!layout(&now, false, false, &everything).more.contains(&Tile::Screens));
-        now.screens.push(Output { on: false, ..screen("HDMI-A-1") });
-        assert!(layout(&now, false, false, &everything).more.contains(&Tile::Screens));
-        assert!(!layout(&now, false, false, &everything).more.contains(&Tile::Vpn));
-        now.vpns = vec![device("Work", false)];
-        assert!(layout(&now, false, false, &everything).more.contains(&Tile::Vpn));
-        assert!(!layout(&now, false, false, &Wanted { timers: false, ..everything.clone() }).more.contains(&Tile::Timer));
-        let picked = Wanted { modules: vec![Module::Accessibility, Module::KeepAwake], timers: true };
-        assert_eq!(layout(&now, false, false, &picked).more, vec![Tile::Accessibility, Tile::KeepAwake]);
-    }
-
-    #[test]
-    fn airpods_under_the_sound_while_connected() {
-        let everything = Wanted { modules: ALL.to_vec(), timers: true };
-        let l = layout(&laptop(), true, true, &everything);
-        assert_eq!(l.sound, vec![Tile::Sound, Tile::AirPods, Tile::Media]);
-        assert!(!l.more.contains(&Tile::AirPods));
-        assert_eq!(layout(&laptop(), false, false, &everything).sound, vec![Tile::Sound]);
-        let off = Wanted { modules: ALL.into_iter().filter(|m| *m != Module::AirPods).collect(), timers: true };
-        assert_eq!(layout(&laptop(), false, true, &off).sound, vec![Tile::Sound]);
+    fn airpods_have_a_view() {
         assert_eq!(Tile::AirPods.detail(&laptop()), Some(View::AirPods));
         assert_eq!(tile_of(View::AirPods), Some(Tile::AirPods));
         assert_eq!(escape(Menu::All, View::AirPods, false), Esc::Back);
-        let words: Vec<_> = layout(&laptop(), true, true, &Wanted { modules: vec![Module::AirPods], timers: false }).tiles().iter().map(|t| t.word()).collect();
-        let at = words.iter().position(|w| *w == "sound").unwrap();
-        assert_eq!(words[at..at + 3], ["sound", "airpods", "media"]);
-    }
-
-    #[test]
-    fn small_modules_two_to_a_row() {
-        use Tile::*;
-        assert_eq!(rows_of(&[KeepAwake, Power, Capture, Timer]), vec![vec![KeepAwake, Power], vec![Capture, Timer]]);
-        assert_eq!(rows_of(&[KeepAwake, Capture, Power, Vpn, Timer]), vec![vec![KeepAwake, Capture], vec![Power, Vpn], vec![Timer]]);
-        assert_eq!(rows_of(&[Capture]), vec![vec![Capture]]);
-        assert_eq!(rows_of(&[]), Vec::<Vec<Tile>>::new());
-        let all = [KeepAwake, Power, Capture, Screens, Vpn, Timer, Accessibility];
-        let rows = rows_of(&all);
-        assert!(rows.iter().all(|r| (1..=2).contains(&r.len())));
-        assert_eq!(rows.concat(), all);
-    }
-
-    #[test]
-    fn the_keyboard_goes_through_it_as_its_read() {
-        let words: Vec<_> = layout(&laptop(), true, false, &Wanted { modules: vec![Module::KeepAwake, Module::Capture, Module::Power], timers: false }).tiles().iter().map(|t| t.word()).collect();
-        assert_eq!(words, ["wifi", "bluetooth", "focus", "mic", "brightness", "sound", "media", "dark", "night", "awake", "capture"]);
+        assert_eq!(Tile::Windows.detail(&laptop()), Some(View::Windows));
+        let said: Vec<_> = crate::look::WINDOWS_MODES.iter().map(|(m, _, _)| windows_said(m)).collect();
+        assert_eq!(said, ["Place windows side by side in a row", "Split the screen for each new window", "Place windows freely, overlapping"]);
     }
 
     #[test]
@@ -3723,6 +4009,22 @@ mod tests {
         for menu in [Menu::Network, Menu::Sound, Menu::Focus, Menu::Battery] {
             assert_eq!(escape(menu, View::Main, false), Esc::Close);
         }
+    }
+
+    #[test]
+    fn a_components_networks_and_devices() {
+        use super::{Joining, devices_told, modes_told, networks_told, output_glyph};
+        let all = [Device { strength: 88, locked: true, ..device("Home", true) }, device("Studio", false), device("Library", false)];
+        let told = networks_told(&all, &Joining { now: Some("Studio"), failed: Some("Library"), password: true });
+        assert_eq!((told[0]["connected"].as_bool(), told[0]["secured"].as_bool(), told[0]["strength"].as_u64()), (Some(true), Some(true), Some(88)));
+        assert_eq!((told[1]["joining"].as_bool(), told[1]["trouble"].as_str(), told[2]["trouble"].as_str()), (Some(true), None, Some("Incorrect Password")));
+        // Each symbol is one a component can draw.
+        for name in ["WH-1000XM5 Headphones", "Built-in Speakers", "Studio Display"] {
+            let told = devices_told(&[device(name, false)], output_glyph);
+            assert!(crate::component_tree::ICONS.contains(&told[0]["symbol"].as_str().unwrap()), "{name}");
+        }
+        let modes = modes_told(&["power-saver".into(), "balanced".into()], "balanced");
+        assert_eq!((modes[0]["name"].as_str(), modes[1]["selected"].as_bool()), (Some("Low Power"), Some(true)));
     }
 
     #[test]

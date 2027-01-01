@@ -88,7 +88,7 @@ pub fn toggle(view: Option<View>, cx: &mut App) {
     let outside = surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_all("keys", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_all(window, cx);
         let search = cx.new(|cx| {
             let mut field = TextInput::new(cx, "Search Shortcuts", "", false);
             field.small = true;
@@ -111,6 +111,15 @@ pub fn toggle(view: Option<View>, cx: &mut App) {
                 });
             })
             .detach();
+            crate::component_desktop::panel("shortcuts", true);
+            cx.on_release(|_, _| {
+                crate::component_desktop::panel("shortcuts", false);
+                crate::component_desktop::set("shortcuts.all", "[]".into());
+                crate::component_desktop::set("shortcuts.typed", String::new());
+            })
+            .detach();
+            // (A component draws the list: its keys are the list's.)
+            let view = if crate::component_screen::panel_by("shortcuts", cx).is_some() { Some(View::List) } else { view };
             Keys { view: view.unwrap_or_else(View::last), row: 0, pressed: None, scroll: ScrollHandle::new(), focus: cx.focus_handle(), search, entries: None, mac: false, keys: drawn(), picked: Mods::NONE, hover: None, chosen: None, line_hover: None, asked: None, closing: false }
         })
     });
@@ -136,7 +145,36 @@ fn mark(in_apps: bool, size: f32) -> gpui::Div {
     if in_apps { dot.border_1().border_color(rgb(color::muted())) } else { dot.bg(rgb(color::muted())) }
 }
 
+/// Each key of a combination as niri's binds and the list say it: "Super+Shift+4", "Ctrl++".
+fn keys_of(combo: &str) -> Vec<&str> {
+    match combo.strip_suffix("++") {
+        Some(before) => before.split('+').chain(["+"]).collect(),
+        None if combo == "+" => vec!["+"],
+        None => combo.split('+').collect(),
+    }
+}
+
+/// `shortcuts.all`: the ids are their place in the list as it's shown now.
+fn told_of(rows: &[board::Row], selected: usize) -> serde_json::Value {
+    rows.iter().enumerate().map(|(i, r)| serde_json::json!({ "id": i.to_string(), "name": r.long, "group": r.kind.name(), "keys": r.combos.first().map(|c| keys_of(c)).unwrap_or_default(), "combo": r.combos.first(), "selected": i == selected })).collect()
+}
+
+/// A component's press on one of them. Those of apps are only pressed in the app.
+pub fn told(id: &str, cx: &mut App) {
+    let Some(open) = cx.default_global::<Open>().0 else { return };
+    let _ = open.update(cx, |this, window, cx| {
+        if let Some(run) = id.parse::<usize>().ok().and_then(|i| this.rows(cx).get(i).and_then(|r| r.run.clone())) {
+            this.run(run, window, cx);
+        }
+    });
+}
+
 impl Keys {
+    fn tell(&self, cx: &App) {
+        crate::component_desktop::set("shortcuts.typed", self.query(cx));
+        crate::component_desktop::set("shortcuts.all", told_of(&self.rows(cx), self.row).to_string());
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
             return;
@@ -753,6 +791,24 @@ impl Keys {
 
 impl Render for Keys {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(drawn) = crate::component_screen::panel_by("shortcuts", cx) {
+            if self.closing {
+                window.remove_window();
+                return div().into_any_element();
+            }
+            self.view = View::List;
+            self.tell(cx);
+            return div()
+                .size_full()
+                .relative()
+                .bg(rgba(surface::DIM))
+                .track_focus(&self.focus)
+                .capture_key_down(cx.listener(Self::key))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
+                .child(div().absolute().top_0().left_0().w(px(300.)).h(px(30.)).opacity(0.).child(self.search.clone()))
+                .child(drawn.placed(true, cx))
+                .into_any_element();
+        }
         let panel = match self.view {
             View::Keyboard => self.board(window, cx),
             View::List => self.list(window, cx),
@@ -792,6 +848,13 @@ mod tests {
         assert_eq!(View::said("list\n"), View::List);
         assert_eq!(View::said("keyboard\n"), View::Keyboard);
         assert_eq!(View::said(""), View::Keyboard);
+    }
+
+    #[test]
+    fn a_shortcut_as_a_component_has_it() {
+        assert_eq!((keys_of("Super+Shift+4"), keys_of("Ctrl++"), keys_of("F11")), (vec!["Super", "Shift", "4"], vec!["Ctrl", "+"], vec!["F11"]));
+        let rows = [board::Row { kind: Kind::Windows, long: "Close the window".into(), combos: vec!["Super+Q".into(), "Alt+F4".into()], run: None }];
+        assert_eq!(told_of(&rows, 0)[0], serde_json::json!({ "id": "0", "name": "Close the window", "group": "Windows", "keys": ["Super", "Q"], "combo": "Super+Q", "selected": true }));
     }
 
     #[test]

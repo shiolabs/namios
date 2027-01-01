@@ -63,15 +63,6 @@ pub struct Status {
     pub secure_boot: SecureBoot,
     pub location: Option<bool>,
     pub fingerprints: super::fingerprints::Reader,
-    pub agents: Agents,
-}
-
-/// What agents may do beyond their rules, both off until the person turns them on.
-#[derive(Default, Clone, serde::Deserialize)]
-pub struct Agents {
-    pub requests: bool,
-    #[serde(rename = "dangerously-skip-permissions")]
-    pub skip: bool,
 }
 
 #[derive(Default, Clone)]
@@ -331,7 +322,7 @@ fn asked_of(table: &str, id: &str) -> Vec<Asked> {
 
 /// Runs several programs: call it off the UI thread.
 pub fn read() -> Status {
-    let mut status = Status { agents: crate::nami::json(&["agents", "show", "--json"]).unwrap_or_default(), ..Status::default() };
+    let mut status = Status::default();
     // fprintd may need D-Bus activation.
     let fingerprints = std::thread::spawn(super::fingerprints::read);
     let unit = run("systemctl", &["show", "-p", "LoadState", "-p", "ActiveState", "firewall.service"]);
@@ -847,38 +838,7 @@ pub fn render(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
         .child(updates_card(g, cx))
         .child(weather_card(g, cx))
         .child(safety_card(g, cx))
-        .child(agents_card(g, cx))
         .child(developer_card(g, cx))
-}
-
-fn agents_card(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
-    let now = g.os.settings.live.privacy.agents.clone();
-    // (The computer's rules: an administrator's to change.)
-    let admin = g.admin();
-    let toggle = |id: &'static str, name: &str, on: bool, what: &'static str, cx: &mut Context<Shell>| {
-        super::preferences::said_switch(switch(id.into(), on), name, on).stop(cx).on_click(cx.listener(move |_, _, _, cx| set_agents(what, !on, cx))).into_any_element()
-    };
-    let mut rows = vec![row("Requests", "Agents can ask to change this computer. You approve each change.", toggle("privacy-requests", "Requests", now.requests, "requests", cx), !admin)];
-    if admin {
-        rows.push(row("Dangerously skip permissions", "Agents change this computer without asking and without your password. Any program you run can then do the same.", toggle("privacy-skip", "Dangerously skip permissions", now.skip, "dangerously-skip-permissions", cx), true));
-    }
-    card("AI Agents", rows)
-}
-
-/// `nami agents <what> on|off`; the second of them asks for the password itself.
-fn set_agents(what: &'static str, on: bool, cx: &mut Context<Shell>) {
-    cx.spawn(async move |this, cx| {
-        let (done, status) = cx.background_executor().spawn(async move { (crate::nami::set_agents(what, on), read()) }).await;
-        let _ = this.update(cx, |g, cx| {
-            if let Err(e) = done {
-                g.problem = Some(crate::Problem::of("Couldn't change what agents can do.", &e));
-            }
-            g.os.settings.live.privacy = status;
-            super::requests::look(cx);
-            cx.notify();
-        });
-    })
-    .detach();
 }
 
 /// Shows the files behind Settings, plus Terminal and Components, in the sidebar.

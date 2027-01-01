@@ -408,6 +408,11 @@ pub fn shown() -> bool {
     SHOWN.load(Ordering::Relaxed)
 }
 
+/// How high it is on a screen this wide.
+pub fn high(wide: Pixels) -> Pixels {
+    px(Keyboard::heights(f32::from(wide) / crate::look::scale()).1)
+}
+
 /// In tablet mode it comes with a text field and goes with it.
 #[derive(Default)]
 struct Follows {
@@ -485,6 +490,7 @@ pub fn hide(cx: &mut App) {
             // (Control Center says whether it's shown.)
             cx.refresh_windows();
         });
+        surface::keyboard_changed(cx);
     }
 }
 
@@ -495,9 +501,9 @@ pub fn show(cx: &mut App) {
     cx.default_global::<Follows>().brought = false;
     let Some(display) = surface::display_in_use(cx) else { return };
     let screen = display.bounds();
-    let high = Keyboard::heights(f32::from(screen.size.width) / crate::look::scale()).1;
+    let high = high(screen.size.width);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(screen.size.width, px(high))))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(screen.origin, size(screen.size.width, high)))),
         titlebar: None,
         focus: false,
         show: true,
@@ -509,7 +515,7 @@ pub fn show(cx: &mut App) {
             namespace: "nami-desktop:keyboard".into(),
             layer: Layer::Overlay,
             anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-            exclusive_zone: Some(px(high)),
+            exclusive_zone: Some(high),
             keyboard_interactivity: KeyboardInteractivity::None,
             ..Default::default()
         }),
@@ -523,6 +529,7 @@ pub fn show(cx: &mut App) {
     let opened = surface::said("the on-screen keyboard", opened).ok();
     SHOWN.store(opened.is_some(), Ordering::Relaxed);
     cx.set_global(Open(opened));
+    surface::keyboard_changed(cx);
 }
 
 #[cfg(test)]

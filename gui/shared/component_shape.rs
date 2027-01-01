@@ -371,7 +371,7 @@ impl ComponentView {
                 let size = s.number("size").unwrap_or(text::BODY) * k;
                 let d = div().text_size(px(size)).line_height(relative(1.25)).text_color(color_of(s.word("color")).unwrap_or_else(|| rgb(color::text())));
                 let d = d.font_weight(match s.word("weight") { "light" => FontWeight::LIGHT, "medium" => FontWeight::MEDIUM, "semibold" => FontWeight::SEMIBOLD, "bold" => FontWeight::BOLD, _ => FontWeight::NORMAL });
-                let d = d.font_family(if s.word("font") == "mono" { "Geist Mono".to_string() } else if size >= text::HEADLINE * k { crate::designs::now().headings } else { crate::designs::now().font }).when_some(s.number("opacity"), |d, o| d.opacity(o)).flex_none().when_some(s.number("max-width"), |d, w| d.max_w(px(w)).truncate());
+                let d = d.font_family(if is_emoji(&s.text) { "Noto Color Emoji".to_string() } else if s.word("font") == "mono" { "Geist Mono".to_string() } else if size >= text::HEADLINE * k { crate::designs::now().headings } else { crate::designs::now().font }).when_some(s.number("opacity"), |d, o| d.opacity(o)).flex_none().when_some(s.number("max-width"), |d, w| d.max_w(px(w)).truncate());
                 // (One word is never broken, however wide a design's letters are; nor is a time.)
                 let d = d.when(one_piece(&s.text), |d| d.whitespace_nowrap());
                 match s.word("align") { "center" => d.text_center(), "end" => d.text_right(), _ => d }.child(s.text.clone()).into_any_element()
@@ -477,6 +477,12 @@ impl ComponentView {
     }
 }
 
+/// Emoji and nothing else: drawn in colour, also those the letters' font has in black.
+fn is_emoji(said: &str) -> bool {
+    let color = |c: char| matches!(c as u32, 0x1F000..=0x1FAFF | 0xFE0F | 0x231A..=0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x25FD..=0x25FE | 0x2614..=0x2615 | 0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1 | 0x26AA..=0x26AB | 0x26BD..=0x26BE | 0x26C4..=0x26C5 | 0x26CE | 0x26D4 | 0x26EA | 0x26F2..=0x26F3 | 0x26F5 | 0x26FA | 0x26FD | 0x2705 | 0x270A..=0x270B | 0x2728 | 0x274C | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797 | 0x27B0 | 0x27BF | 0x2B1B..=0x2B1C | 0x2B50 | 0x2B55);
+    said.chars().any(color) && said.chars().all(|c| color(c) || matches!(c as u32, 0x200D | 0x20E3 | 0x2190..=0x2BFF | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0xE0020..=0xE007F | 0xA9 | 0xAE) || (said.contains('\u{20E3}') && (c.is_ascii_digit() || c == '#' || c == '*')))
+}
+
 /// A word, or a time with 12 hours ("8:06 PM").
 fn one_piece(text: &str) -> bool {
     !text.strip_suffix(" AM").or(text.strip_suffix(" PM")).unwrap_or(text).contains(char::is_whitespace)
@@ -485,6 +491,12 @@ fn one_piece(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Motion, around, one_piece, through};
+
+    #[test]
+    fn an_emoji_alone_is_in_colour() {
+        assert!(["\u{1F600}", "\u{2764}\u{FE0F}", "\u{1F469}\u{200D}\u{1F4BB}", "3\u{FE0F}\u{20E3}", "\u{2B50}", "\u{1F1E9}\u{1F1F0}"].iter().all(|e| super::is_emoji(e)));
+        assert!(!["", "3", "Done \u{1F389}", "\u{2713}", "\u{2318}", "\u{2192}"].iter().any(|e| super::is_emoji(e)));
+    }
 
     #[test]
     fn a_line_goes_through_its_values() {

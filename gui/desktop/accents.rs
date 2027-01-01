@@ -164,7 +164,7 @@ fn show(letter: char, spot: Option<Spot>, cx: &mut App) {
     }
     options.focus = false;
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_all(window, cx);
         cx.new(|_| Accents { choices, selected: None, spot })
     });
     cx.set_global(Open(surface::said("the accents", opened).ok()));

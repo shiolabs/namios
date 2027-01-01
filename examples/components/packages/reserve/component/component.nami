@@ -1,0 +1,116 @@
+from ui import {
+	layout
+	motion
+	shape
+}
+from desktop import battery
+
+component "Reserve" {
+	about "The battery panel, as a large ring with the power modes under it."
+	places {
+		screen
+	}
+	data {
+		charge battery.level
+		status battery.status
+		modes battery.modes
+		apps battery.apps
+	}
+	screen {
+		at top-right
+		x -8
+		y 8
+		replaces battery
+		shape.box {
+			width 280
+			padding 12
+			gap 16
+			align center
+			radius 28
+			fill surface
+			shadow deep
+			motion.enter down
+			if charge {
+				layout.layers {
+					shape.box {
+						width 168
+						height 168
+						align center
+						justify center
+						about "Battery, {charge} percent"
+						shape.ring charge {
+							max 100
+							size 160
+							thickness 12
+							color accent
+						}
+					}
+					shape.box {
+						width 168
+						height 168
+						align center
+						justify center
+						shape.text "{charge}" {
+							size 48
+							weight semibold
+						}
+					}
+				}
+			}
+			if status {
+				shape.text status {
+					size 12
+					color muted
+					max-width 250
+				}
+			}
+			if modes {
+				shape.box {
+					direction row
+					padding 4
+					radius 16
+					fill soft
+					for m in modes {
+						shape.box {
+							padding 8
+							radius 12
+							about m.name
+							if m.selected {
+								fill accent
+							}
+							motion.change quick
+							shape.text m.name {
+								size 12
+								weight medium
+								if m.selected {
+									color on-accent
+								}
+							}
+							click {
+								battery.choose-mode m.id
+							}
+						}
+					}
+				}
+			}
+			for app in apps {
+				shape.box {
+					width 240
+					direction row
+					align center
+					gap 8
+					if app.icon {
+						shape.image app.icon {
+							size 20
+						}
+					}
+					shape.text "{app.name} uses a lot of energy" {
+						size 12
+						color muted
+						max-width 200
+					}
+				}
+			}
+		}
+	}
+}

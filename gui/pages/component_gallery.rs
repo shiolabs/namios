@@ -1,4 +1,4 @@
-//! Settings › Components: each component as itself, at its real size, and one's details.
+//! Settings › Desktop: each component as itself, at its real size, and one's details.
 //!
 //! What's drawn is a trial (`nami component preview`): the sealed helper runs its program once with
 //! the answers recorded in its test folder. No host is asked, no command or function is run and
@@ -41,6 +41,7 @@ pub fn drawn_as(component: &Component) -> Option<(Place, Size)> {
         Some(size) => Some((Place::Widget, size)),
         None if p.settings => Some((Place::Settings, Size::Medium)),
         None if p.panel() && !p.program.view.is_empty() => Some((Place::Panel, Size::Medium)),
+        None if p.tile.is_some() => Some((Place::Tile, Size::Small)),
         None if p.screen => Some((Place::Screen, Size::Small)),
         None if p.dock => Some((Place::Dock, Size::Small)),
         None => None,
@@ -115,9 +116,17 @@ pub fn leave(g: &mut Shell) {
     g.os.gallery = Gallery { wall: g.os.gallery.wall.take(), ..Default::default() };
 }
 
+/// A tile as Control Center has it.
+fn tiled(component: &Component, small: bool, edge: bool, view: Entity<ComponentView>) -> gpui::AnyElement {
+    use crate::component_view::tile;
+    let size = component.program.as_ref().and_then(|p| p.tile).filter(|_| !small).unwrap_or(crate::control_tiles::Size::Small);
+    tile::framed(size, edge).w(px(tile::wide(size))).child(view).into_any_element()
+}
+
 /// A draft at its own size, as in its details.
 pub fn framed(component: &Component, view: Entity<ComponentView>) -> gpui::AnyElement {
     match drawn_as(component) {
+        Some((Place::Tile, _)) => tiled(component, false, false, view),
         Some((Place::Screen | Place::Dock, _)) | None => view.into_any_element(),
         // As tall as what it shows.
         Some((Place::Panel | Place::Settings, size)) => crate::widget_faces::frame(size, rgb(color::panel())).h_auto().max_h(px(300.)).p(px(12.)).child(view).into_any_element(),
@@ -134,7 +143,7 @@ fn face(g: &Shell, component: &Component, small: bool, cx: &gpui::App) -> Div {
     let widget = component.program.as_ref().is_some_and(|p| p.widget.is_some());
     let icon = || div().size_full().flex().items_center().justify_center().child(glyph(component.icon(), 40., color::muted()));
     // (A page or a panel doesn't fit a small square.)
-    let stands = matches!(drawn_as(component), Some((Place::Screen | Place::Dock, _)));
+    let stands = matches!(drawn_as(component), Some((Place::Screen | Place::Dock | Place::Tile, _)));
     if small && !widget && !stands {
         return frame.child(icon());
     }
@@ -146,6 +155,9 @@ fn face(g: &Shell, component: &Component, small: bool, cx: &gpui::App) -> Div {
     let Some(view) = view.filter(|v| v.read(cx).trouble().is_none()) else {
         return frame.child(icon());
     };
+    if matches!(drawn_as(component), Some((Place::Tile, _))) {
+        return frame.bg(rgb(color::controls_ground())).child(div().size_full().flex().items_center().justify_center().child(tiled(component, small, view.read(cx).to_the_edge(), view.clone())));
+    }
     if stands {
         return frame.child(div().size_full().flex().items_center().justify_center().child(view.clone()));
     }
@@ -192,8 +204,8 @@ fn tile(g: &Shell, component: &Component, on: bool, asks: bool, cx: &mut Context
 pub fn grid(g: &Shell, components: Vec<(Component, bool, bool)>, beside: Div, under: Option<Div>, cx: &mut Context<Shell>) -> Div {
     let (asking, rest): (Vec<_>, Vec<_>) = components.into_iter().partition(|c| c.2);
     let (on, off): (Vec<_>, Vec<_>) = rest.into_iter().partition(|c| c.1);
-    let (mut beside, mut under) = (Some(beside), under);
-    let mut out = div().flex().flex_col().gap(px(28.));
+    let head = div().min_h(px(30.)).flex().items_center().justify_between().child(crate::look::group_heading("Components")).child(beside);
+    let mut out = div().flex().flex_col().gap(px(20.)).child(div().flex().flex_col().gap(px(10.)).child(head).children(under));
     for (title, list) in [("Needs Access", asking), ("On", on), ("Off", off)] {
         if list.is_empty() {
             continue;
@@ -201,13 +213,11 @@ pub fn grid(g: &Shell, components: Vec<(Component, bool, bool)>, beside: Div, un
         let tiles: Vec<Div> = list.into_iter().map(|(c, on, asks)| tile(g, &c, on, asks, cx)).collect();
         out = out.child(
             div().flex().flex_col().gap(px(10.))
-                .child(div().min_h(px(30.)).flex().items_center().justify_between().child(crate::look::group_heading(title)).children(beside.take()))
-                .children(under.take())
+                .child(div().px(px(crate::look::shape::MODULE_INSET)).text_size(px(text::CAPTION)).text_color(rgb(color::muted())).child(title))
                 .child(div().flex().flex_wrap().gap_x(px(GAP)).gap_y(px(20.)).children(tiles)),
         );
     }
-    // None yet: only what adds one.
-    out.when_some(beside, |d, b| d.child(div().flex().justify_end().child(b)).children(under))
+    out
 }
 
 /// Where it shows, a picture and a word each.

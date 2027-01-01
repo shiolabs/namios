@@ -13,7 +13,7 @@ packages:
   - systemd
   - mesa
   - libgbm
-  - libdisplay-info_0_3
+  - libdisplay-info
   - pipewire
   - pango
   - cairo

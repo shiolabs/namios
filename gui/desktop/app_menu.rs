@@ -140,7 +140,7 @@ pub fn toggle(front: Option<Front>, left: f32, arrive: bool, cx: &mut App) {
     // Repositioned on render from the surface's actual size.
     let screen = crate::screen::of(display.as_ref()).0;
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_screen(window, cx);
         cx.new(|cx: &mut Context<AppMenu>| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
@@ -362,7 +362,7 @@ fn open_about(front: Front, version: Option<String>, cx: &mut App) {
     let options = surface::over_screen("about", display.as_ref());
     let note = format!("open=1 app={} name={} version={}\n", front.app_id, front.name.replace(' ', "_"), version.as_deref().unwrap_or("none"));
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_screen(window, cx);
         cx.new(|cx: &mut Context<About>| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);

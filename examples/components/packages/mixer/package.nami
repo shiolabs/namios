@@ -1,0 +1,8 @@
+// The sound panel, as one wide bar and the devices under it.
+package mixer {
+	files {
+		~/.local/share/nami/components/mixer {
+			source ./component
+		}
+	}
+}

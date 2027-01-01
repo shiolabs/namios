@@ -439,7 +439,7 @@ pub fn toggle(cx: &mut App) {
     let outside = crate::surface::catch_outside(display.as_ref(), cx);
     let options = crate::surface::over_all("all-apps", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        crate::surface::follow_theme(window, cx);
+        crate::surface::opened_over_all(window, cx);
         let search = cx.new(|cx| {
             let mut field = TextInput::new(cx, "Search Apps", "", false);
             field.bare = true;
@@ -1141,7 +1141,7 @@ impl Render for AllApps {
                     .child(list)
                     .children(empty)
                     .children(crate::look::scroll_edge(&self.scroll, crate::look::Edge::Top, crate::surface::panel_fill(cx)))
-                    .children(crate::look::scroll_edge(&self.scroll, crate::look::Edge::Bottom, crate::surface::panel_fill(cx)))
+                    .children(crate::look::scroll_edge(&self.scroll, crate::look::Edge::Bottom, crate::surface::panel_fill(cx)).map(|d| d.rounded_b(crate::look::round(RADIUS))))
                     .children(crate::look::scroll_indicator("all-apps", &self.scroll, window)),
             );
 

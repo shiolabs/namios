@@ -18,9 +18,11 @@ GTK sets to the tooltip's card, without the shadow it draws around it in the sam
 rounded by `geometry-corner-radius`. Menus get no pop-up rules from such a rule: GTK draws
 their arrows and shadows inside their surface too, and they're solid anyway.
 
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index 4b9f3dcf..533f9ff2 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -1930,6 +1930,7 @@
+@@ -2469,6 +2469,7 @@ mod tests {
                              noise: None,
                              saturation: None,
                          },
@@ -28,7 +30,7 @@ their arrows and shadows inside their surface too, and they're solid anyway.
                      },
                  },
              ],
-@@ -1983,6 +1984,7 @@
+@@ -2526,6 +2527,7 @@ mod tests {
                              noise: None,
                              saturation: None,
                          },
@@ -36,9 +38,11 @@ their arrows and shadows inside their surface too, and they're solid anyway.
                      },
                  },
              ],
+diff --git a/niri-config/src/window_rule.rs b/niri-config/src/window_rule.rs
+index 2d1dc542..46b5bb70 100644
 --- a/niri-config/src/window_rule.rs
 +++ b/niri-config/src/window_rule.rs
-@@ -96,6 +96,9 @@
+@@ -115,6 +115,9 @@ pub struct PopupsRule {
      pub geometry_corner_radius: Option<CornerRadius>,
      #[knuffel(child, default)]
      pub background_effect: BackgroundEffectRule,
@@ -48,7 +52,7 @@ their arrows and shadows inside their surface too, and they're solid anyway.
  }
  
  /// Resolved popup-specific rules.
-@@ -109,6 +112,9 @@
+@@ -128,6 +131,9 @@ pub struct ResolvedPopupsRules {
  
      /// Background effect configuration for popups.
      pub background_effect: BackgroundEffect,
@@ -58,7 +62,7 @@ their arrows and shadows inside their surface too, and they're solid anyway.
  }
  
  impl MergeWith<PopupsRule> for ResolvedPopupsRules {
-@@ -120,6 +126,9 @@
+@@ -139,6 +145,9 @@ impl MergeWith<PopupsRule> for ResolvedPopupsRules {
              self.geometry_corner_radius = Some(x);
          }
          self.background_effect.merge_with(&part.background_effect);
@@ -68,20 +72,24 @@ their arrows and shadows inside their surface too, and they're solid anyway.
      }
  }
  
+diff --git a/src/handlers/mod.rs b/src/handlers/mod.rs
+index 47d1330f..617608a4 100644
 --- a/src/handlers/mod.rs
 +++ b/src/handlers/mod.rs
-@@ -72,7 +72,7 @@
-     delegate_viewporter, delegate_virtual_keyboard_manager, delegate_xdg_activation,
+@@ -74,7 +74,7 @@ use smithay::wayland::xdg_activation::{
+     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
  };
  
 -pub use crate::handlers::xdg_shell::KdeDecorationsModeState;
 +pub use crate::handlers::xdg_shell::{popup_asked_for_grab, KdeDecorationsModeState};
+ use crate::input::click_grab::ClickGrab;
+ use crate::input::has_bind_shadowing_xx_hotkey;
  use crate::layout::workspace::WorkspaceId;
- use crate::layout::ActivateWindow;
- use crate::niri::{DndIcon, NewClient, State};
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index 150d564f..1c9d2ce5 100644
 --- a/src/handlers/xdg_shell.rs
 +++ b/src/handlers/xdg_shell.rs
-@@ -267,6 +267,8 @@
+@@ -324,6 +324,8 @@ impl XdgShellHandler for State {
      }
  
      fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, serial: Serial) {
@@ -90,7 +98,7 @@ their arrows and shadows inside their surface too, and they're solid anyway.
          let popup = PopupKind::Xdg(surface);
          let Ok(root) = find_popup_root_surface(&popup) else {
              trace!("ignoring popup grab because no root surface");
-@@ -1414,6 +1416,25 @@
+@@ -1513,6 +1515,25 @@ impl State {
      }
  }
  
@@ -116,9 +124,11 @@ their arrows and shadows inside their surface too, and they're solid anyway.
  fn unconstrain_with_padding(
      positioner: PositionerState,
      target: Rectangle<f64, Logical>,
+diff --git a/src/layer/mapped.rs b/src/layer/mapped.rs
+index 176b001e..35bf76eb 100644
 --- a/src/layer/mapped.rs
 +++ b/src/layer/mapped.rs
-@@ -9,6 +9,7 @@
+@@ -9,6 +9,7 @@ use smithay::wayland::shell::wlr_layer::{ExclusiveZone, Layer};
  
  use super::ResolvedLayerRules;
  use crate::animation::Clock;
@@ -126,7 +136,7 @@ their arrows and shadows inside their surface too, and they're solid anyway.
  use crate::layout::shadow::Shadow;
  use crate::niri_render_elements;
  use crate::render_helpers::background_effect::BackgroundEffectElement;
-@@ -277,6 +278,13 @@
+@@ -281,6 +282,13 @@ impl MappedLayer {
          let surface = self.surface.wl_surface();
          for (popup, offset) in PopupManager::popups_for_surface(surface) {
              let popup_rules = match popup {
@@ -140,9 +150,11 @@ their arrows and shadows inside their surface too, and they're solid anyway.
                  PopupKind::Xdg(_) => self.rules.popups,
                  // IME popups aren't affected by rules for regular popups.
                  PopupKind::InputMethod(_) => niri_config::ResolvedPopupsRules::default(),
+diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+index e75794d1..34cc8d40 100644
 --- a/src/window/mapped.rs
 +++ b/src/window/mapped.rs
-@@ -22,7 +22,7 @@
+@@ -25,7 +25,7 @@ use smithay::wayland::shell::xdg::{
  use wayland_backend::server::Credentials;
  
  use super::{ResolvedWindowRules, WindowRef};
@@ -151,7 +163,7 @@ their arrows and shadows inside their surface too, and they're solid anyway.
  use crate::layout::{
      ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
      LayoutElementRenderSnapshot, SizingMode,
-@@ -723,6 +723,13 @@
+@@ -830,6 +830,13 @@ impl LayoutElement for Mapped {
          let surface = self.toplevel().wl_surface();
          for (popup, offset) in PopupManager::popups_for_surface(surface) {
              let popup_rules = match popup {

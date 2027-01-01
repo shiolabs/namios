@@ -27,6 +27,8 @@ mod moving;
 mod hands;
 #[path = "component_widget.rs"]
 pub mod widget;
+#[path = "component_tile.rs"]
+pub mod tile;
 
 const STAYS: Duration = Duration::from_secs(3);
 const PAUSE: Duration = Duration::from_millis(500);
@@ -83,8 +85,10 @@ pub struct ComponentView {
     /// A widget's: grey as windows cover it, and its controls do nothing while widgets are arranged.
     pub quiet: bool,
     pub still: bool,
-    /// Drawn as a small widget, whatever it is (Settings › Components).
+    /// Drawn as a small widget, whatever it is (Settings › Desktop).
     pub small: bool,
+    /// Its tile's, which the file may give it another of.
+    pub size: crate::control_tiles::Size,
     /// Where it takes the pointer, as last drawn: `dock` and `screen` pass on a press beside it.
     /// What moves in shapes: `grow`, `spin`, and rings to a new value.
     motion: shapes::Motion,
@@ -118,7 +122,8 @@ const PICTURED: f32 = 132.;
 
 impl ComponentView {
     pub fn new(component: Component, place: Place, trial: Option<Trial>, given: Vec<(String, String)>, cx: &mut Context<Self>) -> Self {
-        let mut v = ComponentView { given, asked: None, component, place, trial, running: None, state: State::Loading, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, small: false, solid: Default::default(), motion: Default::default(), hands: Default::default(), waiting: Vec::new(), used: 0, reply: None, pictures: HashMap::new(), cut: Default::default(), windows: None };
+        let mut v = ComponentView { given, asked: None, component, place, trial, running: None, state: State::Loading, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, small: false, size: crate::control_tiles::Size::Small, solid: Default::default(), motion: Default::default(), hands: Default::default(), waiting: Vec::new(), used: 0, reply: None, pictures: HashMap::new(), cut: Default::default(), windows: None };
+        v.size = v.component.program.as_ref().and_then(|p| p.tile).unwrap_or(crate::control_tiles::Size::Small);
         v.start(cx);
         v
     }
@@ -128,7 +133,7 @@ impl ComponentView {
         self.motion.fits = Some(side);
     }
 
-    /// A picture of it (Settings › Components): a trial, stopped once it's drawn; its controls do nothing.
+    /// A picture of it (Settings › Desktop): a trial, stopped once it's drawn; its controls do nothing.
     #[allow(dead_code)]
     pub fn pictured(component: Component, place: Place, trial: Trial, cx: &mut Context<Self>) -> Self {
         let mut v = Self::new(component, place, Some(trial), Vec::new(), cx);
@@ -139,7 +144,7 @@ impl ComponentView {
 
     /// On the desktop: nothing runs until it's pressed, what it shows comes from `fed`.
     pub fn on_desktop(component: Component) -> Self {
-        ComponentView { given: Vec::new(), asked: None, component, place: Place::Widget, trial: None, running: None, state: State::Loading, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, small: false, solid: Default::default(), motion: Default::default(), hands: Default::default(), waiting: Vec::new(), used: 0, reply: None, pictures: HashMap::new(), cut: Default::default(), windows: None }
+        ComponentView { given: Vec::new(), asked: None, component, place: Place::Widget, trial: None, running: None, state: State::Loading, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, small: false, size: crate::control_tiles::Size::Small, solid: Default::default(), motion: Default::default(), hands: Default::default(), waiting: Vec::new(), used: 0, reply: None, pictures: HashMap::new(), cut: Default::default(), windows: None }
     }
 
     /// What a run said while nobody used the widget.
@@ -199,7 +204,7 @@ impl ComponentView {
     /// A view with nothing behind it: a sample tree, drawn.
     #[cfg(feature = "component-preview")]
     pub fn sample(component: Component, nodes: Vec<Node>, cx: &mut Context<Self>) -> Self {
-        let mut v = ComponentView { given: Vec::new(), asked: None, component, place: Place::Panel, trial: None, running: None, state: State::Shown, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, small: false, solid: Default::default(), motion: Default::default(), hands: Default::default(), waiting: Vec::new(), used: 0, reply: None, pictures: HashMap::new(), cut: Default::default(), windows: None };
+        let mut v = ComponentView { given: Vec::new(), asked: None, component, place: Place::Panel, trial: None, running: None, state: State::Shown, nodes: Vec::new(), fields: HashMap::new(), set: HashMap::new(), sliding: None, notified: Default::default(), did: Vec::new(), bar: None, done: 0, run: 0, quiet: false, still: false, small: false, size: crate::control_tiles::Size::Small, solid: Default::default(), motion: Default::default(), hands: Default::default(), waiting: Vec::new(), used: 0, reply: None, pictures: HashMap::new(), cut: Default::default(), windows: None };
         v.follow_fields(&nodes, cx);
         v.nodes = nodes;
         v
@@ -1052,7 +1057,7 @@ impl Render for ComponentView {
 
 impl ComponentView {
     fn drawn(&mut self, cx: &mut Context<Self>) -> Div {
-        if self.small && ![Place::Dock, Place::Screen].contains(&self.place) {
+        if self.small && ![Place::Dock, Place::Screen, Place::Tile].contains(&self.place) {
             return self.widget(crate::widget_layout::Size::Small, cx);
         }
         if [Place::Dock, Place::Screen].contains(&self.place) {
@@ -1063,6 +1068,10 @@ impl ComponentView {
             self.motion.stretch(along);
             self.motion.anchor = at.map_or((0., 0.), |a| anchor(&a.at, self.place == Place::Dock));
             return div().when(along == Some(true), |d| d.w_full()).when(along == Some(false), |d| d.h_full()).flex().items_end().gap(px(8.)).children(self.nodes.iter().map(|n| self.free(n, cx)));
+        }
+        if self.place == Place::Tile {
+            let size = if self.small { crate::control_tiles::Size::Small } else { self.size };
+            return div().size_full().child(self.tile(size, cx));
         }
         if self.place == Place::Widget {
             let size = self.component.program.as_ref().and_then(|p| p.widget).unwrap_or(crate::widget_layout::Size::Medium);

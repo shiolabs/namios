@@ -1,0 +1,111 @@
+from std import list
+from ui import {
+	motion
+	shape
+}
+from desktop import shortcuts
+
+component "Key List" {
+	about "The keyboard shortcuts, with the keys of the selected one drawn large."
+	places {
+		screen
+	}
+	data {
+		typed shortcuts.typed
+		all shortcuts.all
+		shown list.first all 100
+		picked list.where all "selected" true
+	}
+	screen {
+		at center
+		replaces shortcuts
+		shape.box {
+			width 520
+			padding 16
+			gap 16
+			radius 28
+			fill surface
+			shadow deep
+			motion.enter scale
+			shape.box {
+				height 104
+				radius 12
+				align center
+				justify center
+				fill soft
+				for s in picked {
+					shape.box {
+						align center
+						gap 12
+						shape.box {
+							direction row
+							gap 8
+							for k in s.keys {
+								shape.box {
+									padding 12
+									radius 12
+									fill panel
+									shadow soft
+									shape.text k {
+										size 17
+										weight semibold
+									}
+								}
+							}
+						}
+						shape.text s.group {
+							size 11
+							color muted
+						}
+					}
+				}
+			}
+			shape.box {
+				padding 4
+				if typed {
+					shape.text typed {
+						size 17
+						weight semibold
+						max-width 440
+					}
+				}
+				else {
+					shape.text "Type an action or press its keys" {
+						size 17
+						color muted
+					}
+				}
+			}
+			shape.box {
+				height 360
+				scroll down
+				for s in shown {
+					shape.box {
+						direction row
+						align center
+						justify between
+						padding 8
+						radius 12
+						about "{s.name}, {s.combo}"
+						press-fill soft
+						if s.selected {
+							fill soft
+						}
+						shape.text s.name {
+							size 13
+							max-width 320
+						}
+						shape.text s.combo {
+							size 13
+							color muted
+						}
+						click {
+							shortcuts.run s.id
+						}
+					}
+					empty "No shortcuts found"
+				}
+			}
+		}
+	}
+}

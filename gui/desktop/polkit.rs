@@ -721,7 +721,7 @@ fn open(asking: Asking, cx: &mut App) {
     let on = display.id();
     let options = surface::over_all("password", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_all(window, cx);
         let Asking { cookie, asked, admins, chosen, me, tries, failed, shakes, opened, typed } = asking;
         let password = cx.new(|cx| {
             let mut input = TextInput::new(cx, "Password", "", true);

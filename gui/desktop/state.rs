@@ -30,7 +30,7 @@ pub struct AppWindow {
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Tile {
     pub size: (f64, f64),
-    /// Tiled positions need namiOS's patched niri (namios/desktop/niri/25).
+    /// None: a tiled window wholly outside the view, or one being dragged.
     pub at: Option<(f64, f64)>,
 }
 
@@ -39,12 +39,11 @@ const UNDER_BAR: f64 = crate::bar::HEIGHT as f64 + 20. + 8.;
 
 impl Tile {
     /// Partly on screen horizontally, and at the bar's edge (`low`: the bottom) or full height.
-    fn up_to_bar(self, floating: bool, screen: (f64, f64), low: bool) -> bool {
+    fn up_to_bar(self, screen: (f64, f64), low: bool) -> bool {
         let tall = self.size.1 >= screen.1 - f64::from(crate::bar::HEIGHT) - 40.;
         match self.at {
             Some((x, y)) => x < screen.0 - 1. && x + self.size.0 > 1. && (tall || if low { y + self.size.1 >= screen.1 - UNDER_BAR } else { y <= UNDER_BAR }),
-            // Unpatched niri: assume tiled windows start at the top.
-            None => !floating || tall,
+            None => false,
         }
     }
 }
@@ -219,7 +218,7 @@ impl State {
     /// A clear bar turns solid then.
     pub fn up_to_bar(&self, output: &str, screen: (f64, f64)) -> bool {
         let in_view = |w: &&AppWindow| self.workspaces.iter().any(|ws| ws.active && ws.output == output && Some(ws.id) == w.workspace);
-        self.windows.iter().filter(|w| !w.minimized && !w.hidden).filter(in_view).any(|w| w.tile.up_to_bar(w.floating, screen, crate::bar::at_bottom()))
+        self.windows.iter().filter(|w| !w.minimized && !w.hidden).filter(in_view).any(|w| w.tile.up_to_bar(screen, crate::bar::at_bottom()))
     }
 
     pub fn focused_window(&self) -> Option<&AppWindow> {
@@ -244,8 +243,8 @@ mod tests {
     fn a_window_down_to_a_bar_at_the_bottom() {
         let at = |y: f64| Tile { size: (600., 400.), at: Some((300., y)) };
         let screen = (1920., 1080.);
-        assert!(at(640.).up_to_bar(true, screen, true) && !at(640.).up_to_bar(true, screen, false));
-        assert!(!at(10.).up_to_bar(true, screen, true) && at(10.).up_to_bar(true, screen, false));
+        assert!(at(640.).up_to_bar(screen, true) && !at(640.).up_to_bar(screen, false));
+        assert!(!at(10.).up_to_bar(screen, true) && at(10.).up_to_bar(screen, false));
     }
 
     #[test]
@@ -273,10 +272,10 @@ mod tests {
         assert!(state.up_to_bar("B", screen));
         state.niri(json!({"WindowLayoutsChanged": {"changes": [[8, {"tile_size": [900., 500.], "tile_pos_in_workspace_view": [12., 560.]}]]}}));
         assert!(!state.up_to_bar("B", screen));
-        // Unpatched niri gives no tiled positions: each counts.
-        state.niri(json!({"WindowOpenedOrChanged": {"window": {"id": 8, "workspace_id": 3, "is_floating": false, "layout": {"tile_size": [900., 1040.]}}}}));
-        assert!(state.up_to_bar("B", screen));
-        state.niri(json!({"WindowOpenedOrChanged": {"window": {"id": 8, "workspace_id": 3, "is_floating": false, "is_minimized": true, "layout": {"tile_size": [900., 1040.]}}}}));
+        // niri says no position for a tile wholly outside the view.
+        state.niri(json!({"WindowLayoutsChanged": {"changes": [[8, {"tile_size": [900., 1040.], "tile_pos_in_workspace_view": null}]]}}));
+        assert!(!state.up_to_bar("B", screen));
+        state.niri(json!({"WindowOpenedOrChanged": {"window": {"id": 8, "workspace_id": 3, "is_floating": false, "is_minimized": true, "layout": {"tile_size": [900., 1040.], "tile_pos_in_workspace_view": [12., 42.]}}}}));
         assert!(!state.up_to_bar("B", screen));
     }
 

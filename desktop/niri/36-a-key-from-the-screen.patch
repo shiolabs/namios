@@ -1,8 +1,8 @@
 diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
-index 54b79fd..4825919 100644
+index 981e0995..5aca7b4a 100644
 --- a/niri-config/src/binds.rs
 +++ b/niri-config/src/binds.rs
-@@ -392,6 +392,8 @@ pub enum Action {
+@@ -580,6 +580,8 @@ pub enum Action {
      ToggleOverview,
      OpenOverview,
      CloseOverview,
@@ -11,7 +11,7 @@ index 54b79fd..4825919 100644
      ZoomToggle,
      ZoomIn,
      ZoomOut,
-@@ -746,6 +748,7 @@ impl From<niri_ipc::Action> for Action {
+@@ -1017,6 +1019,7 @@ impl From<niri_ipc::Action> for Action {
              niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
              niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
              niri_ipc::Action::CloseOverview {} => Self::CloseOverview,
@@ -20,10 +20,10 @@ index 54b79fd..4825919 100644
              niri_ipc::Action::ZoomIn {} => Self::ZoomIn,
              niri_ipc::Action::ZoomOut {} => Self::ZoomOut,
 diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
-index 1af659e..4d6df54 100644
+index 63fcb7d8..dfc80c3a 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
-@@ -1004,6 +1004,16 @@ pub enum Action {
+@@ -1295,6 +1295,16 @@ pub enum Action {
      OpenOverview {},
      /// Close the Overview.
      CloseOverview {},
@@ -41,18 +41,18 @@ index 1af659e..4d6df54 100644
      ZoomToggle {},
      /// Zoom the screen in a step around the pointer.
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index c60c28e..4ce669b 100644
+index 0b16be22..368d1bf8 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -58,6 +58,7 @@ use crate::utils::spawning::{spawn_sh, spawn_with_env};
- use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
+@@ -71,6 +71,7 @@ use crate::window::mapped::MappedId;
+ use crate::window::Mapped;
  
  mod accents;
 +mod typed_key;
  pub mod backend_ext;
+ pub mod click_grab;
  pub mod held_popup_grab;
- pub mod layout_keys;
-@@ -2547,6 +2548,7 @@ impl State {
+@@ -3094,6 +3095,7 @@ impl State {
                      self.niri.queue_redraw_all();
                  }
              }
@@ -60,7 +60,7 @@ index c60c28e..4ce669b 100644
              Action::ZoomToggle => {
                  let factor = if self.niri.zoom > 1. { 1. } else { self.niri.zoom_kept };
                  self.niri.set_zoom(factor);
-@@ -5122,6 +5124,8 @@ fn allowed_when_locked(action: &Action) -> bool {
+@@ -6266,6 +6268,8 @@ fn allowed_when_locked(action: &Action) -> bool {
              // (The start held: what's under it is the lock screen, then.)
              | Action::RevealScreen
              // (Zoom is for reading the screen, the lock screen's too.)
@@ -71,21 +71,20 @@ index c60c28e..4ce669b 100644
              | Action::ZoomOut
 diff --git a/src/input/typed_key.rs b/src/input/typed_key.rs
 new file mode 100644
-index 0000000..4b41772
+index 00000000..327b15c5
 --- /dev/null
 +++ b/src/input/typed_key.rs
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,143 @@
 +//! namiOS's: a key typed by the on-screen keyboard (`type-key`), taken as a keyboard's own: the
 +//! binds, Super as Command, the layout in use and the lock screen all have it the same way.
 +
 +use smithay::backend::input::{
-+    Device, DeviceCapability, Event, InputBackend, InputEvent, KeyState, KeyboardKeyEvent,
-+    Keycode, UnusedEvent,
++    Device, DeviceCapability, Event, InputBackend, InputEvent, InputTime, KeyState,
++    KeyboardKeyEvent, Keycode, UnusedEvent,
 +};
 +
 +use super::backend_ext::NiriInputDevice;
 +use crate::niri::State;
-+use crate::utils::get_monotonic_time;
 +
 +pub struct TypedKeys;
 +
@@ -93,7 +92,7 @@ index 0000000..4b41772
 +pub struct OnScreen;
 +
 +pub struct TypedKey {
-+    time: u64,
++    time: InputTime,
 +    code: u16,
 +    state: KeyState,
 +}
@@ -127,7 +126,7 @@ index 0000000..4b41772
 +}
 +
 +impl Event<TypedKeys> for TypedKey {
-+    fn time(&self) -> u64 {
++    fn time(&self) -> InputTime {
 +        self.time
 +    }
 +
@@ -178,6 +177,9 @@ index 0000000..4b41772
 +    type TabletToolProximityEvent = UnusedEvent;
 +    type TabletToolTipEvent = UnusedEvent;
 +    type TabletToolButtonEvent = UnusedEvent;
++    type TabletPadButtonEvent = UnusedEvent;
++    type TabletPadRingEvent = UnusedEvent;
++    type TabletPadStripEvent = UnusedEvent;
 +
 +    type SwitchToggleEvent = UnusedEvent;
 +
@@ -197,7 +199,7 @@ index 0000000..4b41772
 +        if with.iter().chain([&code]).any(|c| !(1..=247).contains(c)) {
 +            return;
 +        }
-+        let time = get_monotonic_time().as_micros() as u64;
++        let time = InputTime::now();
 +        for (code, state) in steps(code, with) {
 +            let event = TypedKey { time, code, state };
 +            self.process_input_event::<TypedKeys>(InputEvent::Keyboard { event });

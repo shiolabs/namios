@@ -206,7 +206,7 @@ fn open(component: Component, x: Option<f32>, clicked: bool, given: Vec<(String,
     } else if given.is_empty() { component_view::open(component, Place::Panel, cx) } else { component_view::open_with(component, Place::Panel, given, cx) };
     let shown = view.clone();
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_screen(window, cx);
         cx.new(|cx: &mut Context<Panel>| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);

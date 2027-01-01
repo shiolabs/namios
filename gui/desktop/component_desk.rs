@@ -14,6 +14,15 @@ use crate::widget_layout::Kind;
 struct Faces(HashMap<String, Entity<ComponentView>>);
 impl Global for Faces {}
 
+/// Those with a tile in Control Center.
+#[derive(Default)]
+struct Tiles(Vec<Component>);
+impl Global for Tiles {}
+
+pub fn tiles(cx: &App) -> &[Component] {
+    cx.try_global::<Tiles>().map_or(&[], |t| &t.0)
+}
+
 pub enum Said {
     View(Vec<crate::component_tree::Node>),
     Wrong(String),
@@ -23,6 +32,7 @@ pub enum Said {
 
 /// The components that are on, as they were read.
 pub fn are(components: Vec<Component>, cx: &mut App) {
+    cx.default_global::<Tiles>().0 = components.iter().filter(|p| p.program.as_ref().is_some_and(|p| p.tile.is_some())).cloned().collect();
     let mut had = std::mem::take(&mut cx.default_global::<Faces>().0);
     let mut now = HashMap::new();
     for p in components.into_iter().filter(|p| p.program.as_ref().is_some_and(|p| p.widget.is_some())) {
@@ -59,7 +69,7 @@ pub fn open_for(kind: Kind, x: f32, cx: &mut App) {
     let Some(id) = kind.component() else { return };
     let Some(program) = component_files::all().into_iter().find(|p| p.id == id).and_then(|p| p.program) else { return };
     if !component_files::is_allowed(id, &program.access) {
-        crate::niri::open_settings("components");
+        crate::niri::open_settings("desktop");
     } else if program.bar {
         crate::component_panel::toggle(id, Some(x), false, cx);
     } else if program.settings {

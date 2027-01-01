@@ -14,7 +14,7 @@ pub mod shortcuts;
 #[allow(dead_code)]
 pub mod battery;
 pub mod screen_light;
-pub mod control_modules;
+pub mod control_tiles;
 pub mod widget_faces;
 pub mod widget_layout;
 pub mod wall;
@@ -24,8 +24,14 @@ pub mod component_box;
 #[allow(dead_code)]
 pub mod component_tree;
 pub mod component_desktop;
+pub mod component_panels;
 #[allow(dead_code)]
 pub mod component_run;
+pub mod acp;
+pub mod agent_box;
+#[path = "../../../nami/src/ai_agents.rs"]
+#[allow(dead_code)]
+pub mod ai_agents;
 #[allow(dead_code)]
 pub mod component_image;
 #[allow(dead_code)]

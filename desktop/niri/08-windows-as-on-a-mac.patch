@@ -1,19 +1,21 @@
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index a9aa98f5..fb64e0b2 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -1877,6 +1877,7 @@
-                     scroll_factor: None,
+@@ -2416,6 +2416,7 @@ mod tests {
                      tiled_state: None,
+                     offscreen_fps: None,
                      title_bar: None,
 +                    title_bar_dark: None,
                      background_effect: BackgroundEffectRule {
                          xray: None,
                          blur: None,
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-config/src/window_rule.rs b/niri-config/src/window_rule.rs
+diff --git a/niri-config/src/window_rule.rs b/niri-config/src/window_rule.rs
+index 1ff9b247..2d1dc542 100644
 --- a/niri-config/src/window_rule.rs
 +++ b/niri-config/src/window_rule.rs
-@@ -77,6 +77,10 @@
-     pub tiled_state: Option<bool>,
+@@ -86,6 +86,10 @@ pub struct WindowRule {
+     pub offscreen_fps: Option<FloatOrInt<0, 30>>,
      #[knuffel(child, unwrap(argument))]
      pub title_bar: Option<bool>,
 +    /// The title bar niri draws: dark (true) or light (false) whatever the desktop is, to match
@@ -23,10 +25,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      #[knuffel(child, default)]
      pub background_effect: BackgroundEffectRule,
      #[knuffel(child, default)]
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 7855ee63..9674a3ed 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
-@@ -1444,6 +1444,10 @@
+@@ -1799,6 +1799,10 @@ pub struct WindowLayout {
      /// the distance from the corner of the black backdrop to the corner of the (centered) window
      /// contents.
      pub window_offset_in_tile: (f64, f64),
@@ -37,23 +40,25 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  }
  
  /// Output configuration change result.
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/input/mod.rs b/src/input/mod.rs
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index d3c907ad..47ccb1f4 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -861,6 +861,9 @@
-                 let window = self.niri.layout.windows().find(|(_, m)| m.id().get() == id);
-                 let window = window.map(|(_, m)| m.window.clone());
-                 if let Some(window) = window {
+@@ -1293,6 +1293,9 @@ impl State {
+             Action::FocusWindow(id) => {
+                 let id = MappedId::specific(id);
+                 if let Some(window) = self.niri.find_window_by_id(id) {
 +                    // As on a Mac, going to an app (the switcher, the dock) brings up its windows
 +                    // that float, and only those; this one in front.
 +                    self.niri.layout.raise_app_of(&window);
                      self.focus_window(&window);
                  }
              }
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/ipc/client.rs b/src/ipc/client.rs
+diff --git a/src/ipc/client.rs b/src/ipc/client.rs
+index 10830c92..73f2b395 100644
 --- a/src/ipc/client.rs
 +++ b/src/ipc/client.rs
-@@ -709,6 +709,7 @@
+@@ -746,6 +746,7 @@ fn print_window(window: &Window) {
          window_size,
          tile_pos_in_workspace_view,
          window_offset_in_tile,
@@ -61,10 +66,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      } = window.layout;
  
      println!("  Layout:");
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/floating.rs b/src/layout/floating.rs
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index c943a229..de71a72e 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
-@@ -31,6 +31,12 @@
+@@ -32,6 +32,12 @@ use crate::window::ResolvedWindowRules;
  /// By how many logical pixels the directional move commands move floating windows.
  pub const DIRECTIONAL_MOVE_PX: f64 = 50.;
  
@@ -77,7 +83,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  /// Space for floating windows.
  #[derive(Debug)]
  pub struct FloatingSpace<W: LayoutElement> {
-@@ -252,6 +258,12 @@
+@@ -253,6 +259,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
          let clear: Vec<(bool, bool)> = self.data.iter().map(|d| {
              (d.logical_pos.x + d.size.w <= before.loc.x + before.size.w + 0.5, d.logical_pos.y + d.size.h <= before.loc.y + before.size.h + 0.5)
          }).collect();
@@ -90,7 +96,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          for (tile, data) in zip(&mut self.tiles, &mut self.data) {
              tile.update_config(view_size, scale, options.clone());
              data.update(tile);
-@@ -263,9 +275,64 @@
+@@ -264,9 +276,64 @@ impl<W: LayoutElement> FloatingSpace<W> {
          self.scale = scale;
          self.options = options;
  
@@ -157,7 +163,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
                      self.keep_clear(idx, x, y);
                  }
              }
-@@ -362,7 +429,7 @@
+@@ -373,7 +440,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
          let scale = self.scale;
          // (Minimized ones too: they're still windows.)
          let offsets = self.data.iter().map(|d| d.logical_pos);
@@ -166,7 +172,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              // Do not include animated render offset here to avoid IPC spam.
              let pos = offset;
              // Round to physical pixels.
-@@ -370,6 +437,7 @@
+@@ -381,6 +448,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
  
              let layout = WindowLayout {
                  tile_pos_in_workspace_view: Some(pos.into()),
@@ -174,7 +180,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
                  ..tile.ipc_layout_template()
              };
              (tile, layout)
-@@ -533,14 +601,41 @@
+@@ -548,14 +616,41 @@ impl<W: LayoutElement> FloatingSpace<W> {
  
          tile.title_bar_allowed = true;
          let pos = self.stored_or_default_tile_pos(&tile).unwrap_or_else(|| {
@@ -220,7 +226,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              }
              pos
          });
-@@ -560,6 +655,22 @@
+@@ -575,6 +670,22 @@ impl<W: LayoutElement> FloatingSpace<W> {
          self.dwindle_sort_below();
      }
  
@@ -243,7 +249,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      pub fn add_tile_above(&mut self, above: &W::Id, mut tile: Tile<W>, activate: bool) {
          let idx = self.idx_of(above).unwrap();
  
-@@ -722,6 +833,26 @@
+@@ -732,6 +843,26 @@ impl<W: LayoutElement> FloatingSpace<W> {
          true
      }
  
@@ -270,7 +276,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      fn raise_window(&mut self, from_idx: usize, to_idx: usize) {
          assert!(to_idx <= from_idx);
  
-@@ -1162,6 +1293,96 @@
+@@ -1172,6 +1303,96 @@ impl<W: LayoutElement> FloatingSpace<W> {
          self.move_to(idx, pos, animate);
      }
  
@@ -367,7 +373,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      /// Takes this area (`None`: back as it was). (`toggle`: already in it, back too.)
      pub fn snap_window(
          &mut self,
-@@ -2134,10 +2355,12 @@
+@@ -2153,10 +2374,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
                  assert!(idx < self.options.layout.preset_window_heights.len());
              }
  
@@ -384,10 +390,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              );
  
              data.verify_invariants();
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/mod.rs b/src/layout/mod.rs
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index c591bf48..c86ca07c 100644
 --- a/src/layout/mod.rs
 +++ b/src/layout/mod.rs
-@@ -326,6 +326,11 @@
+@@ -332,6 +332,11 @@ pub trait LayoutElement {
          String::new()
      }
  
@@ -399,11 +406,10 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      /// The part of its title bar the pointer is over.
      fn title_bar_hover(&self) -> Option<TitleBarPart> {
          None
-@@ -1563,6 +1568,17 @@
-             }
+@@ -1634,6 +1639,17 @@ impl<W: LayoutElement> Layout<W> {
          }
      }
-+
+ 
 +    /// Brings this window's app's floating windows up in front of the others, as they were among
 +    /// themselves.
 +    pub fn raise_app_of(&mut self, window: &W::Id) {
@@ -414,11 +420,110 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +            }
 +        }
 +    }
- 
++
      pub fn activate_window_without_raising(&mut self, window: &W::Id) {
          if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/tests/floating_mac.rs b/src/layout/tests/floating_mac.rs
---- a/src/layout/tests/floating_mac.rs
+             if move_.tile.window().id() == window {
+diff --git a/src/layout/tests.rs b/src/layout/tests.rs
+index 71cce50d..1b543fe4 100644
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -17,6 +17,7 @@ use super::*;
+ 
+ mod animations;
+ mod dwindle;
++mod floating_mac;
+ mod fullscreen;
+ 
+ impl<W: LayoutElement> Default for Layout<W> {
+@@ -242,6 +243,11 @@ impl LayoutElement for TestWindow {
+         self.0.pending_sizing_mode.get()
+     }
+ 
++    // (Two windows to an app: 1 and 2 are one app's, 3 and 4 another's, 5 a third's.)
++    fn app_id(&self) -> Option<String> {
++        Some(format!("app-{}", self.0.id.div_ceil(2)))
++    }
++
+     fn requested_size(&self) -> Option<Size<i32, Logical>> {
+         self.0.requested_size.get()
+     }
+@@ -4516,19 +4522,20 @@ fn restore_to_floating_persists_across_fullscreen_maximize() {
+ 
+     let mut layout = check_ops(ops);
+ 
+-    // Unfullscreening should return the window to the maximized state.
+-    let scrolling = layout.active_workspace().unwrap().scrolling();
+-    assert!(scrolling.tiles().next().is_some());
++    // (namiOS's: zoomed, it floats; full screen, it's back as it was first, floating.)
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().tiles().next().is_none());
++    assert!(!ws.floating().is_zoomed(&1));
+ 
+     let ops = [
+-        // Unmaximize.
++        // Zoomed again.
+         Op::MaximizeWindowToEdges { id: None },
+     ];
+     check_ops_on_layout(&mut layout, ops);
+ 
+-    // Unmaximize should return the window back to floating.
+-    let scrolling = layout.active_workspace().unwrap().scrolling();
+-    assert!(scrolling.tiles().next().is_none());
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().tiles().next().is_none());
++    assert!(ws.floating().is_zoomed(&1));
+ }
+ 
+ fn title_bar_window(id: usize) -> TestWindowParams {
+@@ -4576,13 +4583,13 @@ fn title_bar_on_floating_window_only() {
+     assert_eq!(tile.window_loc().y, bar);
+     assert_eq!(tile.tile_size().h, tile.window_size().h + bar);
+ 
+-    // Zoomed: still a bar, and the window and bar fill the area together.
++    // Zoomed: still floating with a bar, and the window and bar fill the area together.
+     check_ops_on_layout(&mut layout, [Op::MaximizeWindowToEdges { id: None }]);
+     let ws = layout.active_workspace().unwrap();
+-    let tile = ws.scrolling().tiles().next().unwrap();
++    let tile = ws.floating().tiles().next().unwrap();
+     assert_eq!(tile.title_bar_height(), bar);
+     let requested = tile.window().requested_size().unwrap();
+-    assert_eq!(f64::from(requested.h) + bar, ws.scrolling().parent_area().size.h);
++    assert_eq!(f64::from(requested.h) + bar, ws.floating().working_area().size.h);
+ 
+     // Back to floating, then full screen: none.
+     check_ops_on_layout(&mut layout, [Op::MaximizeWindowToEdges { id: None }]);
+@@ -4638,13 +4645,11 @@ fn unmaximize_during_fullscreen_does_not_float() {
+         // Maximize then fullscreen.
+         Op::MaximizeWindowToEdges { id: None },
+         Op::FullscreenWindow(1),
+-        // Unmaximize.
+-        Op::MaximizeWindowToEdges { id: None },
+     ];
+ 
+     let mut layout = check_ops(ops);
+ 
+-    // Unmaximize shouldn't have changed the window state since it's fullscreen.
++    // (namiOS's: zoomed, it went full screen as it was first.)
+     let scrolling = layout.active_workspace().unwrap().scrolling();
+     assert!(scrolling.tiles().next().is_some());
+ 
+@@ -4655,8 +4660,9 @@ fn unmaximize_during_fullscreen_does_not_float() {
+     check_ops_on_layout(&mut layout, ops);
+ 
+     // Unfullscreen should return the window back to floating.
+-    let scrolling = layout.active_workspace().unwrap().scrolling();
+-    assert!(scrolling.tiles().next().is_none());
++    let ws = layout.active_workspace().unwrap();
++    assert!(ws.scrolling().tiles().next().is_none());
++    assert!(!ws.floating().is_zoomed(&1));
+ }
+ 
+ #[test]
+diff --git a/src/layout/tests/floating_mac.rs b/src/layout/tests/floating_mac.rs
+new file mode 100644
+index 00000000..078a257e
+--- /dev/null
 +++ b/src/layout/tests/floating_mac.rs
 @@ -0,0 +1,199 @@
 +//! namiOS's Floating: zoom keeps a window floating in its place among the
@@ -620,105 +725,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +    );
 +    assert_eq!(place(&layout, 1), (192, 90, 896, 540));
 +}
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/tests.rs b/src/layout/tests.rs
---- a/src/layout/tests.rs
-+++ b/src/layout/tests.rs
-@@ -15,6 +15,7 @@
- 
- mod animations;
- mod dwindle;
-+mod floating_mac;
- mod fullscreen;
- 
- impl<W: LayoutElement> Default for Layout<W> {
-@@ -240,6 +241,11 @@
-         self.0.pending_sizing_mode.get()
-     }
- 
-+    // (Two windows to an app: 1 and 2 are one app's, 3 and 4 another's, 5 a third's.)
-+    fn app_id(&self) -> Option<String> {
-+        Some(format!("app-{}", self.0.id.div_ceil(2)))
-+    }
-+
-     fn requested_size(&self) -> Option<Size<i32, Logical>> {
-         self.0.requested_size.get()
-     }
-@@ -3548,19 +3554,20 @@
- 
-     let mut layout = check_ops(ops);
- 
--    // Unfullscreening should return the window to the maximized state.
--    let scrolling = layout.active_workspace().unwrap().scrolling();
--    assert!(scrolling.tiles().next().is_some());
-+    // (namiOS's: zoomed, it floats; full screen, it's back as it was first, floating.)
-+    let ws = layout.active_workspace().unwrap();
-+    assert!(ws.scrolling().tiles().next().is_none());
-+    assert!(!ws.floating().is_zoomed(&1));
- 
-     let ops = [
--        // Unmaximize.
-+        // Zoomed again.
-         Op::MaximizeWindowToEdges { id: None },
-     ];
-     check_ops_on_layout(&mut layout, ops);
- 
--    // Unmaximize should return the window back to floating.
--    let scrolling = layout.active_workspace().unwrap().scrolling();
--    assert!(scrolling.tiles().next().is_none());
-+    let ws = layout.active_workspace().unwrap();
-+    assert!(ws.scrolling().tiles().next().is_none());
-+    assert!(ws.floating().is_zoomed(&1));
- }
- 
- fn title_bar_window(id: usize) -> TestWindowParams {
-@@ -3608,13 +3615,13 @@
-     assert_eq!(tile.window_loc().y, bar);
-     assert_eq!(tile.tile_size().h, tile.window_size().h + bar);
- 
--    // Zoomed: still a bar, and the window and bar fill the area together.
-+    // Zoomed: still floating with a bar, and the window and bar fill the area together.
-     check_ops_on_layout(&mut layout, [Op::MaximizeWindowToEdges { id: None }]);
-     let ws = layout.active_workspace().unwrap();
--    let tile = ws.scrolling().tiles().next().unwrap();
-+    let tile = ws.floating().tiles().next().unwrap();
-     assert_eq!(tile.title_bar_height(), bar);
-     let requested = tile.window().requested_size().unwrap();
--    assert_eq!(f64::from(requested.h) + bar, ws.scrolling().parent_area().size.h);
-+    assert_eq!(f64::from(requested.h) + bar, ws.floating().working_area().size.h);
- 
-     // Back to floating, then full screen: none.
-     check_ops_on_layout(&mut layout, [Op::MaximizeWindowToEdges { id: None }]);
-@@ -3670,13 +3677,11 @@
-         // Maximize then fullscreen.
-         Op::MaximizeWindowToEdges { id: None },
-         Op::FullscreenWindow(1),
--        // Unmaximize.
--        Op::MaximizeWindowToEdges { id: None },
-     ];
- 
-     let mut layout = check_ops(ops);
- 
--    // Unmaximize shouldn't have changed the window state since it's fullscreen.
-+    // (namiOS's: zoomed, it went full screen as it was first.)
-     let scrolling = layout.active_workspace().unwrap().scrolling();
-     assert!(scrolling.tiles().next().is_some());
- 
-@@ -3687,8 +3692,9 @@
-     check_ops_on_layout(&mut layout, ops);
- 
-     // Unfullscreen should return the window back to floating.
--    let scrolling = layout.active_workspace().unwrap().scrolling();
--    assert!(scrolling.tiles().next().is_none());
-+    let ws = layout.active_workspace().unwrap();
-+    assert!(ws.scrolling().tiles().next().is_none());
-+    assert!(!ws.floating().is_zoomed(&1));
- }
- 
- #[test]
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/tile.rs b/src/layout/tile.rs
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index 5070fc7e..5124091c 100644
 --- a/src/layout/tile.rs
 +++ b/src/layout/tile.rs
-@@ -76,6 +76,10 @@
+@@ -76,6 +76,10 @@ pub struct Tile<W: LayoutElement> {
      /// Where it was dropped, dragged to tile (namiOS's Tiling): it goes there.
      pub(super) tiling_drop: Option<Point<f64, Logical>>,
  
@@ -729,7 +740,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      /// The size that the window should assume when going floating.
      ///
      /// This is generally the last size the window had when it was floating. It can be unknown if
-@@ -225,6 +229,7 @@
+@@ -230,6 +234,7 @@ impl<W: LayoutElement> Tile<W> {
              size_before_snap: None,
              pos_before_snap: None,
              tiling_drop: None,
@@ -737,7 +748,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              floating_window_size: None,
              floating_pos: None,
              floating_preset_width_idx: None,
-@@ -955,6 +960,7 @@
+@@ -997,6 +1002,7 @@ impl<W: LayoutElement> Tile<W> {
              window_size: self.window().size().into(),
              tile_pos_in_workspace_view: None,
              window_offset_in_tile: self.window_loc().into(),
@@ -745,7 +756,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          }
      }
  
-@@ -1362,6 +1368,7 @@
+@@ -1406,6 +1412,7 @@ impl<W: LayoutElement> Tile<W> {
                  self.window.title(),
                  self.is_active,
                  self.window.title_bar_hover(),
@@ -753,10 +764,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
                  win_alpha,
              );
              if let Some(elem) = elem {
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/workspace.rs b/src/layout/workspace.rs
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+index c884904f..983992ec 100644
 --- a/src/layout/workspace.rs
 +++ b/src/layout/workspace.rs
-@@ -642,9 +642,15 @@
+@@ -657,9 +657,15 @@ impl<W: LayoutElement> Workspace<W> {
                  let activate = activate.map_smart(|| !self.is_active_pending_fullscreen());
  
                  // If the tile is pending maximized or fullscreen, open it in the scrolling layout
@@ -775,7 +787,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
                      if activate || self.scrolling.is_empty() {
                          self.floating_is_active = FloatingActive::Yes;
-@@ -1298,6 +1304,8 @@
+@@ -1317,6 +1323,8 @@ impl<W: LayoutElement> Workspace<W> {
          if self.floating.has_window(window) {
              if is_fullscreen {
                  restore_to_floating = true;
@@ -784,7 +796,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
                  // Tiling: its place is kept for it.
                  self.floating.keep_place(window);
                  self.move_window_between_spaces(Some(window));
-@@ -1362,6 +1370,13 @@
+@@ -1381,6 +1389,13 @@ impl<W: LayoutElement> Workspace<W> {
      }
  
      pub fn set_maximized(&mut self, window: &W::Id, maximize: bool) {
@@ -798,7 +810,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          let mut restore_to_floating = false;
          if self.floating.has_window(window) {
              if maximize {
-@@ -1435,6 +1450,10 @@
+@@ -1454,6 +1469,10 @@ impl<W: LayoutElement> Workspace<W> {
          if let Some(col) = self.scrolling.columns().find(|col| col.contains(window)) {
              current = col.is_pending_maximized();
          }
@@ -809,7 +821,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          self.set_maximized(window, !current);
      }
-@@ -1446,6 +1465,8 @@
+@@ -1465,6 +1484,8 @@ impl<W: LayoutElement> Workspace<W> {
              if let Some(id) = id.cloned().or(active_id) {
                  if self.floating.has_window(&id) {
                      let tiled = self.floating.is_tiled(&id);
@@ -818,7 +830,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
                      self.floating.set_tiled(&id, !tiled);
                      return;
                  }
-@@ -1469,6 +1490,8 @@
+@@ -1488,6 +1509,8 @@ impl<W: LayoutElement> Workspace<W> {
              .map(|(_, pos, _)| pos);
  
          if self.floating.has_window(&id) {
@@ -827,7 +839,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              let mut removed = self.floating.remove_tile(&id);
              // It doesn't float now: no title bar (one that's maximized gets it back).
              removed.tile.title_bar_allowed = false;
-@@ -1936,6 +1959,10 @@
+@@ -1966,6 +1989,10 @@ impl<W: LayoutElement> Workspace<W> {
          true
      }
  
@@ -838,10 +850,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      pub fn activate_window(&mut self, window: &W::Id) -> bool {
          if self.floating.activate_window(window) {
              self.floating_is_active = FloatingActive::Yes;
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/ui/title_bar.rs b/src/ui/title_bar.rs
+diff --git a/src/ui/title_bar.rs b/src/ui/title_bar.rs
+index 119e6a67..c108da8f 100644
 --- a/src/ui/title_bar.rs
 +++ b/src/ui/title_bar.rs
-@@ -31,7 +31,7 @@
+@@ -31,7 +31,7 @@ const GAP: f64 = 6.;
  const LEFT: f64 = 10.;
  /// What's around a button that still clicks it.
  const SLACK: f64 = 3.;
@@ -850,7 +863,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
  /// Whether the desktop is dark now.
  static DARK: AtomicBool = AtomicBool::new(false);
-@@ -151,6 +151,7 @@
+@@ -151,6 +151,7 @@ impl TitleBar {
          title: String,
          focused: bool,
          hover: Option<TitleBarPart>,
@@ -858,7 +871,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          alpha: f32,
      ) -> Option<PrimaryGpuTextureRenderElement> {
          let radius = radius.clamp(0., HEIGHT);
-@@ -166,7 +167,7 @@
+@@ -166,7 +167,7 @@ impl TitleBar {
              title,
              focused,
              hover,
@@ -867,7 +880,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          };
  
          let mut drawn = self.drawn.borrow_mut();
-@@ -271,11 +272,12 @@
+@@ -271,11 +272,12 @@ fn draw_mark(
  fn draw(renderer: &mut GlesRenderer, look: &Look) -> anyhow::Result<TextureBuffer<GlesTexture>> {
      let _span = tracy_client::span!("title_bar::draw");
  
@@ -884,7 +897,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      };
      let background = if look.focused { panel } else { ground };
  
-@@ -350,7 +352,7 @@
+@@ -350,7 +352,7 @@ fn draw(renderer: &mut GlesRenderer, look: &Look) -> anyhow::Result<TextureBuffe
              let (tw, th) = layout.pixel_size();
              let x = ((wf - f64::from(tw)) / 2.).max(clear).round();
              let y = ((bar - f64::from(th)) / 2.).round();
@@ -893,10 +906,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              cr.set_source_rgba(r, g, b, a);
              cr.move_to(x, y);
              pangocairo::functions::show_layout(&cr, &layout);
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/window/mapped.rs b/src/window/mapped.rs
+diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+index b4f2aac0..7dcc697e 100644
 --- a/src/window/mapped.rs
 +++ b/src/window/mapped.rs
-@@ -1384,6 +1384,10 @@
+@@ -1522,6 +1522,10 @@ impl LayoutElement for Mapped {
          with_toplevel_role(self.toplevel(), |role| role.title.clone()).unwrap_or_default()
      }
  
@@ -907,10 +921,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      fn title_bar_hover(&self) -> Option<TitleBarPart> {
          self.title_bar_hover.get()
      }
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/window/mod.rs b/src/window/mod.rs
+diff --git a/src/window/mod.rs b/src/window/mod.rs
+index 6a36fec9..e6564f85 100644
 --- a/src/window/mod.rs
 +++ b/src/window/mod.rs
-@@ -124,6 +124,9 @@
+@@ -135,6 +135,9 @@ pub struct ResolvedWindowRules {
      /// decorations it asked for.
      pub title_bar: Option<bool>,
  
@@ -920,7 +935,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      /// Background effect configuration.
      pub background_effect: BackgroundEffect,
  
-@@ -309,6 +312,9 @@
+@@ -334,6 +337,9 @@ impl ResolvedWindowRules {
                  if let Some(x) = rule.title_bar {
                      resolved.title_bar = Some(x);
                  }

@@ -1,0 +1,8 @@
+// Glasses of water today: a tile in Control Center, and a widget.
+package water {
+	files {
+		~/.local/share/nami/components/water {
+			source ./component
+		}
+	}
+}

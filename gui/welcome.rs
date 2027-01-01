@@ -654,7 +654,7 @@ impl Welcome {
         set_mine(&["namios", "appearance", "accent"], accent);
         {
             let look = &own_file()["namios"]["appearance"];
-            crate::themes::apply(look["theme"].as_str(), Some(accent), look["design"].as_str());
+            crate::themes::apply(look["theme"].as_str(), Some(accent), crate::designs::named(look));
         }
         cx.notify();
     }

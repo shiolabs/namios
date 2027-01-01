@@ -1,0 +1,13 @@
+user ada {
+	namios {
+		appearance {
+			look "light"
+			design "crystal"
+			glass "strong"
+			wallpaper "/run/current-system/sw/etc/backgrounds/sea-ice.jpg"
+		}
+		components {
+			side-rail
+		}
+	}
+}

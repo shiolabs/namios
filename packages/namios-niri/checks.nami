@@ -11,6 +11,6 @@ test "in the desktop: niri started, with its config" {
 
 // In the newest system: what starts next, even before the restart after an update.
 test "namiOS's own niri runs, not the catalog's" {
-	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); readlink -f "$n/sw/bin/niri" | grep -q "niri-26.04-nami" && echo there )`
+	command `( n=$(ls -d /nix/var/nami/os/system-* | sort -t- -k2 -n | tail -1); readlink -f "$n/sw/bin/niri" | grep -q "niri-26.12-nami" && echo there )`
 	expect "^there"
 }

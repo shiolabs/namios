@@ -9,7 +9,9 @@ use gpui::{Context, Div, FontWeight, div, relative, rgb};
 use serde_json::{Value, json};
 
 use super::preferences::{card, row};
-use crate::look::{Stop, px, text};
+use crate::look::{Stop, Type, px, text};
+use crate::tip::Tip;
+use crate::icons::glyph;
 use crate::ui::{color, pill};
 use crate::Shell;
 
@@ -45,27 +47,52 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// On its tile; `command`'s name for it; its icon.
     fn said(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Kind::Apps => ("Apps and system", "Apps for everyone on this computer, Flathub apps and namiOS itself, including earlier versions you can go back to.", "apps"),
-            Kind::Files => ("Your files", "Everything in your home folder not listed below.", "files"),
-            Kind::Bundles => ("Bundles", "Shared files that apps installed from a single file use.", "bundles"),
-            Kind::Machines => ("Virtual machines and containers", "From Boxes, Podman and Docker. Remove them in the app that created them.", "machines"),
-            Kind::Caches => ("Caches", "Temporary files that make apps faster. Apps recreate them as needed.", "caches"),
-            Kind::Trash => ("Trash", "Items in the Trash until you empty it.", "trash"),
-            Kind::Other => ("Other", "Other users' files, system logs and settings.", "other"),
+            Kind::Apps => ("Apps & System", "apps", "apps"),
+            Kind::Files => ("Your Files", "files", "folder"),
+            Kind::Bundles => ("Bundles", "bundles", "package"),
+            Kind::Machines => ("Virtual Machines", "machines", "monitor"),
+            Kind::Caches => ("Caches", "caches", "zap"),
+            Kind::Trash => ("Trash", "trash", "trash"),
+            Kind::Other => ("Other", "other", "disk"),
         }
     }
 
+    /// Over its tile.
+    fn about(self) -> &'static str {
+        match self {
+            Kind::Apps => "Apps for everyone on this computer, Flathub apps, and namiOS with its earlier versions.",
+            Kind::Files => "Your home folder, without what the other tiles count.",
+            Kind::Bundles => "Files shared by apps installed from a single file.",
+            Kind::Machines => "Boxes, Podman and Docker. Remove them in the app that made them.",
+            Kind::Caches => "Temporary files. Apps make them again when needed.",
+            Kind::Trash => "Kept until you empty the Trash.",
+            Kind::Other => "Other people's files, logs and system settings.",
+        }
+    }
+
+    /// One scale of slates, the largest kinds the strongest; the trash, which can go, apart.
     fn colour(self) -> u32 {
         match self {
-            Kind::Apps => color::accent(),
-            Kind::Files => color::deep(),
-            Kind::Bundles => 0x7d8fb3,
-            Kind::Machines => 0x8a7a9e,
-            Kind::Caches => 0xa3acbd,
-            Kind::Trash => 0x9aa59a,
-            Kind::Other => color::faint(),
+            Kind::Apps => color::deep(),
+            Kind::Files => color::accent(),
+            _ => {
+                let (light, dark) = self.shades();
+                if color::DARK.load(std::sync::atomic::Ordering::Relaxed) { dark } else { light }
+            }
+        }
+    }
+
+    /// In light and in dark.
+    fn shades(self) -> (u32, u32) {
+        match self {
+            Kind::Bundles => (0x8b7fa8, 0xa79bc4),
+            Kind::Machines => (0x5f8f8c, 0x7fb3ae),
+            Kind::Caches => (0x7f90ac, 0x7887a3),
+            Kind::Trash => (0x9c7b8f, 0xb896ab),
+            _ => (0x8c929f, 0x747c8c),
         }
     }
 }
@@ -165,7 +192,7 @@ pub fn command(args: &[String]) -> bool {
     let u = read();
     println!("disk {} free {}", u.size, u.free);
     for p in &u.pieces {
-        println!("{} {}", p.kind.said().2, p.bytes);
+        println!("{} {}", p.kind.said().1, p.bytes);
     }
     match &u.cleanup {
         Some(Ok(c)) => println!("can-go {} steps {}", c.bytes, c.steps.len()),
@@ -309,50 +336,103 @@ fn cleaning(r: &crate::Run) -> (String, Option<f32>) {
     (format!("Removing {done} of {total} items…"), Some(done as f32 / total.max(1) as f32))
 }
 
+/// What earlier versions take, the button that frees it, and after how long they go by themselves.
 fn old_versions(g: &mut Shell, usage: &Usage, running: bool, cx: &mut Context<Shell>) -> Vec<Div> {
     let (age, keep) = cleanup_of(g);
-    let on = age != "off";
     let keep = match &usage.cleanup {
         Some(Ok(c)) => c.keep,
         _ => keep,
     };
-    let kept = format!("The current version and the {keep} most recent always stay.");
     let going = g.run.as_ref().filter(|r| r.title == CLEANING && r.finished.is_none()).map(cleaning);
+    let quiet = |said: String| div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(said).into_any_element();
     let first = match (&usage.cleanup, going) {
         (_, Some((said, part))) => div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(row("Old versions of apps", &said, div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child("Cleaning Up…").into_any_element(), false))
+            .child(row("Earlier Versions", &said, quiet("Cleaning Up…".into()), false))
             .child(div().px(px(crate::look::shape::MODULE_INSET)).pb(px(10.)).child(crate::motion::bar("storage-cleaning", part, 4., color::accent()))),
         (Some(Ok(c)), None) => {
             let amount = match (c.bytes, c.steps.len()) {
-                (0, 0) => "None".to_string(),
+                (0, 0) => "None to remove".to_string(),
                 (0, n) => format!("{n} version{}", if n == 1 { "" } else { "s" }),
                 (b, _) => size(b),
             };
             let something = c.bytes > 0 || !c.steps.is_empty();
-            let hint = if something { "Kept so you can go back to them with Undo." } else { "There are no old versions to remove." };
-            let button = something.then(|| pill("storage-gc".into(), "Clean Up Now", false).when(!running, |b| b.stop(cx).on_click(cx.listener(|g, _, _, cx| g.start(CLEANING, crate::nami::clean_up_now(), cx)))));
-            let control = div().flex().items_center().gap(px(10.)).children(button).child(div().min_w(px(70.)).flex().justify_end().child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(amount)));
-            row("Old versions of apps", hint, control.into_any_element(), false)
+            let button = something.then(|| pill("storage-gc".into(), "Clean Up", true).when(!running, |b| b.stop(cx).on_click(cx.listener(|g, _, _, cx| g.start(CLEANING, crate::nami::clean_up_now(), cx)))));
+            row("Earlier Versions", &format!("The {keep} most recent always stay."), div().flex().items_center().gap(px(10.)).child(quiet(amount)).children(button).into_any_element(), false)
         }
-        (Some(Err(why)), None) => row("Old versions of apps", &format!("Couldn't check for old versions. {why}"), div().into_any_element(), false),
-        (None, None) => row("Old versions of apps", "Calculating…", div().into_any_element(), false),
+        (Some(Err(why)), None) => row("Earlier Versions", &format!("Couldn't check. {why}"), div().into_any_element(), false),
+        (None, None) => row("Earlier Versions", "Calculating…", div().into_any_element(), false),
     };
-    let label = "Automatically remove old versions";
-    let hint = if on { format!("After {}. {kept}", age_words(&age)) } else { "Old versions stay until you click Clean Up Now.".to_string() };
-    let toggle = super::preferences::said_switch(super::preferences::switch(gpui::ElementId::Name("storage-auto-clean".into()), on), label, on).stop(cx).on_click(cx.listener(move |g, _, _, cx| set_after(g, if on { "off" } else { "30d" }, cx)));
     let mut choices: Vec<(String, String)> = AFTER.iter().map(|(a, w)| (a.to_string(), w.to_string())).collect();
     if !choices.iter().any(|(a, _)| *a == age) {
         choices.insert(choices.len() - 1, (age.clone(), age_words(&age)));
     }
-    let picker = super::preferences::choice_popup("storage-clean-after".into(), "Remove old versions after", choices, &age, |g, value, cx| set_after(g, &value, cx), cx);
-    let mut rows = vec![first, row(label, &hint, toggle.into_any_element(), !on)];
-    if on {
-        rows.push(row("Remove old versions after", "", picker.into_any_element(), true));
-    }
-    rows
+    let after = crate::look::segments().children(choices.into_iter().map(|(a, said)| {
+        let on = a == age;
+        crate::look::segment(gpui::ElementId::Name(format!("storage-after-{a}").into()), said, on).role(gpui::Role::RadioButton).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False }).stop(cx).on_click(cx.listener(move |g, _, _, cx| {
+            if !on {
+                set_after(g, &a, cx);
+            }
+        }))
+    }));
+    vec![first, row("Remove Automatically After", "", after.into_any_element(), true)]
+}
+
+/// The disk in one bar: each kind in its colour, as wide as it is, and the free rest.
+fn disk(usage: &Usage) -> Div {
+    let used = usage.size.saturating_sub(usage.free);
+    let total = usage.size.max(1) as f32;
+    let parts = usage.pieces.iter().filter(|p| !p.elsewhere && p.bytes as f32 / total >= 0.002);
+    let bar = div()
+        .flex()
+        .gap(px(2.))
+        .w_full()
+        .h(px(28.))
+        .rounded(crate::look::round(8.))
+        .overflow_hidden()
+        .bg(color::level_track())
+        .children(parts.enumerate().map(|(i, p)| div().when(i == 0, |d| d.rounded_l(crate::look::round(8.))).h_full().min_w(px(3.)).w(relative((p.bytes as f32 / total).min(1.))).bg(rgb(p.kind.colour()))));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .p(px(16.))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .justify_between()
+                .child(div().flex().items_end().gap(px(6.)).child(div().type_size(text::TITLE).line_height(relative(1.)).font_weight(FontWeight::SEMIBOLD).child(size(usage.free))).child(div().text_size(px(text::BODY)).line_height(relative(1.15)).text_color(rgb(color::muted())).child("available")))
+                .child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(format!("{} of {} used", size(used), size(usage.size)))),
+        )
+        .child(bar)
+}
+
+/// A kind: its icon in its colour, how much, its name, and what frees it.
+fn tile(p: &Piece, action: Option<gpui::AnyElement>) -> gpui::AnyElement {
+    let (name, id, icon) = p.kind.said();
+    let none = p.bytes == 0;
+    let about = if p.elsewhere { format!("{} On a separate disk.", p.kind.about()) } else { p.kind.about().to_string() };
+    crate::look::module()
+        .id(gpui::ElementId::Name(format!("storage-{id}").into()))
+        .tip(about)
+        .h(px(124.))
+        .min_w_0()
+        .p(px(14.))
+        .flex()
+        .flex_col()
+        .justify_between()
+        .child(div().flex().items_center().justify_between().h(px(crate::look::shape::PUSH)).child(glyph(icon, 20., if none { color::faint() } else { p.kind.colour() })).children(action))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().type_size(text::SECTION).font_weight(FontWeight::SEMIBOLD).when(none, |d| d.text_color(rgb(color::muted()))).child(size(p.bytes)))
+                .child(div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(crate::tip::cut(name.to_string()))),
+        )
+        .into_any_element()
 }
 
 pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
@@ -361,69 +441,66 @@ pub fn page(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
     };
     let busy = g.os.settings.storage_busy;
     let running = g.run.as_ref().is_some_and(|r| r.finished.is_none());
-    let used = usage.size.saturating_sub(usage.free);
-    let total = usage.size.max(1) as f32;
-    let shown: Vec<&Piece> = usage.pieces.iter().filter(|p| p.bytes > 0 && !p.elsewhere).collect();
-    let bar = div().flex().w_full().h(px(14.)).rounded(crate::look::round(4.)).overflow_hidden().bg(color::level_track()).children(shown.iter().map(|p| div().h_full().w(relative((p.bytes as f32 / total).min(1.))).bg(rgb(p.kind.colour()))));
-    let legend = div().flex().flex_wrap().gap(px(14.)).children(shown.iter().map(|p| div().flex().items_center().gap(px(6.)).child(div().size(px(9.)).rounded_full().bg(rgb(p.kind.colour()))).child(div().text_size(px(text::META)).text_color(rgb(color::muted())).child(p.kind.said().0))));
-    let top = div()
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .p(px(crate::look::shape::MODULE_INSET))
-        .child(div().flex().justify_between().child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(format!("{} of {} used", size(used), size(usage.size)))).child(div().text_size(px(text::BODY)).text_color(rgb(color::muted())).child(format!("{} available", size(usage.free)))))
-        .child(bar)
-        .child(legend);
+    let asks = busy.is_none() && g.os.settings.removing.as_deref() == Some("storage-trash");
     let old = old_versions(g, &usage, running, cx);
-    let n = usage.pieces.len();
-    let rows: Vec<Div> = usage.pieces.iter().enumerate().map(|(i, p)| {
-        let (name, about, _) = p.kind.said();
-        let about = if p.elsewhere { format!("{about} Stored on a separate disk.") } else { about.to_string() };
-        let about = if p.kind == Kind::Trash && g.os.settings.removing.as_deref() == Some("storage-trash") { "The items in the Trash are erased permanently. You can't undo this.".to_string() } else { about };
-        let amount = div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child(size(p.bytes));
-        let action = match p.kind {
-            Kind::Bundles if p.bytes > 0 => Some(usage.to_clean.clone()).filter(|l| !l.is_empty()).map(|list| {
-                let label = if busy == Some("bundles") { "Cleaning Up…" } else { "Clean Up" };
-                pill("storage-bundles".into(), label, false).when(busy.is_none(), |b| b.stop(cx).on_click(cx.listener(move |g, _, _, cx| {
-                    let list = list.clone();
-                    free(g, "bundles", move || {
-                        for (bundle, flag) in list {
-                            crate::bounded::output(std::process::Command::new(bundle).arg(flag), Duration::from_secs(300));
-                        }
-                    }, cx)
-                }))).into_any_element()
-            }),
-            // Emptying can't be undone: the first press asks.
-            Kind::Trash if p.bytes > 0 && busy.is_none() && g.os.settings.removing.as_deref() == Some("storage-trash") => Some(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(pill("storage-trash-cancel".into(), "Cancel", false).stop(cx).on_click(cx.listener(|g, _, _, cx| {
-                        g.os.settings.removing = None;
+    // (Machines and bundles are for those who have some.)
+    let shown = usage.pieces.iter().filter(|p| p.bytes > 0 || !matches!(p.kind, Kind::Machines | Kind::Bundles));
+    let mut tiles: Vec<gpui::AnyElement> = shown
+        .map(|p| {
+            let action = match p.kind {
+                Kind::Bundles if p.bytes > 0 && !usage.to_clean.is_empty() => {
+                    let list = usage.to_clean.clone();
+                    let label = if busy == Some("bundles") { "Cleaning Up…" } else { "Clean Up" };
+                    Some(pill("storage-clean-bundles".into(), label, false).when(busy.is_none(), |b| b.stop(cx).on_click(cx.listener(move |g, _, _, cx| {
+                        let list = list.clone();
+                        free(g, "bundles", move || {
+                            for (bundle, flag) in list {
+                                crate::bounded::output(std::process::Command::new(bundle).arg(flag), Duration::from_secs(300));
+                            }
+                        }, cx)
+                    }))).into_any_element())
+                }
+                Kind::Trash if p.bytes > 0 && !asks => {
+                    let label = if busy == Some("trash") { "Emptying…" } else { "Empty" };
+                    Some(pill("storage-empty".into(), label, false).when(busy.is_none(), |b| b.stop(cx).on_click(cx.listener(|g, _, _, cx| {
+                        g.os.settings.removing = Some("storage-trash".into());
                         cx.notify();
-                    })))
-                    .child(pill("storage-trash".into(), "Erase Permanently", true).stop(cx).on_click(cx.listener(|g, _, _, cx| {
-                        g.os.settings.removing = None;
-                        free(g, "trash", empty_trash, cx)
-                    })))
-                    .into_any_element(),
-            ),
-            Kind::Trash if p.bytes > 0 => {
-                let label = if busy == Some("trash") { "Emptying…" } else { "Empty Trash" };
-                Some(pill("storage-trash".into(), label, false).when(busy.is_none(), |b| b.stop(cx).on_click(cx.listener(|g, _, _, cx| {
-                    g.os.settings.removing = Some("storage-trash".into());
+                    }))).into_any_element())
+                }
+                _ => None,
+            };
+            tile(p, action)
+        })
+        .collect();
+    // Whole rows only.
+    let columns = if tiles.len() % 4 == 0 || tiles.len() > 6 { 4 } else { 3 };
+    while tiles.len() % columns != 0 {
+        tiles.push(div().into_any_element());
+    }
+    // Emptying can't be undone: the first press asks.
+    let asked = asks.then(|| {
+        card("", vec![row(
+            "Empty the Trash?",
+            "You can't undo this.",
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(pill("storage-trash-cancel".into(), "Cancel", false).stop(cx).on_click(cx.listener(|g, _, _, cx| {
+                    g.os.settings.removing = None;
                     cx.notify();
-                }))).into_any_element())
-            }
-            _ => None,
-        };
-        let control = div().flex().items_center().gap(px(10.)).children(action).child(div().min_w(px(70.)).flex().justify_end().child(amount));
-        row(name, &about, control.into_any_element(), i + 1 == n)
-    }).collect();
-    body.child(card("", vec![top]))
-        .child(card("Old Versions", old))
-        .child(card("Usage", rows))
-        .child(crate::look::footnote("Apps and system files are shared by everyone on this computer. Many are shared between apps."))
+                })))
+                .child(pill("storage-trash-erase".into(), "Empty Trash", true).stop(cx).on_click(cx.listener(|g, _, _, cx| {
+                    g.os.settings.removing = None;
+                    free(g, "trash", empty_trash, cx)
+                })))
+                .into_any_element(),
+            true,
+        )])
+    });
+    body.child(card("", vec![disk(&usage)]))
+        .child(div().grid().grid_cols(columns as u16).gap(px(12.)).children(tiles))
+        .children(asked)
+        .child(card("", old))
 }
 
 #[cfg(test)]
@@ -437,6 +514,14 @@ mod tests {
         assert_eq!(size(340_000_000), "340 MB");
         assert_eq!(size(1_240_000_000), "1.2 GB");
         assert_eq!(size(512_000_000_000), "512 GB");
+    }
+
+    #[test]
+    fn its_icons_can_be_seen() {
+        for kind in [Kind::Bundles, Kind::Machines, Kind::Caches, Kind::Trash, Kind::Other] {
+            let (light, dark) = kind.shades();
+            assert!(color::contrast(light, 0xfbfbfc) >= 3. && color::contrast(dark, 0x24272e) >= 3., "{kind:?}");
+        }
     }
 
     #[test]

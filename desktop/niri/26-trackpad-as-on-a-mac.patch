@@ -1,19 +1,21 @@
-diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/Cargo.toml work/Cargo.toml
---- base/Cargo.toml	2026-04-25 13:19:21.000000000 +0200
-+++ work/Cargo.toml	2026-12-08 17:21:25.114715617 +0100
-@@ -73,7 +73,7 @@
- futures-util = { version = "0.3.32", default-features = false, features = ["std", "io"] }
+diff --git a/Cargo.toml b/Cargo.toml
+index c9acebe5..4a2d5bab 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -80,7 +80,7 @@ fastrand = "2.5.0"
+ futures-util = { version = "0.3", default-features = false, features = ["std", "io"] }
  git-version = "0.3.9"
- glam = "0.32.1"
+ glam = "0.34"
 -input = { version = "0.10.0", features = ["libinput_1_21"] }
 +input = { version = "0.10.0", features = ["libinput_1_28"] }
  keyframe = { version = "1.1.1", default-features = false }
- libc = "0.2.185"
- libdisplay-info = "0.3.0"
-diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-config/src/gestures.rs work/niri-config/src/gestures.rs
---- base/niri-config/src/gestures.rs	2026-04-25 13:19:21.000000000 +0200
-+++ work/niri-config/src/gestures.rs	2026-12-08 17:19:32.039740110 +0100
-@@ -6,6 +6,9 @@
+ libc = "0.2.189"
+ libdisplay-info = "0.4.0"
+diff --git a/niri-config/src/gestures.rs b/niri-config/src/gestures.rs
+index dcf296ac..56425e4e 100644
+--- a/niri-config/src/gestures.rs
++++ b/niri-config/src/gestures.rs
+@@ -6,6 +6,9 @@ pub struct Gestures {
      pub dnd_edge_view_scroll: DndEdgeViewScroll,
      pub dnd_edge_workspace_switch: DndEdgeWorkspaceSwitch,
      pub hot_corners: HotCorners,
@@ -23,7 +25,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-co
  }
  
  #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
-@@ -16,6 +19,8 @@
+@@ -16,6 +19,8 @@ pub struct GesturesPart {
      pub dnd_edge_workspace_switch: Option<DndEdgeWorkspaceSwitchPart>,
      #[knuffel(child)]
      pub hot_corners: Option<HotCorners>,
@@ -32,7 +34,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-co
  }
  
  impl MergeWith<GesturesPart> for Gestures {
-@@ -26,6 +31,118 @@
+@@ -26,6 +31,118 @@ impl MergeWith<GesturesPart> for Gestures {
              dnd_edge_workspace_switch,
          );
          merge_clone!((self, part), hot_corners);
@@ -151,13 +153,14 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-co
      }
  }
  
-diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-config/src/input.rs work/niri-config/src/input.rs
---- base/niri-config/src/input.rs	2026-12-08 17:17:59.013915316 +0100
-+++ work/niri-config/src/input.rs	2026-12-08 17:19:28.204662937 +0100
-@@ -221,6 +221,19 @@
-     pub middle_emulation: bool,
-     #[knuffel(child)]
+diff --git a/niri-config/src/input.rs b/niri-config/src/input.rs
+index 1952ba8c..241963f0 100644
+--- a/niri-config/src/input.rs
++++ b/niri-config/src/input.rs
+@@ -232,6 +232,19 @@ pub struct Touchpad {
      pub scroll_factor: Option<ScrollFactor>,
+     #[knuffel(child, unwrap(argument))]
+     pub pinch_sensitivity: Option<FloatOrInt<0, 100>>,
 +    /// nami's niri: how far the pointer goes for how fast the fingers move, as a curve
 +    /// (libinput's custom acceleration profile, made for each touchpad from its resolution): the
 +    /// first value is the step, in mm/s of finger speed; the rest are how far the pointer goes,
@@ -174,7 +177,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-co
  }
  
  #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
-@@ -517,6 +530,25 @@
+@@ -592,6 +605,25 @@ mod tests {
  
      use super::*;
  
@@ -200,12 +203,13 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-co
      #[track_caller]
      fn do_parse(text: &str) -> Input {
          let part = knuffel::parse("test.kdl", text)
-diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-config/src/lib.rs work/niri-config/src/lib.rs
---- base/niri-config/src/lib.rs	2026-12-08 17:17:59.080754233 +0100
-+++ work/niri-config/src/lib.rs	2026-12-08 17:22:20.918931788 +0100
-@@ -1047,6 +1047,9 @@
-                             vertical: None,
-                         },
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index 3539a244..c5826927 100644
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1556,6 +1556,9 @@ mod tests {
+                             1.8,
+                         ),
                      ),
 +                    pointer_curve: None,
 +                    scroll_curve: None,
@@ -213,7 +217,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-co
                  },
                  mouse: Mouse {
                      off: false,
-@@ -1711,6 +1714,7 @@
+@@ -2238,6 +2241,7 @@ mod tests {
                      bottom_left: false,
                      bottom_right: false,
                  },
@@ -221,10 +225,11 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/niri-co
              },
              overview: Overview {
                  zoom: 0.5,
-diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/backend/tty.rs work/src/backend/tty.rs
---- base/src/backend/tty.rs	2026-04-25 13:19:21.000000000 +0200
-+++ work/src/backend/tty.rs	2026-12-08 17:21:25.114546173 +0100
-@@ -62,6 +62,22 @@
+diff --git a/src/backend/tty.rs b/src/backend/tty.rs
+index efaf3c90..75a7be8d 100644
+--- a/src/backend/tty.rs
++++ b/src/backend/tty.rs
+@@ -63,6 +63,22 @@ use wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_
  use wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
  
  use super::{IpcOutputMap, RenderResult};
@@ -247,7 +252,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/bac
  use crate::backend::OutputId;
  use crate::frame_clock::FrameClock;
  use crate::niri::{Niri, RedrawState, State};
-@@ -430,7 +446,8 @@
+@@ -455,7 +471,8 @@ impl Tty {
              .register_dispatcher(udev_dispatcher.clone())
              .unwrap();
  
@@ -257,33 +262,36 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/bac
          unsafe { init_libinput_plugin_system(&libinput) };
          {
              let _span = tracy_client::span!("Libinput::udev_assign_seat");
-diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/input/mod.rs work/src/input/mod.rs
---- base/src/input/mod.rs	2026-12-08 17:17:59.074058091 +0100
-+++ work/src/input/mod.rs	2026-12-08 17:23:56.127876578 +0100
-@@ -4127,14 +4127,14 @@
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 06b0a757..9d554fb3 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -5043,15 +5043,16 @@ impl State {
              return;
          }
  
--        if event.fingers() == 3 {
--            self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
--
--            // We handled this event.
--            return;
--        } else if event.fingers() == 4 {
--            self.niri.layout.overview_gesture_begin();
--            self.niri.queue_redraw_all();
 +        // nami's niri: which swipes are the desktop's is the config's (`gestures {
 +        // touchpad-swipes {} }`); what one does is known once it's gone far enough to tell its
 +        // way, sideways or up and down.
-+        let fingers = event.fingers();
-+        if self.niri.config.borrow().gestures.swipe_taken(fingers) {
-+            self.niri.gesture_swipe_cumulative = Some((0., 0., fingers));
-+            self.niri.gesture_swipe_taken = true;
-+            self.niri.gesture_swipe_workspaces_sideways = false;
+         if !self.niri.is_locked() {
+-            if event.fingers() == 3 {
+-                self.niri.gesture_swipe_3f_cumulative = Some((0., 0.));
+-
+-                // We handled this event.
+-                return;
+-            } else if event.fingers() == 4 {
+-                self.niri.layout.overview_gesture_begin();
+-                self.niri.queue_redraw_all();
++            let fingers = event.fingers();
++            let taken = self.niri.config.borrow().gestures.swipe_taken(fingers);
++            if taken {
++                self.niri.gesture_swipe_cumulative = Some((0., 0., fingers));
++                self.niri.gesture_swipe_taken = true;
++                self.niri.gesture_swipe_workspaces_sideways = false;
  
-             // We handled this event.
-             return;
-@@ -4185,17 +4185,26 @@
+                 // We handled this event.
+                 return;
+@@ -5103,17 +5104,26 @@ impl State {
  
          let is_overview_open = self.niri.layout.is_overview_open();
  
@@ -315,7 +323,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/inp
                          let output_ws = if is_overview_open {
                              self.niri.workspace_under_cursor(true)
                          } else {
-@@ -4214,6 +4223,9 @@
+@@ -5132,6 +5142,9 @@ impl State {
                                  .view_offset_gesture_begin(&output, Some(ws_idx), true);
                          }
                      } else {
@@ -325,8 +333,8 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/inp
                          self.niri
                              .layout
                              .workspace_switch_gesture_begin(&output, true);
-@@ -4225,10 +4237,15 @@
-         let timestamp = Duration::from_micros(event.time());
+@@ -5143,10 +5156,15 @@ impl State {
+         let timestamp = Duration::from_micros(event.time().micros());
  
          let mut handled = false;
 +        let workspaces_delta = if self.niri.gesture_swipe_workspaces_sideways {
@@ -342,7 +350,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/inp
          if let Some(output) = res {
              if let Some(output) = output {
                  self.niri.queue_redraw(&output);
-@@ -4258,7 +4275,9 @@
+@@ -5176,7 +5194,9 @@ impl State {
              handled = true;
          }
  
@@ -353,7 +361,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/inp
              // We handled this event.
              return;
          }
-@@ -4279,7 +4298,9 @@
+@@ -5197,7 +5217,9 @@ impl State {
      }
  
      fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
@@ -364,7 +372,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/inp
  
          let mut handled = false;
          let res = self.niri.layout.workspace_switch_gesture_end(Some(true));
-@@ -4300,7 +4321,7 @@
+@@ -5218,7 +5240,7 @@ impl State {
              handled = true;
          }
  
@@ -373,7 +381,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/inp
              // We handled this event.
              return;
          }
-@@ -5167,6 +5188,38 @@
+@@ -6336,6 +6358,38 @@ pub fn apply_libinput_settings(
          } else if let Some(default) = device.config_click_default_method() {
              let _ = device.config_click_set_method(default);
          }
@@ -412,8 +420,8 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/inp
      }
  
      // This is how Mutter tells apart mice.
-@@ -5865,3 +5918,115 @@
-         );
+@@ -7275,3 +7329,115 @@ mod tests {
+         ));
      }
  }
 +
@@ -528,10 +536,11 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/inp
 +        assert!(super::curve_points(&curve[..2], 40.).is_none());
 +    }
 +}
-diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/niri.rs work/src/niri.rs
---- base/src/niri.rs	2026-12-08 17:17:59.078863039 +0100
-+++ work/src/niri.rs	2026-12-08 17:20:09.314238243 +0100
-@@ -385,7 +385,13 @@
+diff --git a/src/niri.rs b/src/niri.rs
+index 06096a4c..f3b09af5 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -459,7 +459,13 @@ pub struct Niri {
      pub zoom: f64,
      pub zoom_kept: f64,
      pub tablet_cursor_location: Option<Point<f64, Logical>>,
@@ -546,7 +555,7 @@ diff -ruN -x nami.lock -x project.nami.yaml -x .lib.rs.pending-snap base/src/nir
      pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
      pub vertical_wheel_tracker: ScrollTracker,
      pub horizontal_wheel_tracker: ScrollTracker,
-@@ -2744,7 +2750,9 @@
+@@ -3303,7 +3309,9 @@ impl Niri {
              zoom: 1.,
              zoom_kept: zoom::FIRST,
              tablet_cursor_location: None,

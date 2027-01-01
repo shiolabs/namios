@@ -55,6 +55,8 @@ mod component_image;
 mod component_tree;
 #[path = "../shared/component_desktop.rs"]
 mod component_desktop;
+#[path = "../shared/component_panels.rs"]
+mod component_panels;
 mod component_values;
 mod component_windows;
 #[path = "../shared/component_run.rs"]
@@ -108,8 +110,11 @@ mod levels;
 mod screen_light;
 #[path = "../../../nami/src/bar_items.rs"]
 mod bar_items;
-#[path = "../shared/control_modules.rs"]
-mod control_modules;
+#[cfg(test)]
+#[path = "../../../nami/src/control_words.rs"]
+mod control_words;
+#[path = "../shared/control_tiles.rs"]
+mod control_tiles;
 #[path = "../shared/pods_art.rs"]
 #[allow(dead_code)]
 mod pods_art;
@@ -153,6 +158,7 @@ mod eds;
 mod emoji;
 mod energy;
 mod draft;
+mod draft_card;
 mod extras;
 mod file_index;
 mod focus;
@@ -461,6 +467,7 @@ fn main() {
                         "all-apps" => all_apps::toggle(cx),
                         "notifications" => notifications::toggle_list(cx, false),
                         "controls" => controls::toggle(cx, false),
+                        "controls edit" => controls::edit_tiles(cx),
                         "focus" => focus::toggle(cx),
                         "focus-menu" => controls::menu(controls::Menu::Focus, None, false, cx),
                         "battery-menu" => controls::menu(controls::Menu::Battery, None, false, cx),
@@ -477,7 +484,7 @@ fn main() {
                         "clipboard" => clipboard::toggle(None, false, cx),
                         "processes" => monitor::open(cx),
                         "calendar" => calendar::toggle(cx, false),
-                        "build" => niri::open_settings("appearance"),
+                        "build" => niri::open_settings("desktop"),
                         "widgets edit" => widgets::edit(true, cx),
                         "widgets done" => widgets::edit(false, cx),
                         "keyboard" => keyboard::toggle(cx),
@@ -976,6 +983,12 @@ fn settle(had: Option<&settings::Settings>, now: &settings::Settings) {
     if first || had.theme != now.theme || had.design != now.design || had.accent != now.accent || had.glass != now.glass || had.apps_glass != now.apps_glass || had.lens != now.lens {
         themes::apply(now.theme.as_deref(), now.accent.as_deref(), now.design.as_deref());
         settings::tell_look(now.theme.as_deref(), now.accent.as_deref(), now.design.as_deref(), now.glass, now.apps_glass, !first);
+    }
+    if first || had.icons != now.icons {
+        settings::tell_icons(now.icons.theme.as_deref(), !first);
+        if app_icon::set_own(now.icons.clone()) {
+            apps::look_again();
+        }
     }
     if first || had.default_apps != now.default_apps {
         settings::tell_default_apps(&now.default_apps);

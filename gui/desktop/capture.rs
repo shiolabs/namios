@@ -316,10 +316,9 @@ pub fn shot(path: Option<&str>, cx: &mut App) {
     .detach();
 }
 
-/// Suppresses niri's notification when the corner shows the shot. `icon` is niri's file URI.
-pub fn shown_instead(icon: &str, wanted: &crate::settings::Settings) -> bool {
-    let Some(path) = icon.strip_prefix("file://") else { return false };
-    wanted.screenshots.preview && Path::new(&unescape(path)).parent() == Some(wanted.screenshots.folder.as_path())
+/// Suppresses niri's notification when the corner shows the shot, the file at `path`.
+pub fn shown_instead(path: &str, wanted: &crate::settings::Settings) -> bool {
+    wanted.screenshots.preview && Path::new(path).parent() == Some(wanted.screenshots.folder.as_path())
 }
 
 pub fn unescape(text: &str) -> String {

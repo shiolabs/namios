@@ -64,6 +64,11 @@ fn icon_file(name: &str) -> Option<PathBuf> {
     remembered(name, "app", || icon_file_now(name))
 }
 
+/// An app's: the person's picture for it or their theme's first.
+fn icon_for(id: &str, said: Option<&str>) -> Option<PathBuf> {
+    crate::app_icon::own(&data_dirs(), id, said).or_else(|| icon_file(said?))
+}
+
 fn icon_file_now(name: &str) -> Option<PathBuf> {
     crate::app_icon::named(&data_dirs(), name)
 }
@@ -298,7 +303,7 @@ impl Apps {
             known.find(&wanted).cloned()
         }?;
         // Other sizes get their own via `pictures::sharp`.
-        let icon = found.icon.and_then(|i| icon_file(&i)).map(|p| crate::pictures::sharp(&p, SWITCHER_ICON));
+        let icon = icon_for(&found.id, found.icon.as_deref()).map(|p| crate::pictures::sharp(&p, SWITCHER_ICON));
         Some(App { id: found.id, name: found.name, icon, opens_files: found.opens_files })
     }
 }
@@ -532,13 +537,13 @@ pub fn all() -> Vec<Entry> {
                 continue;
             }
             entries.push(Entry {
-                id,
                 name,
                 about: entry_field(&text, "Comment").or_else(|| entry_field(&text, "GenericName")).unwrap_or_default(),
                 keywords: entry_field(&text, "Keywords").unwrap_or_default().to_lowercase(),
                 exec,
                 terminal: is("Terminal"),
-                icon: entry_field(&text, "Icon").and_then(|i| icon_file(&i)),
+                icon: icon_for(&id, entry_field(&text, "Icon").as_deref()),
+                id,
                 flatpak: path.to_string_lossy().contains("/flatpak/exports/"),
                 categories: entry_field(&text, "Categories").unwrap_or_default().split(';').map(str::trim).filter(|c| !c.is_empty()).map(String::from).collect(),
                 other_gpu: is("PrefersNonDefaultGPU"),

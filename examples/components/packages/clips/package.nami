@@ -1,0 +1,8 @@
+// The clipboard history, as cards.
+package clips {
+	files {
+		~/.local/share/nami/components/clips {
+			source ./component
+		}
+	}
+}

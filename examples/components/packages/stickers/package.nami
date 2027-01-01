@@ -1,0 +1,8 @@
+// The emoji picker, with large emoji and the groups at the side.
+package stickers {
+	files {
+		~/.local/share/nami/components/stickers {
+			source ./component
+		}
+	}
+}

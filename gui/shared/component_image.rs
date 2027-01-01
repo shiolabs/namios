@@ -40,6 +40,9 @@ fn bytes(component: &Component, from: &str) -> Result<Vec<u8>, String> {
             return Ok(SAMPLE.into());
         }
     }
+    if from.starts_with("clip:") && !program.access.desktop.iter().any(|d| d == "clipboard.history") {
+        return Err("it needs clipboard.history".into());
+    }
     if crate::component_desktop::is_picture(from) {
         let file = crate::component_desktop::picture(from).ok_or("the desktop has no such picture")?;
         return std::fs::read(file).map_err(|e| e.to_string());
@@ -153,6 +156,7 @@ mod tests {
         assert_eq!(why(&component, "window:1:1"), "it needs windows.previews");
         component.program.as_mut().unwrap().access.desktop.push("windows.previews".into());
         assert_eq!(read(&component, "window:1:1").map(|p| p.ratio).unwrap(), 1.6);
+        assert_eq!(why(&component, "clip:1"), "it needs clipboard.history");
         let sample = read(&component, "window:1:1").unwrap();
         assert!(cut(&sample, 1.6).is_none());
         let square = cut(&sample, 1.).unwrap().size(0);

@@ -158,10 +158,15 @@ pub fn in_place_of_the_island(cx: &App) -> bool {
 
 /// The one that draws what namiOS opens itself, with a window as large as the screen and the keyboard
 /// (Search, the window switcher, All Apps, the calendar), or the level.
-pub fn drawn_by(which: fn(&Standing) -> bool, cx: &App) -> Option<Drawn> {
+pub fn drawn_by(which: impl Fn(&Standing) -> bool, cx: &App) -> Option<Drawn> {
     // (A draft is on the screen, with an example.)
     let one = cx.try_global::<All>()?.are.iter().find(|o| !o.over && which(&o.standing()) && o.view.read(cx).runs())?;
     Some(Drawn { view: one.view.clone(), standing: one.standing() })
+}
+
+/// The one that draws this panel, by its word in `replaces`.
+pub fn panel_by(panel: &str, cx: &App) -> Option<Drawn> {
+    drawn_by(|s| s.panel == panel, cx)
 }
 
 pub struct Drawn {
@@ -221,7 +226,8 @@ pub fn on(position: Position, listed: &[String], cx: &mut App) -> bool {
         if let Some(why) = trouble && !std::mem::replace(&mut one.said, true) {
             let name = &one.component.name;
             eprintln!("component {}: {why}", one.component.id);
-            let what = if one.place == Place::Dock && one.standing().bar { "The Dock and the bar are namiOS's own until it's turned on again." } else if one.place == Place::Dock { "The Dock is namiOS's own until it's turned on again." } else if one.standing().bar { "The bar is namiOS's own until it's turned on again." } else if one.standing().notifications { "Notifications are namiOS's own until it's turned on again." } else if one.standing().search { "Search is namiOS's own until it's turned on again." } else if one.standing().island { "The Island is namiOS's own until it's turned on again." } else if one.standing().switcher { "The window switcher is namiOS's own until it's turned on again." } else { "Turn it on again in Settings." };
+            let panel = crate::component_panels::name(&one.standing().panel).map(|n| format!("{n} is namiOS's own until it's turned on again."));
+            let what = if let Some(said) = &panel { said } else if one.place == Place::Dock && one.standing().bar { "The Dock and the bar are namiOS's own until it's turned on again." } else if one.place == Place::Dock { "The Dock is namiOS's own until it's turned on again." } else if one.standing().bar { "The bar is namiOS's own until it's turned on again." } else if one.standing().notifications { "Notifications are namiOS's own until it's turned on again." } else if one.standing().search { "Search is namiOS's own until it's turned on again." } else if one.standing().island { "The Island is namiOS's own until it's turned on again." } else if one.standing().switcher { "The window switcher is namiOS's own until it's turned on again." } else { "Turn it on again in Settings." };
             crate::notifications::post(name, format!("{name} stopped"), what.into(), None, cx);
         }
         if one.place == Place::Dock {

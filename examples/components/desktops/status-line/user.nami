@@ -1,0 +1,15 @@
+user ada {
+	namios {
+		appearance {
+			look "dark"
+			design "terminal"
+			wallpaper "/home/ada/Pictures/black.svg"
+		}
+		dock {
+			on false
+		}
+		components {
+			status-line
+		}
+	}
+}

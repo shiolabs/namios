@@ -1,0 +1,8 @@
+// The keyboard shortcuts, with the keys of the selected one drawn large.
+package key-list {
+	files {
+		~/.local/share/nami/components/key-list {
+			source ./component
+		}
+	}
+}

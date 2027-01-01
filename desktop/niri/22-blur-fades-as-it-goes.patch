@@ -1,5 +1,5 @@
 diff --git a/src/layer/mapped.rs b/src/layer/mapped.rs
-index 7ccab2c..584c279 100644
+index 35bf76eb..a748ab85 100644
 --- a/src/layer/mapped.rs
 +++ b/src/layer/mapped.rs
 @@ -12,7 +12,7 @@ use crate::animation::Clock;
@@ -50,7 +50,7 @@ index 7ccab2c..584c279 100644
      }
  
      pub fn surface(&self) -> &LayerSurface {
-@@ -254,6 +267,17 @@ impl MappedLayer {
+@@ -258,6 +271,17 @@ impl MappedLayer {
              xray_pos,
              &mut |elem| push(elem.into()),
          );
@@ -69,7 +69,7 @@ index 7ccab2c..584c279 100644
  
      pub fn render_popups<R: NiriRenderer>(
 diff --git a/src/render_helpers/background_effect.rs b/src/render_helpers/background_effect.rs
-index 4934ec2..ccafffa 100644
+index f0694821..79b38686 100644
 --- a/src/render_helpers/background_effect.rs
 +++ b/src/render_helpers/background_effect.rs
 @@ -2,10 +2,11 @@ use std::sync::{Arc, Mutex};
@@ -109,7 +109,7 @@ index 4934ec2..ccafffa 100644
              push(elem.into());
          }
      }
-@@ -344,6 +347,132 @@ pub fn render_for_tile(
+@@ -341,6 +344,132 @@ pub fn render_for_tile(
          };
  
          let xray_pos = xray_pos.offset(params.geometry.loc - geometry.loc);
@@ -244,10 +244,10 @@ index 4934ec2..ccafffa 100644
 +    }
 +}
 diff --git a/src/render_helpers/framebuffer_effect.rs b/src/render_helpers/framebuffer_effect.rs
-index 4dc529d..6a1100d 100644
+index 775e400e..62a07f83 100644
 --- a/src/render_helpers/framebuffer_effect.rs
 +++ b/src/render_helpers/framebuffer_effect.rs
-@@ -38,6 +38,7 @@ pub struct FramebufferEffectElement {
+@@ -39,6 +39,7 @@ pub struct FramebufferEffectElement {
      blur_options: Option<BlurOptions>,
      noise: f32,
      saturation: f32,
@@ -255,7 +255,7 @@ index 4dc529d..6a1100d 100644
  }
  
  #[derive(Debug)]
-@@ -68,6 +69,7 @@ impl FramebufferEffect {
+@@ -69,6 +70,7 @@ impl FramebufferEffect {
          blur_options: Option<BlurOptions>,
          noise: f32,
          saturation: f32,
@@ -263,7 +263,7 @@ index 4dc529d..6a1100d 100644
      ) -> FramebufferEffectElement {
          let (clip_geo, corner_radius) = params
              .clip
-@@ -89,6 +91,7 @@ impl FramebufferEffect {
+@@ -90,6 +92,7 @@ impl FramebufferEffect {
              blur_options,
              noise,
              saturation,
@@ -271,7 +271,7 @@ index 4dc529d..6a1100d 100644
          }
      }
  }
-@@ -402,7 +405,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
+@@ -412,7 +415,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
              &[],
              // The intermediate texture has the same transform as the frame.
              frame.transformation().invert(),
@@ -281,7 +281,7 @@ index 4dc529d..6a1100d 100644
              uniforms,
          )
 diff --git a/src/render_helpers/xray.rs b/src/render_helpers/xray.rs
-index f4b4f86..d632660 100644
+index 517b995c..e1a9f08c 100644
 --- a/src/render_helpers/xray.rs
 +++ b/src/render_helpers/xray.rs
 @@ -80,6 +80,7 @@ pub struct XrayElement {
@@ -292,7 +292,7 @@ index f4b4f86..d632660 100644
      program: Option<GlesTexProgram>,
  }
  
-@@ -102,6 +103,7 @@ impl Xray {
+@@ -101,6 +102,7 @@ impl Xray {
          blur: bool,
          noise: f32,
          saturation: f32,
@@ -300,7 +300,7 @@ index f4b4f86..d632660 100644
          push: &mut dyn FnMut(XrayElement),
      ) {
          let program = Shaders::get(ctx.renderer).postprocess_and_clip.clone();
-@@ -201,6 +203,7 @@ impl Xray {
+@@ -200,6 +202,7 @@ impl Xray {
                      noise,
                      saturation,
                      bg_color: *bg_color,
@@ -308,7 +308,7 @@ index f4b4f86..d632660 100644
                      program: program.clone(),
                  };
                  push(elem);
-@@ -251,6 +254,7 @@ impl Xray {
+@@ -250,6 +253,7 @@ impl Xray {
                  noise,
                  saturation,
                  bg_color: self.backdrop_color,
@@ -316,7 +316,7 @@ index f4b4f86..d632660 100644
                  program: program.clone(),
              };
              push(elem);
-@@ -350,7 +354,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
+@@ -349,7 +353,7 @@ impl RenderElement<GlesRenderer> for XrayElement {
              // FIXME: opaque regions need to be filtered like damage.
              &[],
              Transform::Normal,

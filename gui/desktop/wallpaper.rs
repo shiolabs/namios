@@ -122,7 +122,7 @@ pub fn desktop_entries() -> Vec<crate::menu::Entry> {
     vec![
         Entry::new(WALLPAPER, "Change Wallpaper…"),
         Entry::new(WIDGETS, "Edit Widgets…"),
-        Entry::new(DESIGN, "Design Desktop…"),
+        Entry::new(DESIGN, "Customize Desktop…"),
         Entry::line(),
         Entry::new(SETTINGS, "Settings").keys(crate::app_menu::key_for_desktop("settings")),
         Entry::new(MONITOR, "System Monitor").keys(crate::app_menu::key_for_desktop("processes")),
@@ -133,7 +133,7 @@ pub fn desktop_choice(id: i32, cx: &mut App) {
     match id {
         WALLPAPER => crate::niri::open_settings("appearance"),
         WIDGETS => crate::widgets::edit(true, cx),
-        DESIGN => crate::niri::open_settings("appearance"),
+        DESIGN => crate::niri::open_settings("desktop"),
         SETTINGS => crate::niri::open_settings(""),
         MONITOR => crate::monitor::open(cx),
         _ => {}

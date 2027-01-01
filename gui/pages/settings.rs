@@ -36,6 +36,7 @@ pub struct Form {
     pub glance: Option<super::preferences::Glance>,
     pub reading_ahead: Vec<super::preferences::Part>,
     pub overview_picture: Option<(String, std::sync::Arc<gpui::RenderImage>)>,
+    pub icons: super::app_icons::Open,
     pub previews: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
     pub previews_dark: Option<bool>,
     pub asking: Option<String>,
@@ -54,6 +55,8 @@ pub struct Form {
     pub airpods_name: Entity<TextInput>,
     pub capturing: Option<&'static str>,
     pub capture: gpui::FocusHandle,
+    /// Startup Apps shows the apps to add.
+    pub startup_adding: bool,
     pub weather_place: Entity<TextInput>,
     pub component_address: Entity<TextInput>,
     /// UDP if `port_udp`, else TCP.
@@ -206,7 +209,7 @@ impl Form {
         let another_layout = cx.new(|cx| Picker::action(cx, "Add Layout…", "Search for a keyboard layout", keyboards_and_variants()));
         cx.subscribe(&another_layout, |g, _, Chosen(layout): &Chosen, cx| super::preferences::add_layout(g, layout, cx)).detach();
         let dns = super::dns::Form::new(cx);
-        Form { dns, zone, zone_seen: String::new(), tailscale_busy: false, another_layout, search, live: Default::default(), trying: None, screen_drag: None, storage_busy: None, battery_days: false, balance_dragged: None, listening: None, live_part: super::preferences::Part::Appearance, lives: Vec::new(), sliding: None, slid: None, glance: None, reading_ahead: Vec::new(), overview_picture: None, previews: Default::default(), previews_dark: None, asking: None, wifi_password, wifi_identity, wifi_domain, wifi_joining: None, wifi_said: None, bluetooth_looking: false, bluetooth_said: None, bluetooth_asks: None, pods_pairing: None, airpods_name: cx.new(|cx| TextInput::new(cx, "Name", "", false)), capturing: None, capture: cx.focus_handle(), weather_place: cx.new(|cx| TextInput::new(cx, "City", "", false)), component_address: cx.new(|cx| TextInput::new(cx, "github:owner/repo/packages/name", "", false)), port, port_udp: false, removing: None, name, pickers, known_name: String::new() }
+        Form { startup_adding: false, icons: Default::default(), dns, zone, zone_seen: String::new(), tailscale_busy: false, another_layout, search, live: Default::default(), trying: None, screen_drag: None, storage_busy: None, battery_days: false, balance_dragged: None, listening: None, live_part: super::preferences::Part::Appearance, lives: Vec::new(), sliding: None, slid: None, glance: None, reading_ahead: Vec::new(), overview_picture: None, previews: Default::default(), previews_dark: None, asking: None, wifi_password, wifi_identity, wifi_domain, wifi_joining: None, wifi_said: None, bluetooth_looking: false, bluetooth_said: None, bluetooth_asks: None, pods_pairing: None, airpods_name: cx.new(|cx| TextInput::new(cx, "Name", "", false)), capturing: None, capture: cx.focus_handle(), weather_place: cx.new(|cx| TextInput::new(cx, "City", "", false)), component_address: cx.new(|cx| TextInput::new(cx, "github:owner/repo/packages/name", "", false)), port, port_udp: false, removing: None, name, pickers, known_name: String::new() }
     }
 }
 

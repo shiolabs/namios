@@ -196,6 +196,70 @@ pub fn fire(action: &str, cx: &mut App) {
 struct Cleared(Vec<u64>);
 impl Global for Cleared {}
 
+/// The desktop without its windows for a moment: long enough to look at it.
+pub fn peek(cx: &mut App) {
+    let turns = cx.try_global::<crate::state::Shared>().map(|s| s.0.clone()).map(|s| peek_plan(s.read(cx))).unwrap_or_default();
+    if !turns.is_empty() {
+        return look_past(turns, cx);
+    }
+    show_desktop(cx);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+        let _ = cx.update(|cx| {
+            // (Unless the person has brought a window up, or had none.)
+            let none = cx.try_global::<crate::state::Shared>().map(|s| s.0.clone()).is_some_and(|s| desktop_plan(s.read(cx), &[]).0.is_empty());
+            if none && cx.try_global::<Cleared>().is_some_and(|c| !c.0.is_empty()) {
+                show_desktop(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// niri can't minimize a window of its scrolling layout: an empty workspace for a moment instead.
+fn look_past(turns: Vec<Turn>, cx: &mut App) {
+    for t in &turns {
+        crate::niri::focus_workspace(t.empty);
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(4)).await;
+        let _ = cx.update(|cx| {
+            let Some(state) = cx.try_global::<crate::state::Shared>().map(|s| s.0.clone()) else { return };
+            // (Unless the person has gone somewhere else, or opened a window there.)
+            let still: Vec<&Turn> = turns.iter().filter(|t| still_there(state.read(cx), t)).collect();
+            still.iter().for_each(|t| crate::niri::focus_workspace(t.back));
+            if let Some(t) = still.last() {
+                crate::niri::focus_window(t.window);
+            }
+        });
+    })
+    .detach();
+}
+
+/// On one screen: the empty workspace to show, the one to go back to, and its window last used.
+#[derive(Debug, PartialEq)]
+struct Turn {
+    empty: u64,
+    back: u64,
+    window: u64,
+}
+
+/// A screen with a window that can't be minimized, the one used last at the end.
+fn peek_plan(state: &crate::state::State) -> Vec<Turn> {
+    let showing = |ws: u64| state.windows.iter().filter(move |w| !w.minimized && !w.hidden && w.workspace == Some(ws));
+    let mut all: Vec<(f64, Turn)> = state.workspaces.iter().filter(|w| w.active && showing(w.id).any(|w| !w.floating)).filter_map(|now| {
+        let empty = state.workspaces.iter().filter(|w| w.output == now.output && !w.active && !state.windows.iter().any(|x| x.workspace == Some(w.id))).min_by_key(|w| w.index.abs_diff(now.index))?;
+        let last = showing(now.id).max_by(|a, b| a.used.total_cmp(&b.used))?;
+        Some((last.used, Turn { empty: empty.id, back: now.id, window: last.id }))
+    }).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all.into_iter().map(|(_, t)| t).collect()
+}
+
+fn still_there(state: &crate::state::State, t: &Turn) -> bool {
+    state.workspaces.iter().any(|w| w.id == t.empty && w.active) && !state.windows.iter().any(|w| w.workspace == Some(t.empty))
+}
+
 /// With no window showing, restores the ones it minimized.
 fn show_desktop(cx: &mut App) {
     let Some(state) = cx.try_global::<crate::state::Shared>().map(|s| s.0.clone()) else { return };
@@ -249,5 +313,23 @@ mod tests {
             w.minimized = true;
         }
         assert_eq!(desktop_plan(&state, &[10, 11]), (vec![], vec![10, 11]));
+    }
+
+    #[test]
+    fn a_peek_past_windows_that_cannot_be_minimized() {
+        let mut state = State::default();
+        let on = |id, index, output: &str, active| Workspace { id, index, output: output.into(), active };
+        state.workspaces = vec![on(1, 1, "a", true), on(2, 2, "a", false), on(3, 3, "a", false), on(4, 1, "b", true), on(5, 2, "b", false)];
+        state.windows = vec![window(10, 1, false, 5.), window(11, 1, false, 9.), window(12, 2, false, 1.), window(13, 4, false, 7.)];
+        let first = Turn { empty: 3, back: 1, window: 11 };
+        assert_eq!(peek_plan(&state), [Turn { empty: 5, back: 4, window: 13 }, Turn { empty: 3, back: 1, window: 11 }]);
+        assert!(!still_there(&state, &first));
+        (state.workspaces[0].active, state.workspaces[2].active) = (false, true);
+        assert!(still_there(&state, &first));
+        state.windows.push(window(14, 3, false, 10.));
+        assert!(!still_there(&state, &first));
+        // Floating ones are minimized.
+        state.windows.iter_mut().for_each(|w| w.floating = true);
+        assert!(peek_plan(&state).is_empty());
     }
 }

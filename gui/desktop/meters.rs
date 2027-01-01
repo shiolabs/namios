@@ -449,7 +449,7 @@ pub fn toggle(which: Meter, x: Option<f32>, arrive: bool, cx: &mut App) {
     let outside = surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_screen("meters", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_screen(window, cx);
         cx.new(|cx: &mut Context<Meters>| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);

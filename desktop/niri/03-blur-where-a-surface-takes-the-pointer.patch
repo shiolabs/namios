@@ -1,8 +1,8 @@
 diff --git a/niri-config/src/appearance.rs b/niri-config/src/appearance.rs
-index a1c8327..3713b08 100644
+index 870d5f5c..9decb381 100644
 --- a/niri-config/src/appearance.rs
 +++ b/niri-config/src/appearance.rs
-@@ -1061,6 +1061,9 @@ pub struct BackgroundEffectRule {
+@@ -1076,6 +1076,9 @@ pub struct BackgroundEffectRule {
      pub xray: Option<bool>,
      #[knuffel(child, unwrap(argument))]
      pub blur: Option<bool>,
@@ -12,7 +12,7 @@ index a1c8327..3713b08 100644
      #[knuffel(child, unwrap(argument))]
      pub noise: Option<FloatOrInt<0, 1000>>,
      #[knuffel(child, unwrap(argument))]
-@@ -1085,13 +1088,16 @@ pub struct BackgroundEffect {
+@@ -1100,13 +1103,16 @@ pub struct BackgroundEffect {
      /// - `Some(true)`: always blur
      pub blur: Option<bool>,
  
@@ -31,10 +31,10 @@ index a1c8327..3713b08 100644
          if let Some(x) = part.noise {
              self.noise = Some(x.0);
 diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
-index 5d651c8..d40018b 100644
+index 11f82eab..7034026f 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -1877,6 +1877,7 @@ mod tests {
+@@ -2416,6 +2416,7 @@ mod tests {
                      background_effect: BackgroundEffectRule {
                          xray: None,
                          blur: None,
@@ -42,7 +42,7 @@ index 5d651c8..d40018b 100644
                          noise: None,
                          saturation: None,
                      },
-@@ -1886,6 +1887,7 @@ mod tests {
+@@ -2425,6 +2426,7 @@ mod tests {
                          background_effect: BackgroundEffectRule {
                              xray: None,
                              blur: None,
@@ -50,7 +50,7 @@ index 5d651c8..d40018b 100644
                              noise: None,
                              saturation: None,
                          },
-@@ -1928,6 +1930,7 @@ mod tests {
+@@ -2471,6 +2473,7 @@ mod tests {
                      background_effect: BackgroundEffectRule {
                          xray: None,
                          blur: None,
@@ -58,7 +58,7 @@ index 5d651c8..d40018b 100644
                          noise: None,
                          saturation: None,
                      },
-@@ -1937,6 +1940,7 @@ mod tests {
+@@ -2480,6 +2483,7 @@ mod tests {
                          background_effect: BackgroundEffectRule {
                              xray: None,
                              blur: None,
@@ -67,7 +67,7 @@ index 5d651c8..d40018b 100644
                              saturation: None,
                          },
 diff --git a/src/render_helpers/background_effect.rs b/src/render_helpers/background_effect.rs
-index d148b6c..4934ec2 100644
+index e9168213..f0694821 100644
 --- a/src/render_helpers/background_effect.rs
 +++ b/src/render_helpers/background_effect.rs
 @@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
@@ -99,7 +99,7 @@ index d148b6c..4934ec2 100644
  fn render_params_for_tile(
      geometry: Rectangle<f64, Logical>,
      scale: f64,
-@@ -301,7 +314,11 @@ pub fn render_for_tile(
+@@ -298,7 +311,11 @@ pub fn render_for_tile(
          let background_effect = SurfaceBackgroundEffect::get(states);
          let mut background_effect = background_effect.0.lock().unwrap();
  

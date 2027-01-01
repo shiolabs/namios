@@ -695,7 +695,7 @@ impl Render for Bar {
             let sleep = f.kind == crate::focus::Kind::Sleep;
             let _ink = ink("focus", shown.side_of("focus"), 3.);
             let text = color::text();
-            press("focus").text_color(rgb(text)).child(place("focus")).child(keyed("focus", std::rc::Rc::new(|x: f32, cx: &mut App| crate::controls::menu(crate::controls::Menu::Focus, Some(x), false, cx))))
+            press("focus").text_color(rgb(text)).child(place("focus")).child(crate::look::placed("bar-focus")).child(keyed("focus", std::rc::Rc::new(|x: f32, cx: &mut App| crate::controls::menu(crate::controls::Menu::Focus, Some(x), false, cx))))
                 .role(gpui::Role::Button)
                 .aria_label(if sleep { "Sleep is on" } else { "Do Not Disturb is on" })
                 .on_mouse_down(MouseButton::Left, |e, _, cx| crate::controls::menu(crate::controls::Menu::Focus, Some(f32::from(e.position.x)), true, cx)).on_mouse_down(MouseButton::Right, |e, _, cx| crate::controls::menu(crate::controls::Menu::Focus, Some(f32::from(e.position.x)), true, cx))

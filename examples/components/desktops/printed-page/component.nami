@@ -1,0 +1,134 @@
+from std import {
+	list
+	time
+}
+from desktop import {
+	dock
+	media
+	memory
+	windows
+}
+from ui import shape
+
+part rule long {
+	shape.box {
+		width long
+		height 1
+		fill text
+	}
+}
+
+part line words about-it press {
+	shape.box {
+		width 384
+		gap 14
+		about about-it
+		shape.text words {
+			size 24
+			max-width 384
+		}
+		rule 384
+		click {
+			press
+		}
+	}
+}
+
+component "Printed Page" {
+	about "The time as a headline, over columns of the apps and the open windows, in place of the bar and the Dock."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		clock time.now
+		day time.day clock
+		all dock.apps
+		apps list.first all 5
+		open windows.all
+		shown list.first open 5
+		song media.now
+		used memory.now
+	}
+	screen {
+		at center
+		replaces bar
+		shape.box {
+			width 1248
+			gap 28
+			shape.box {
+				width 1248
+				direction row
+				align end
+				justify between
+				shape.text "{clock}" {
+					size 300
+				}
+				shape.box {
+					align end
+					gap 8
+					shape.text day {
+						size 24
+					}
+					shape.text "{used} % memory" {
+						size 14
+						color muted
+					}
+				}
+			}
+			shape.box {
+				width 1248
+				height 4
+				fill text
+			}
+			shape.box {
+				direction row
+				gap 48
+				align start
+				shape.box {
+					gap 14
+					shape.text "Apps" {
+						size 14
+						color muted
+					}
+					for app in apps {
+						line app.name app.name {
+							dock.open app.id
+						}
+					}
+				}
+				shape.box {
+					gap 14
+					shape.text "Open" {
+						size 14
+						color muted
+					}
+					for w in shown {
+						line w.title w.app {
+							windows.focus w.id
+						}
+					}
+				}
+				shape.box {
+					gap 14
+					shape.text "Playing" {
+						size 14
+						color muted
+					}
+					if song {
+						line song.title "Play or pause" {
+							media.toggle
+						}
+						if song.artist {
+							shape.text song.artist {
+								size 24
+								color muted
+								max-width 384
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

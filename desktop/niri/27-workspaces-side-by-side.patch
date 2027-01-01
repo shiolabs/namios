@@ -1,30 +1,32 @@
-diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/binds.rs work/niri-config/src/binds.rs
---- base/niri-config/src/binds.rs	2026-12-11 14:21:35.683488552 +0100
-+++ work/niri-config/src/binds.rs	2026-12-11 14:21:36.668190827 +0100
-@@ -235,6 +235,10 @@
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index 965cf3c7..16364af2 100644
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -404,6 +404,10 @@ pub enum Action {
      #[knuffel(skip)]
      FocusWorkspaceDownUnderMouse,
-     FocusWorkspaceUp,
+     FocusWorkspaceUp(#[knuffel(property(name = "skip-animation"), default)] bool),
 +    /// nami's niri: the workspace on the left or on the right, where they're side by side
 +    /// (`layout { workspaces-sideways }`); one above the other, a key bound to it is the app's.
 +    FocusWorkspaceLeft,
 +    FocusWorkspaceRight,
      #[knuffel(skip)]
      FocusWorkspaceUpUnderMouse,
-     FocusWorkspace(#[knuffel(argument)] WorkspaceReference),
-@@ -537,6 +541,8 @@
-             niri_ipc::Action::CenterVisibleColumns {} => Self::CenterVisibleColumns,
-             niri_ipc::Action::FocusWorkspaceDown {} => Self::FocusWorkspaceDown,
-             niri_ipc::Action::FocusWorkspaceUp {} => Self::FocusWorkspaceUp,
+     FocusWorkspace(
+@@ -792,6 +796,8 @@ impl From<niri_ipc::Action> for Action {
+             niri_ipc::Action::FocusWorkspaceUp { skip_animation } => {
+                 Self::FocusWorkspaceUp(skip_animation)
+             }
 +            niri_ipc::Action::FocusWorkspaceLeft {} => Self::FocusWorkspaceLeft,
 +            niri_ipc::Action::FocusWorkspaceRight {} => Self::FocusWorkspaceRight,
-             niri_ipc::Action::FocusWorkspace { reference } => {
-                 Self::FocusWorkspace(WorkspaceReference::from(reference))
-             }
-diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/gestures.rs work/niri-config/src/gestures.rs
---- base/niri-config/src/gestures.rs	2026-12-11 14:21:36.118822834 +0100
-+++ work/niri-config/src/gestures.rs	2026-12-11 14:22:10.168183742 +0100
-@@ -41,21 +41,27 @@
+             niri_ipc::Action::FocusWorkspace {
+                 reference,
+                 skip_animation,
+diff --git a/niri-config/src/gestures.rs b/niri-config/src/gestures.rs
+index 56425e4e..43a72caa 100644
+--- a/niri-config/src/gestures.rs
++++ b/niri-config/src/gestures.rs
+@@ -41,21 +41,27 @@ impl MergeWith<GesturesPart> for Gestures {
  /// ```kdl
  /// gestures {
  ///     touchpad-swipes {
@@ -55,7 +57,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/gestures.rs wor
      #[knuffel(child)]
      pub overview: Option<Swipe>,
  }
-@@ -64,6 +70,7 @@
+@@ -64,6 +70,7 @@ pub struct TouchpadSwipes {
  pub struct Swipe {
      #[knuffel(property)]
      pub fingers: u8,
@@ -63,7 +65,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/gestures.rs wor
      #[knuffel(property, default)]
      pub sideways: bool,
  }
-@@ -72,41 +79,66 @@
+@@ -72,41 +79,66 @@ pub struct Swipe {
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  pub enum SwipeDoes {
      Columns,
@@ -154,7 +156,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/gestures.rs wor
          }
      }
  }
-@@ -122,27 +154,58 @@
+@@ -122,27 +154,58 @@ mod swipe_tests {
          g
      }
  
@@ -227,10 +229,11 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/gestures.rs wor
      }
  }
  
-diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/layout.rs work/niri-config/src/layout.rs
---- base/niri-config/src/layout.rs	2026-12-11 14:21:35.314538597 +0100
-+++ work/niri-config/src/layout.rs	2026-12-11 14:21:36.668643963 +0100
-@@ -28,6 +28,9 @@
+diff --git a/niri-config/src/layout.rs b/niri-config/src/layout.rs
+index e842af5b..8be65b13 100644
+--- a/niri-config/src/layout.rs
++++ b/niri-config/src/layout.rs
+@@ -29,6 +29,9 @@ pub struct Layout {
      pub dwindle: bool,
      /// namiOS's title bars: windows that float and don't draw their own get one from niri.
      pub title_bars: bool,
@@ -240,15 +243,15 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/layout.rs work/
  }
  
  impl Default for Layout {
-@@ -58,6 +61,7 @@
-             background_color: DEFAULT_BACKGROUND_COLOR,
+@@ -60,6 +63,7 @@ impl Default for Layout {
+             fullscreen_backdrop_color: Color::from_array_unpremul([0., 0., 0., 1.]),
              dwindle: false,
              title_bars: false,
 +            workspaces_sideways: false,
          }
      }
  }
-@@ -76,6 +80,7 @@
+@@ -78,6 +82,7 @@ impl MergeWith<LayoutPart> for Layout {
              gaps,
              dwindle,
              title_bars,
@@ -256,7 +259,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/layout.rs work/
          );
  
          merge_clone!(
-@@ -138,6 +143,8 @@
+@@ -144,6 +149,8 @@ pub struct LayoutPart {
      pub dwindle: Option<Flag>,
      #[knuffel(child)]
      pub title_bars: Option<Flag>,
@@ -265,10 +268,11 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/layout.rs work/
  }
  
  #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
-diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/lib.rs work/niri-config/src/lib.rs
---- base/niri-config/src/lib.rs	2026-12-11 14:21:36.119212543 +0100
-+++ work/niri-config/src/lib.rs	2026-12-11 14:21:36.668859570 +0100
-@@ -1496,6 +1496,7 @@
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index c5826927..51657e6c 100644
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -2023,6 +2023,7 @@ mod tests {
                  },
                  dwindle: false,
                  title_bars: false,
@@ -276,13 +280,14 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-config/src/lib.rs work/nir
              },
              prefer_no_csd: true,
              cursor: Cursor {
-diff -ruN -x nami.lock -x project.nami.yaml base/niri-ipc/src/lib.rs work/niri-ipc/src/lib.rs
---- base/niri-ipc/src/lib.rs	2026-12-11 14:21:35.683843586 +0100
-+++ work/niri-ipc/src/lib.rs	2026-12-11 14:21:36.669208012 +0100
-@@ -538,6 +538,12 @@
-     FocusWorkspaceDown {},
-     /// Focus the workspace above.
-     FocusWorkspaceUp {},
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index fc0ece69..30d61406 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -729,6 +729,12 @@ pub enum Action {
+         #[serde(default)]
+         skip_animation: bool,
+     },
 +    /// Focus the workspace on the left, where the workspaces are side by side (nami's niri:
 +    /// `layout { workspaces-sideways }`). One above the other, nothing: a key bound to it goes to
 +    /// the app.
@@ -292,10 +297,11 @@ diff -ruN -x nami.lock -x project.nami.yaml base/niri-ipc/src/lib.rs work/niri-i
      /// Focus a workspace by reference (index or name).
      FocusWorkspace {
          /// Reference (index or name) of the workspace to focus.
-diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input/mod.rs
---- base/src/input/mod.rs	2026-12-11 14:21:36.123486389 +0100
-+++ work/src/input/mod.rs	2026-12-11 14:21:36.669718643 +0100
-@@ -552,9 +552,20 @@
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 9d554fb3..f506343c 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -814,6 +814,10 @@ impl State {
                  }
  
                  let res = {
@@ -304,20 +310,25 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
 +                    // a word back.)
 +                    let sideways = this.workspaces_sideways_now();
                      let config = this.niri.config.borrow();
-                     let bindings =
--                        make_binds_iter(&config, &mut this.niri.window_mru_ui, modifiers);
-+                        make_binds_iter(&config, &mut this.niri.window_mru_ui, modifiers)
-+                            .filter(move |bind| {
-+                                sideways
-+                                    || !matches!(
-+                                        bind.action,
-+                                        Action::FocusWorkspaceLeft | Action::FocusWorkspaceRight
-+                                    )
-+                            });
+                     let bindings = make_binds_iter(
+                         &config,
+@@ -824,7 +828,14 @@ impl State {
+                         &this.niri.global_shortcuts_portal_binds,
+                         this.niri.keyboard_focus.is_overview(),
+                         modifiers,
+-                    );
++                    )
++                    .filter(move |bind| {
++                        sideways
++                            || !matches!(
++                                bind.press_action(),
++                                Some(Action::FocusWorkspaceLeft | Action::FocusWorkspaceRight)
++                            )
++                    });
  
                      should_intercept_key(
                          &mut this.niri.suppressed_keys,
-@@ -726,6 +737,15 @@
+@@ -1013,6 +1024,15 @@ impl State {
          }
      }
  
@@ -330,10 +341,10 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
 +            .is_some_and(|output| self.niri.layout.workspaces_sideways(output))
 +    }
 +
-     fn start_key_repeat(&mut self, bind: Bind) {
+     fn start_bind_repeat(&mut self, bind: Bind) {
          if !bind.repeat {
              return;
-@@ -1652,6 +1672,20 @@
+@@ -2123,6 +2143,20 @@ impl State {
                  // FIXME: granular
                  self.niri.queue_redraw_all();
              }
@@ -342,9 +353,9 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
 +            Action::FocusWorkspaceLeft | Action::FocusWorkspaceRight => {
 +                if self.workspaces_sideways_now() {
 +                    if matches!(action, Action::FocusWorkspaceLeft) {
-+                        self.niri.layout.switch_workspace_up();
++                        self.niri.layout.switch_workspace_up(true);
 +                    } else {
-+                        self.niri.layout.switch_workspace_down();
++                        self.niri.layout.switch_workspace_down(true);
 +                    }
 +                    self.maybe_warp_cursor_to_focus();
 +                    self.niri.layer_shell_on_demand_focus = None;
@@ -354,7 +365,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
              Action::FocusWorkspaceUpUnderMouse => {
                  if let Some(output) = self.niri.output_under_cursor() {
                      if let Some(mon) = self.niri.layout.monitor_for_output_mut(&output) {
-@@ -3659,9 +3693,16 @@
+@@ -4423,9 +4457,16 @@ impl State {
                      .overview_scroll_swipe_gesture
                      .update(horizontal, vertical);
                  let is_vertical = self.niri.overview_scroll_swipe_gesture.is_vertical();
@@ -372,7 +383,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
                          redraw |= self
                              .niri
                              .layout
-@@ -3676,7 +3717,7 @@
+@@ -4440,7 +4481,7 @@ impl State {
                      }
                  } else {
                      // Maybe begin, then update.
@@ -381,7 +392,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
                          if action.begin() {
                              if let Some(output) = self.niri.output_under_cursor() {
                                  self.niri
-@@ -3689,7 +3730,7 @@
+@@ -4453,7 +4494,7 @@ impl State {
                          let res = self
                              .niri
                              .layout
@@ -390,7 +401,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
                          if let Some(Some(_)) = res {
                              redraw = true;
                          }
-@@ -3727,7 +3768,11 @@
+@@ -4491,7 +4532,11 @@ impl State {
              } else {
                  let mut redraw = false;
                  if self.niri.overview_scroll_swipe_gesture.reset() {
@@ -403,7 +414,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
                          redraw |= self
                              .niri
                              .layout
-@@ -4174,6 +4219,7 @@
+@@ -5093,6 +5138,7 @@ impl State {
          }
  
          let uninverted_delta_y = delta_y;
@@ -411,7 +422,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
  
          let device = event.device();
          if let Some(device) = (&device as &dyn Any).downcast_ref::<input::Device>() {
-@@ -4193,12 +4239,16 @@
+@@ -5112,12 +5158,16 @@ impl State {
              let (cx, cy, fingers) = (*cx, *cy, *fingers);
              if cx * cx + cy * cy >= 16. * 16. {
                  self.niri.gesture_swipe_cumulative = None;
@@ -433,7 +444,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
  
                  if does == Some(niri_config::gestures::SwipeDoes::Overview) {
                      self.niri.layout.overview_gesture_begin();
-@@ -4223,9 +4273,9 @@
+@@ -5142,9 +5192,9 @@ impl State {
                                  .view_offset_gesture_begin(&output, Some(ws_idx), true);
                          }
                      } else {
@@ -446,7 +457,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
                          self.niri
                              .layout
                              .workspace_switch_gesture_begin(&output, true);
-@@ -4238,7 +4288,8 @@
+@@ -5157,7 +5207,8 @@ impl State {
  
          let mut handled = false;
          let workspaces_delta = if self.niri.gesture_swipe_workspaces_sideways {
@@ -456,10 +467,11 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/mod.rs work/src/input
          } else {
              delta_y
          };
-diff -ruN -x nami.lock -x project.nami.yaml base/src/input/spatial_movement_grab.rs work/src/input/spatial_movement_grab.rs
---- base/src/input/spatial_movement_grab.rs	2026-04-25 13:19:21.000000000 +0200
-+++ work/src/input/spatial_movement_grab.rs	2026-12-11 14:21:36.670389670 +0100
-@@ -80,13 +80,16 @@
+diff --git a/src/input/spatial_movement_grab.rs b/src/input/spatial_movement_grab.rs
+index 627050a7..5b2a8207 100644
+--- a/src/input/spatial_movement_grab.rs
++++ b/src/input/spatial_movement_grab.rs
+@@ -80,13 +80,16 @@ impl SpatialMovementGrab {
          self.last_location = self.new_location;
  
          let layout = &mut data.niri.layout;
@@ -477,7 +489,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/spatial_movement_grab
                          self.gesture = GestureState::ViewOffset;
                          if let Some((ws_idx, ws)) = layout.find_workspace_by_id(self.workspace_id) {
                              if ws.current_output() == Some(&self.output) {
-@@ -101,7 +104,7 @@
+@@ -101,7 +104,7 @@ impl SpatialMovementGrab {
                      } else {
                          self.gesture = GestureState::WorkspaceSwitch;
                          layout.workspace_switch_gesture_begin(&self.output, false);
@@ -486,7 +498,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/spatial_movement_grab
                      }
                  } else {
                      Some(None)
-@@ -111,7 +114,7 @@
+@@ -111,7 +114,7 @@ impl SpatialMovementGrab {
                  layout.view_offset_gesture_update(-delta.x, timestamp, false)
              }
              GestureState::WorkspaceSwitch => {
@@ -495,19 +507,20 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/spatial_movement_grab
              }
          };
  
-diff -ruN -x nami.lock -x project.nami.yaml base/src/input/touch_overview_grab.rs work/src/input/touch_overview_grab.rs
---- base/src/input/touch_overview_grab.rs	2026-04-25 13:19:21.000000000 +0200
-+++ work/src/input/touch_overview_grab.rs	2026-12-11 14:21:36.670532783 +0100
-@@ -167,6 +167,8 @@
-         }
+diff --git a/src/input/touch_overview_grab.rs b/src/input/touch_overview_grab.rs
+index 82b307de..d0e2e458 100644
+--- a/src/input/touch_overview_grab.rs
++++ b/src/input/touch_overview_grab.rs
+@@ -77,6 +77,8 @@ impl TouchOverviewGrab {
+             return true;
+         };
  
-         let timestamp = Duration::from_millis(u64::from(event.time));
 +        // (nami's niri: side by side, the workspaces go with the finger left and right.)
 +        let sideways = data.niri.layout.workspaces_sideways(&self.output);
          let layout = &mut data.niri.layout;
  
          // Check if we should become interactive move.
-@@ -191,7 +193,10 @@
+@@ -107,7 +109,10 @@ impl TouchOverviewGrab {
  
              // Check if the gesture moved far enough to decide. Threshold copied from libadwaita.
              if c.x * c.x + c.y * c.y >= 16. * 16. {
@@ -519,7 +532,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/touch_overview_grab.r
                      if let Some((ws_idx, ws)) = layout.find_workspace_by_id(ws_id) {
                          if ws.current_output() == Some(&self.output) {
                              layout.view_offset_gesture_begin(&self.output, Some(ws_idx), false);
-@@ -221,7 +226,11 @@
+@@ -149,7 +154,11 @@ impl TouchOverviewGrab {
                  .view_offset_gesture_update(-delta.x, timestamp, false)
                  .is_some(),
              GestureState::WorkspaceSwitch => layout
@@ -532,10 +545,11 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/input/touch_overview_grab.r
                  .is_some(),
              GestureState::InteractiveMove => {
                  let window = self.window.as_ref().unwrap();
-diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/mod.rs work/src/layout/mod.rs
---- base/src/layout/mod.rs	2026-12-11 14:21:35.688796795 +0100
-+++ work/src/layout/mod.rs	2026-12-11 14:21:36.670851150 +0100
-@@ -1825,6 +1825,15 @@
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index e487c7d3..226ae8d3 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -1895,6 +1895,15 @@ impl<W: LayoutElement> Layout<W> {
          self.monitors_mut().find(|mon| &mon.output == output)
      }
  
@@ -551,10 +565,96 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/mod.rs work/src/layo
      pub fn monitor_for_workspace(&self, workspace_name: &str) -> Option<&Monitor<W>> {
          self.monitors().find(|monitor| {
              monitor.workspaces.iter().any(|ws| {
-diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/layout/monitor.rs
---- base/src/layout/monitor.rs	2026-12-11 14:21:35.741773812 +0100
-+++ work/src/layout/monitor.rs	2026-12-11 14:21:36.671359818 +0100
-@@ -1156,13 +1156,31 @@
+@@ -4705,6 +4714,7 @@ impl<W: LayoutElement> Layout<W> {
+                 }
+ 
+                 // needed because empty_workspace_above_first could have modified the idx
++                let sideways = mon.workspaces_sideways();
+                 let (tile, tile_offset, ws_geo) = mon
+                     .workspaces_with_render_geo_mut(false)
+                     .find_map(|(ws, geo)| {
+@@ -4721,7 +4731,7 @@ impl<W: LayoutElement> Layout<W> {
+                 // being dropped), so setting it as moving between workspaces would just cause it to
+                 // awkwardly sit unclipped for a moment before the animation runs out.
+                 if !matches!(position, InsertPosition::Floating) {
+-                    tile.set_anim_y_between_workspaces();
++                    tile.set_anim_between_workspaces(sideways);
+                 }
+             }
+             MonitorSet::NoOutputs { workspaces, .. } => {
+diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
+index 10560af9..a221949e 100644
+--- a/src/layout/monitor.rs
++++ b/src/layout/monitor.rs
+@@ -868,10 +868,10 @@ impl<W: LayoutElement> Monitor<W> {
+         };
+         let window = window.clone();
+ 
+-        let mut old_render_pos = workspace
++        // (None for one that isn't drawn: minimized, in namiOS's.)
++        let old_render_pos = workspace
+             .tiles_with_render_positions()
+-            .find_map(|(tile, offset, _visible)| (tile.window().id() == &window).then_some(offset))
+-            .unwrap();
++            .find_map(|(tile, offset, _visible)| (tile.window().id() == &window).then_some(offset));
+ 
+         let transaction = Transaction::new();
+         let removed = workspace.remove_tile(&window, transaction);
+@@ -912,17 +912,21 @@ impl<W: LayoutElement> Monitor<W> {
+         // Recompute the source idx in case some workspace was removed during clean-up. If the
+         // source workspace itself was removed, don't bother animating this since the removal is
+         // instant anyway.
++        let Some(mut old_render_pos) = old_render_pos else {
++            return;
++        };
+         if let Some(source_workspace_idx) = self.idx_of_ws(source_id) {
+-            old_render_pos.y +=
+-                self.workspace_size_with_gap(1.).h * (source_workspace_idx as f64 - new_idx as f64);
++            old_render_pos += self.between_workspaces(source_workspace_idx, new_idx);
+         }
+ 
+-        let (tile, new_render_pos) = self.workspaces[new_idx]
++        let sideways = self.workspaces_sideways();
++        if let Some((tile, new_render_pos)) = self.workspaces[new_idx]
+             .tiles_with_render_positions_mut(false)
+             .find(|(tile, _)| tile.window().id() == &window)
+-            .unwrap();
+-        tile.animate_move_from_with_config(old_render_pos - new_render_pos, config);
+-        tile.set_anim_y_between_workspaces();
++        {
++            tile.animate_move_from_with_config(old_render_pos - new_render_pos, config);
++            tile.set_anim_between_workspaces(sideways);
++        }
+     }
+ 
+     pub fn move_column_to_workspace_up(&mut self, activate: bool) {
+@@ -966,8 +970,7 @@ impl<W: LayoutElement> Monitor<W> {
+         let column = workspace.remove_active_column().unwrap();
+ 
+         // Animate vertical movement between workspaces.
+-        old_render_pos.y +=
+-            self.workspace_size_with_gap(1.).h * (source_workspace_idx as f64 - new_idx as f64);
++        old_render_pos += self.between_workspaces(source_workspace_idx, new_idx);
+ 
+         // If the view is following the column, match the animation.
+         let config = if activate {
+@@ -980,13 +983,14 @@ impl<W: LayoutElement> Monitor<W> {
+         self.add_column(new_idx, column, activate, Some(config));
+ 
+         let new_idx = self.idx_of_ws(new_id).unwrap();
++        let sideways = self.workspaces_sideways();
+         let (column, new_render_pos) = self.workspaces[new_idx]
+             .scrolling_mut()
+             .columns_with_render_positions_mut()
+             .find(|(col, _pos)| col.id() == id)
+             .unwrap();
+         column.animate_move_from_with_config(old_render_pos - new_render_pos, config);
+-        column.set_anim_y_between_workspaces();
++        column.set_anim_between_workspaces(sideways);
+     }
+ 
+     /// Activates a workspace, skipping the workspace switch animation if `animate` is `false`.
+@@ -1180,13 +1184,31 @@ impl<W: LayoutElement> Monitor<W> {
                      let hint_height = gap - hint_gap * 2.;
  
                      let next_ws_geo = self.workspaces_render_geo().nth(ws_idx).unwrap();
@@ -592,7 +692,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
  
                      // Sometimes the hint ends up 1 px wider than necessary and/or 1 px
                      // narrower than necessary. The values here seem correct. Might have to do with
-@@ -1382,9 +1400,21 @@
+@@ -1406,9 +1428,31 @@ impl<W: LayoutElement> Monitor<W> {
          round_logical_in_physical_max1(scale, gap)
      }
  
@@ -601,6 +701,16 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
 +    /// (`layout { workspaces-sideways }`), rather than one above the other.
 +    pub fn workspaces_sideways(&self) -> bool {
 +        self.options.layout.workspaces_sideways
++    }
++
++    /// Where a workspace is as seen from another, the way they go, the overview closed.
++    fn between_workspaces(&self, idx: usize, from: usize) -> Point<f64, Logical> {
++        let offset = self.workspace_step(1.) * (idx as f64 - from as f64);
++        if self.workspaces_sideways() {
++            Point::from((offset, 0.))
++        } else {
++            Point::from((0., offset))
++        }
 +    }
 +
 +    /// From one workspace to the next, the way they go: its height and the gap, or its width.
@@ -616,7 +726,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
      }
  
      /// How far the floating windows are spread out (namiOS's): as far as the overview is open.
-@@ -1476,10 +1506,10 @@
+@@ -1500,10 +1544,10 @@ impl<W: LayoutElement> Monitor<W> {
                  // - first_y = -switch_anim.value() * from_height + to * (from_height - current_height)
                  let from = progress_anim.from();
                  let from_zoom = compute_overview_zoom(&self.options, Some(from));
@@ -629,7 +739,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
  
                  let first_ws_y = -switch_anim.value() * from_ws_height_with_gap
                      + switch_anim.to() * (from_ws_height_with_gap - ws_height_with_gap);
-@@ -1500,8 +1530,8 @@
+@@ -1524,8 +1568,8 @@ impl<W: LayoutElement> Monitor<W> {
          let zoom = self.overview_zoom();
  
          let ws_size = self.workspace_size(zoom);
@@ -640,7 +750,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
  
          let static_offset = (self.view_size.to_point() - ws_size.to_point()).downscale(2.);
          let static_offset = static_offset
-@@ -1514,7 +1544,9 @@
+@@ -1538,7 +1582,9 @@ impl<W: LayoutElement> Monitor<W> {
          // Return position for one-past-last workspace too.
          (0..=self.workspaces.len()).map(move |idx| {
              let y = first_ws_y + idx as f64 * ws_height_with_gap;
@@ -651,7 +761,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
  
              // Even though all components that go into loc are rounded to physical pixels, the
              // floating point addition may lose precision. This can result for example in the
-@@ -1564,11 +1596,20 @@
+@@ -1595,11 +1641,20 @@ impl<W: LayoutElement> Monitor<W> {
          &self,
          pos_within_output: Point<f64, Logical>,
      ) -> Option<(&Workspace<W>, Rectangle<f64, Logical>)> {
@@ -676,7 +786,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
  
              bounds.contains(pos_within_output).then_some((ws, geo))
          })?;
-@@ -1638,14 +1679,30 @@
+@@ -1669,14 +1724,30 @@ impl<W: LayoutElement> Monitor<W> {
          // Monitors always have at least one workspace.
          let ((idx, ws), geo) = iter.next().unwrap();
  
@@ -711,7 +821,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
  
          // Check first.
          if contains(geo) {
-@@ -1656,10 +1713,7 @@
+@@ -1687,10 +1758,7 @@ impl<W: LayoutElement> Monitor<W> {
          let mut last_idx = idx;
          for ((idx, ws), geo) in iter {
              // Check gap above.
@@ -723,24 +833,45 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
                  return (InsertWorkspace::NewAt(idx), dummy);
              }
  
-@@ -1733,7 +1787,15 @@
-         // rendering for maximized GTK windows.
-         //
-         // FIXME: use proper bounds after fixing the Crop element.
--        let crop_bounds = if self.workspace_switch.is_some() || self.overview_progress.is_some() {
-+        let moving = self.workspace_switch.is_some() || self.overview_progress.is_some();
-+        let crop_bounds = if moving && self.workspaces_sideways() {
-+            // (nami's niri: side by side, they join left and right.)
-+            let width = (self.view_size.w * scale).ceil() as i32;
-+            Rectangle::new(
-+                Point::from((0, -i32::MAX / 2)),
-+                Size::from((width, i32::MAX)),
-+            )
-+        } else if moving {
-             Rectangle::new(
-                 Point::from((-i32::MAX / 2, 0)),
-                 Size::from((i32::MAX, height)),
-@@ -1906,7 +1968,7 @@
+@@ -1802,18 +1870,25 @@ impl<W: LayoutElement> Monitor<W> {
+             // FIXME: for cull=true, it might be better visually to crop to a workspace-high region
+             // anchored to the window/column as it moves between workspaces, to prevent overflowing
+             // windows from appearing and disappearing.
+-            let crop_bounds =
+-                if cull && (self.workspace_switch.is_some() || self.overview_progress.is_some()) {
+-                    Rectangle::new(
+-                        Point::from((-i32::MAX / 2, 0)),
+-                        Size::from((i32::MAX, height)),
+-                    )
+-                } else {
+-                    Rectangle::new(
+-                        Point::from((-i32::MAX / 2, -i32::MAX / 2)),
+-                        Size::from((i32::MAX, i32::MAX)),
+-                    )
+-                };
++            let moving = self.workspace_switch.is_some() || self.overview_progress.is_some();
++            let crop_bounds = if cull && moving && self.workspaces_sideways() {
++                // (nami's niri: side by side, they join left and right.)
++                let width = (self.view_size.w * scale).ceil() as i32;
++                Rectangle::new(
++                    Point::from((0, -i32::MAX / 2)),
++                    Size::from((width, i32::MAX)),
++                )
++            } else if cull && moving {
++                Rectangle::new(
++                    Point::from((-i32::MAX / 2, 0)),
++                    Size::from((i32::MAX, height)),
++                )
++            } else {
++                Rectangle::new(
++                    Point::from((-i32::MAX / 2, -i32::MAX / 2)),
++                    Size::from((i32::MAX, i32::MAX)),
++                )
++            };
+ 
+             for (ws, geo) in self.workspaces_with_render_geo_cull(cull) {
+                 // Macro instead of closure because ws and insert hint have different elem types.
+@@ -1998,7 +2073,7 @@ impl<W: LayoutElement> Monitor<W> {
          let total_height = if gesture.is_touchpad {
              WORKSPACE_GESTURE_MOVEMENT
          } else {
@@ -749,7 +880,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
          };
  
          let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
-@@ -1955,14 +2017,23 @@
+@@ -2047,14 +2122,23 @@ impl<W: LayoutElement> Monitor<W> {
          let config = &self.options.gestures.dnd_edge_workspace_switch;
          let trigger_height = config.trigger_height;
  
@@ -777,7 +908,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
  
          let y = y.clamp(0., height);
          let trigger_height = trigger_height.clamp(0., height / 2.);
-@@ -2040,7 +2111,7 @@
+@@ -2132,7 +2216,7 @@ impl<W: LayoutElement> Monitor<W> {
          } else if gesture.is_touchpad {
              WORKSPACE_GESTURE_MOVEMENT
          } else {
@@ -786,9 +917,44 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/monitor.rs work/src/
          };
  
          let Some(WorkspaceSwitch::Gesture(gesture)) = &mut self.workspace_switch else {
-diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/tests/sideways.rs work/src/layout/tests/sideways.rs
---- base/src/layout/tests/sideways.rs	1970-01-01 01:00:00.000000000 +0100
-+++ work/src/layout/tests/sideways.rs	2026-12-11 14:21:36.671802313 +0100
+diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
+index 75c0666c..32dd187e 100644
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -4555,8 +4555,14 @@ impl<W: LayoutElement> Column<W> {
+         }
+     }
+ 
+-    pub fn set_anim_y_between_workspaces(&mut self) {
+-        if let Some(anim) = &mut self.move_y_animation {
++    /// (nami's niri: `sideways` where the workspaces are side by side.)
++    pub fn set_anim_between_workspaces(&mut self, sideways: bool) {
++        let anim = if sideways {
++            &mut self.move_x_animation
++        } else {
++            &mut self.move_y_animation
++        };
++        if let Some(anim) = anim {
+             anim.is_between_workspaces = true;
+         }
+     }
+diff --git a/src/layout/tests.rs b/src/layout/tests.rs
+index 4b36232a..170e47d1 100644
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -19,6 +19,7 @@ mod animations;
+ mod dwindle;
+ mod floating_mac;
+ mod remember;
++mod sideways;
+ mod fullscreen;
+ 
+ impl<W: LayoutElement> Default for Layout<W> {
+diff --git a/src/layout/tests/sideways.rs b/src/layout/tests/sideways.rs
+new file mode 100644
+index 00000000..e4bab2e0
+--- /dev/null
++++ b/src/layout/tests/sideways.rs
 @@ -0,0 +1,144 @@
 +//! nami's niri: the workspaces side by side (`layout { workspaces-sideways }`, namiOS's
 +//! Floating), the next one to the right; one above the other without it (Tiling, Scrolling).
@@ -925,7 +1091,7 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/tests/sideways.rs wo
 +        "binds {\n Ctrl+Left { focus-workspace-left; }\n Ctrl+Right { focus-workspace-right; }\n}",
 +    )
 +    .unwrap();
-+    let actions: Vec<_> = config.binds.0.iter().map(|bind| bind.action.clone()).collect();
++    let actions: Vec<_> = config.binds.0.iter().filter_map(|bind| bind.press_action().cloned()).collect();
 +    assert_eq!(
 +        actions,
 +        [
@@ -934,14 +1100,24 @@ diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/tests/sideways.rs wo
 +        ]
 +    );
 +}
-diff -ruN -x nami.lock -x project.nami.yaml base/src/layout/tests.rs work/src/layout/tests.rs
---- base/src/layout/tests.rs	2026-12-11 14:21:35.689993420 +0100
-+++ work/src/layout/tests.rs	2026-12-11 14:21:36.671974651 +0100
-@@ -17,6 +17,7 @@
- mod dwindle;
- mod floating_mac;
- mod remember;
-+mod sideways;
- mod fullscreen;
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index 74e94ad2..73a65d3d 100644
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -778,8 +778,14 @@ impl<W: LayoutElement> Tile<W> {
+         self.move_y_animation = None;
+     }
  
- impl<W: LayoutElement> Default for Layout<W> {
+-    pub fn set_anim_y_between_workspaces(&mut self) {
+-        if let Some(anim) = &mut self.move_y_animation {
++    /// (nami's niri: `sideways` where the workspaces are side by side.)
++    pub fn set_anim_between_workspaces(&mut self, sideways: bool) {
++        let anim = if sideways {
++            &mut self.move_x_animation
++        } else {
++            &mut self.move_y_animation
++        };
++        if let Some(anim) = anim {
+             anim.is_between_workspaces = true;
+         }
+     }

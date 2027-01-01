@@ -1,0 +1,224 @@
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index dfc80c3a..bd8b011f 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -121,6 +121,18 @@ pub enum Request {
+     Casts,
+     /// Request the keys that are bound, as the config has them now.
+     Binds,
++    /// Wait until no key that ran a bind is held down; replied to then, or at once
++    /// (namiOS's: a program a bind started hears its key let go).
++    BoundKeysReleased,
++    /// Take the next press of a key from the apps, and reply when it comes (namiOS's).
++    ///
++    /// The key is the client's while it stays connected: closing the connection gives it back.
++    /// A press with a modifier isn't taken, unless a bind's key is held too; nor is one while
++    /// the screen is locked.
++    TakeKey {
++        /// The key's name, as in a bind: `Escape`.
++        key: String,
++    },
+ }
+ 
+ /// Reply from niri to client.
+diff --git a/src/cli.rs b/src/cli.rs
+index 9ee18cba..2877ce55 100644
+--- a/src/cli.rs
++++ b/src/cli.rs
+@@ -109,6 +109,13 @@ pub enum Msg {
+     RequestError,
+     /// Print the overview state.
+     OverviewState,
++    /// Wait until no key that ran a bind is held down.
++    BoundKeysReleased,
++    /// Take the next press of a key from the apps, and end when it comes.
++    TakeKey {
++        /// The key's name, as in a bind: Escape.
++        key: String,
++    },
+     /// List screencasts.
+     Casts,
+     /// Send a raw JSON request to the compositor, reading from stdin.
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 368d1bf8..e3c24aa5 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -767,6 +767,19 @@ impl State {
+                     }
+                 }
+ 
++                // A key an IPC client took (`niri msg take-key Escape`). (Beside a bind's key that
++                // is still held, its modifiers are too.)
++                if pressed
++                    && (modifiers.is_empty() || !this.niri.suppressed_keys.is_empty())
++                    && !this.niri.is_locked()
++                    && !this.niri.screenshot_ui.is_open()
++                    && !this.niri.window_mru_ui.is_open()
++                    && raw_one.is_some_and(|raw| this.niri.taken(raw))
++                {
++                    this.niri.suppressed_keys.insert(key_code);
++                    return ShouldInterceptResult::InterceptOnly;
++                }
++
+                 if modified == Some(Keysym::space) {
+                     // (namiOS's: Space with no button down picks a window to
+                     // capture instead of an area, or goes back; with it down, it moves the area.)
+@@ -934,6 +947,10 @@ impl State {
+             }
+             self.handle_bind(bind, pressed, time);
+         }
++
++        if !pressed {
++            self.niri.tell_if_released();
++        }
+     }
+ 
+     /// Super with a key, as the app is to have it (`mac-keys`): what goes instead, sent to what
+diff --git a/src/ipc/client.rs b/src/ipc/client.rs
+index f5851e59..94255fe5 100644
+--- a/src/ipc/client.rs
++++ b/src/ipc/client.rs
+@@ -49,6 +49,8 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
+         Msg::RequestError => Request::ReturnError,
+         Msg::OverviewState => Request::OverviewState,
+         Msg::Binds => Request::Binds,
++        Msg::BoundKeysReleased => Request::BoundKeysReleased,
++        Msg::TakeKey { key } => Request::TakeKey { key: key.clone() },
+         Msg::Casts => Request::Casts,
+         Msg::RawRequest => {
+             let mut buf = Vec::new();
+@@ -334,7 +336,7 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
+                 println!("No color was picked.");
+             }
+         }
+-        Msg::Action { .. } => {
++        Msg::Action { .. } | Msg::BoundKeysReleased | Msg::TakeKey { .. } => {
+             let Response::Handled = response else {
+                 bail!("unexpected response: expected Handled, got {response:?}");
+             };
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+index 5b97190b..e4ac6bcd 100644
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -21,6 +21,7 @@ use niri_ipc::{
+ };
+ use smithay::backend::input::InputTime;
+ use smithay::desktop::layer_map_for_output;
++use smithay::input::keyboard::xkb;
+ use smithay::input::pointer::{
+     CursorIcon, CursorImageStatus, Focus, GrabStartData as PointerGrabStartData,
+ };
+@@ -212,6 +213,14 @@ async fn handle_client(ctx: ClientCtx, stream: Async<'static, UnixStream>) -> an
+         let requested_event_stream = matches!(request, Ok(Request::EventStream));
+ 
+         let reply = match request {
++            // These wait for the keyboard: a client that goes meanwhile takes its wait along.
++            Ok(request @ (Request::BoundKeysReleased | Request::TakeKey { .. })) => {
++                let mut rest = [0; 1];
++                select_biased! {
++                    _ = read.read(&mut rest).fuse() => return Ok(()),
++                    reply = process(&ctx, request).fuse() => reply,
++                }
++            }
+             Ok(request) => process(&ctx, request).await,
+             Err(err) => Err(err),
+         };
+@@ -455,6 +464,25 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
+             let is_open = state.overview.is_open;
+             Response::OverviewState(Overview { is_open })
+         }
++        Request::BoundKeysReleased => {
++            let (tx, rx) = async_channel::bounded(1);
++            ctx.event_loop.insert_idle(move |state| {
++                state.niri.waiting_for_release.push(tx);
++                state.niri.tell_if_released();
++            });
++            rx.recv().await.map_err(|_| String::from("the wait ended"))?;
++            Response::Handled
++        }
++        Request::TakeKey { key } => {
++            let sym = xkb::keysym_from_name(&key, xkb::KEYSYM_CASE_INSENSITIVE);
++            if sym.raw() == xkb::keysyms::KEY_NoSymbol {
++                return Err(format!("no key is named {key}"));
++            }
++            let (tx, rx) = async_channel::bounded(1);
++            ctx.event_loop.insert_idle(move |state| state.niri.taken_keys.push((sym, tx)));
++            rx.recv().await.map_err(|_| String::from("the wait ended"))?;
++            Response::Handled
++        }
+         Request::Binds => {
+             let (tx, rx) = async_channel::bounded(1);
+             ctx.event_loop.insert_idle(move |state| {
+diff --git a/src/niri.rs b/src/niri.rs
+index be1c637e..03bc8f5a 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -48,7 +48,7 @@ use smithay::desktop::{
+     PopupUngrabStrategy, Space, Window, WindowSurfaceType,
+ };
+ use smithay::input::keyboard::repeat::KeyRepeat;
+-use smithay::input::keyboard::{KeymapFile, Layout as KeyboardLayout, LedState, XkbConfig};
++use smithay::input::keyboard::{Keysym, KeymapFile, Layout as KeyboardLayout, LedState, XkbConfig};
+ use smithay::input::pointer::{
+     CursorIcon, CursorImageStatus, CursorImageSurfaceData, Focus,
+     GrabStartData as PointerGrabStartData, MotionEvent,
+@@ -377,6 +377,10 @@ pub struct Niri {
+     pub seat: Seat<State>,
+     /// Scancodes of the keys to suppress.
+     pub suppressed_keys: HashSet<Keycode>,
++    /// IPC clients to tell once `suppressed_keys` is empty (namiOS's).
++    pub waiting_for_release: Vec<async_channel::Sender<()>>,
++    /// Keys whose next press is an IPC client's (namiOS's).
++    pub taken_keys: Vec<(Keysym, async_channel::Sender<()>)>,
+     /// Keys pressed with Super that went to the app as others (`mac-keys`): what each went as,
+     /// held until it's let go (None: several, already pressed and let go).
+     pub mac_keys_held: HashMap<Keycode, Option<Keycode>>,
+@@ -2860,6 +2864,31 @@ fn only_options(config: &Xkb, locale1: Option<&Xkb>) -> Option<Xkb> {
+ }
+ 
+ impl Niri {
++    /// Tells the IPC clients waiting for it that no key that ran a bind is held.
++    pub fn tell_if_released(&mut self) {
++        if self.suppressed_keys.is_empty() {
++            for tx in self.waiting_for_release.drain(..) {
++                let _ = tx.try_send(());
++            }
++        }
++    }
++
++    /// Whether `key`'s press was an IPC client's: each that took it is told, once.
++    pub fn taken(&mut self, key: Keysym) -> bool {
++        let mut told = false;
++        self.taken_keys.retain(|(taken, tx)| {
++            if tx.is_closed() {
++                return false;
++            }
++            if *taken != key {
++                return true;
++            }
++            told |= tx.try_send(()).is_ok();
++            false
++        });
++        told
++    }
++
+     pub fn new(
+         config: Rc<RefCell<Config>>,
+         event_loop: LoopHandle<'static, State>,
+@@ -3273,6 +3302,8 @@ impl Niri {
+             popups: PopupManager::default(),
+             popup_grab: None,
+             suppressed_keys: HashSet::new(),
++            waiting_for_release: Vec::new(),
++            taken_keys: Vec::new(),
+             mac_keys_held: HashMap::new(),
+             accent_hold_timer: None,
+             accent_held_key: None,
+@@ -7693,6 +7724,7 @@ impl Niri {
+         self.pending_release_binds.clear();
+         self.pending_mouse_release_binds.clear();
+         self.pending_tablet_release_binds.clear();
++        self.tell_if_released();
+ 
+         // Stop ongoing key repeat if any.
+         if let Some(token) = self.bind_repeat_timer.take() {

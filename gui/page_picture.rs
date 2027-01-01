@@ -1,4 +1,4 @@
-//! `nami-gui page-picture <settings page> <out.png> [--dark] [--tall N] [--about COMPONENT] [--adding]`: a page of Settings, drawn without a
+//! `nami-gui page-picture <settings page> <out.png> [--dark] [--tall N] [--about COMPONENT] [--adding] [--more] [--blocks] [--icon-of APP] [--agent choose|missing|sign-in] [--wait SECONDS]`: a page of Settings, drawn without a
 //! compositor. For development (the component-preview feature).
 
 use std::sync::Arc;
@@ -27,12 +27,28 @@ pub fn command(args: &[String]) -> bool {
     let tall = value("--tall").and_then(|t| t.parse().ok()).unwrap_or(900.);
     let window = cx.open_window(size(px(1000.), px(tall)), move |_, _| shown).expect("a window");
     // What the page reads is read in threads: heard for a second, then two with the page open.
-    for i in 0..60 {
+    let (mut i, mut since) = (0, 0);
+    // (The community's list and its pictures come from the network.)
+    let rest_for = if rest.iter().any(|a| a == "--adding" || a == "--more") { 300 } else { value("--wait").and_then(|t| t.parse().ok()).unwrap_or(2usize) * 20 };
+    while since < rest_for && i < 900 + rest_for {
+        i += 1;
+        // (A busy computer takes longer.)
+        if i > 20 && shell.read_with(&cx, |s, _| s.os.settings.live.loaded) {
+            since += 1;
+        }
         if i == 20 {
             cx.update(|cx| shell.update(cx, |s, cx| {
                 crate::namios::pages::preferences::go_asked(s, page, cx);
                 s.os.gallery.about = value("--about").cloned();
                 s.os.gallery.adding = rest.iter().any(|a| a == "--adding");
+                s.os.studio.blocks = rest.iter().any(|a| a == "--blocks");
+                s.os.studio.more = rest.iter().any(|a| a == "--more");
+                if let Some(what) = value("--agent") {
+                    crate::namios::pages::agent::picture(s, what, cx);
+                }
+                if let Some(app) = rest.iter().position(|a| a == "--icon-of").and_then(|i| rest.get(i + 1)) {
+                    s.os.settings.icons = crate::namios::pages::app_icons::Open::at(app);
+                }
             }));
         }
         std::thread::sleep(Duration::from_millis(50));

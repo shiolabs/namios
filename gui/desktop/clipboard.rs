@@ -18,6 +18,9 @@ const SHOWN: usize = 100;
 const WIDTH: f32 = 360.;
 const MARGIN: f32 = 8.;
 const LIST: f32 = 340.;
+/// What a component is given: so many, and so much of each.
+const TOLD: usize = 50;
+const LONG: usize = 300;
 
 struct Copied {
     /// cliphist's line, used to decode or delete the entry.
@@ -25,6 +28,8 @@ struct Copied {
     text: String,
     picture: Option<Arc<RenderImage>>,
     is_picture: bool,
+    /// There's a file of it, for the component that draws the panel.
+    kept: bool,
 }
 
 pub struct Clipboard {
@@ -75,21 +80,26 @@ fn list() -> Option<Vec<Copied>> {
                 Some(about) => format!("Data, {}", about.split(' ').take(2).collect::<Vec<_>>().join(" ")),
                 None => preview.to_string(),
             };
-            Some(Copied { line: line.to_string(), text, picture: None, is_picture })
+            Some(Copied { line: line.to_string(), text, picture: None, is_picture, kept: false })
         })
         .collect())
 }
 
-/// 96×54 BGRA thumbnail.
-fn small_picture(line: &str) -> Option<Arc<RenderImage>> {
+/// 96×54 BGRA thumbnail; `keep`: also a larger one in a file, for a component. Whether there is.
+fn small_picture(line: &str, keep: bool) -> Option<(Arc<RenderImage>, bool)> {
     let mut child = Command::new("timeout").args(["5", "cliphist", "decode"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
     writeln!(child.stdin.take()?, "{line}").ok()?;
     let bytes = child.wait_with_output().ok()?.stdout;
-    let mut small = image::load_from_memory(&bytes).ok()?.thumbnail(96, 54).to_rgba8();
+    let whole = image::load_from_memory(&bytes).ok()?;
+    let kept = keep && {
+        let mut png = std::io::Cursor::new(Vec::new());
+        whole.thumbnail(640, 400).to_rgba8().write_to(&mut png, image::ImageFormat::Png).is_ok() && keep_picture(line, png.get_ref()).is_some()
+    };
+    let mut small = whole.thumbnail(96, 54).to_rgba8();
     for pixel in small.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(small)])))
+    Some((Arc::new(RenderImage::new(vec![image::Frame::new(small)])), kept))
 }
 
 /// `x` in screen coordinates; None opens at the bar's right corner. Closes if open.
@@ -104,7 +114,7 @@ pub fn toggle(x: Option<f32>, arrive: bool, cx: &mut App) {
     let outside = crate::surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_screen("clipboard", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_screen(window, cx);
         let search = cx.new(|cx| {
             let mut field = TextInput::new(cx, "Search", "", false);
             field.small = true;
@@ -117,6 +127,16 @@ pub fn toggle(x: Option<f32>, arrive: bool, cx: &mut App) {
             grown.outside = outside;
             let mut clipboard = Clipboard { search, all: Vec::new(), unanswered: false, listed: false, found: Vec::new(), selected: 0, scroll: ScrollHandle::new(), grown, from_x: x, right };
             clipboard.look(cx);
+            let drawn = crate::component_screen::panel_by("clipboard", cx).is_some();
+            crate::component_desktop::panel("clipboard", true);
+            cx.on_release(|_, _| {
+                crate::component_desktop::panel("clipboard", false);
+                told_nothing();
+                if let Some(folder) = folder() {
+                    let _ = std::fs::remove_dir_all(folder);
+                }
+            })
+            .detach();
             cx.spawn(async move |this, cx| {
                 let listed = cx.background_executor().spawn(async { list() }).await;
                 let pictures: Vec<String> = listed.iter().flatten().filter(|c| c.is_picture).take(20).map(|c| c.line.clone()).collect();
@@ -131,12 +151,12 @@ pub fn toggle(x: Option<f32>, arrive: bool, cx: &mut App) {
                 }
                 for line in pictures {
                     let asked = line.clone();
-                    let picture = cx.background_executor().spawn(async move { small_picture(&asked) }).await;
+                    let picture = cx.background_executor().spawn(async move { small_picture(&asked, drawn) }).await;
                     if this
                         .update(cx, |this, cx| {
                             // The entry may have been deleted meanwhile.
                             if let Some(c) = this.all.iter_mut().find(|c| c.line == line) {
-                                c.picture = picture;
+                                (c.picture, c.kept) = picture.map_or((None, false), |(p, kept)| (Some(p), kept));
                                 cx.notify();
                             }
                         })
@@ -155,7 +175,71 @@ pub fn toggle(x: Option<f32>, arrive: bool, cx: &mut App) {
     cx.set_global(Open(opened));
 }
 
+/// Pictures a component shows, each as `<cliphist's number>.png`, for as long as the panel is open.
+fn folder() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("nami-desktop-clips"))
+}
+
+/// The file of `clip:<id>`.
+pub fn file(id: &str) -> Option<std::path::PathBuf> {
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then(|| folder().map(|f| f.join(format!("{id}.png")))).flatten().filter(|f| f.exists())
+}
+
+fn keep_picture(line: &str, png: &[u8]) -> Option<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = folder()?;
+    std::fs::DirBuilder::new().mode(0o700).recursive(true).create(&folder).ok()?;
+    std::fs::write(folder.join(format!("{}.png", number(line))), png).ok()
+}
+
+/// cliphist's, which starts its line.
+fn number(line: &str) -> &str {
+    line.split_once('\t').map_or("", |l| l.0)
+}
+
+/// The first line that has something in it.
+fn said(text: &str) -> String {
+    text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(LONG).collect()
+}
+
+/// `clipboard.history`: what the list has, and nothing else. What's secret was never kept (cliphist
+/// leaves out what has `x-kde-passwordManagerHint`).
+fn told_of(found: &[(&str, &str, bool)], selected: usize) -> serde_json::Value {
+    found.iter().take(TOLD).enumerate().map(|(i, (line, text, pictured))| serde_json::json!({ "id": number(line), "text": said(text), "selected": i == selected, "picture": pictured.then(|| format!("clip:{}", number(line))) })).collect()
+}
+
+fn told_nothing() {
+    crate::component_desktop::set("clipboard.history", "[]".into());
+    crate::component_desktop::set("clipboard.typed", String::new());
+}
+
+/// A component's press, while the panel is open.
+pub fn told(what: &str, arg: &str, cx: &mut App) {
+    let Some(open) = cx.default_global::<Open>().0 else { return };
+    let _ = open.update(cx, |this, window, cx| {
+        let at = this.found.iter().position(|i| number(&this.all[*i].line) == arg);
+        match (what, at) {
+            ("clipboard.clear", _) => this.clear(cx),
+            ("clipboard.pick", Some(at)) => this.copy(at, window, cx),
+            ("clipboard.remove", Some(at)) => this.forget(at, cx),
+            _ => {}
+        }
+    });
+}
+
 impl Clipboard {
+    fn tell(&self, cx: &App) {
+        let found: Vec<(&str, &str, bool)> = self.found.iter().map(|i| &self.all[*i]).map(|c| (c.line.as_str(), c.text.as_str(), c.kept)).collect();
+        crate::component_desktop::set("clipboard.typed", self.search.read(cx).content.to_string());
+        crate::component_desktop::set("clipboard.history", told_of(&found, self.selected).to_string());
+    }
+
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        std::thread::spawn(|| crate::bounded::text("cliphist", &["wipe"], std::time::Duration::from_secs(5)));
+        self.all.clear();
+        self.look(cx);
+    }
+
     fn look(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).content.to_lowercase();
         self.found = self.all.iter().enumerate().filter(|(_, c)| c.text.to_lowercase().contains(&query)).map(|(i, _)| i).collect();
@@ -211,10 +295,26 @@ impl Clipboard {
 
 impl Render for Clipboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(drawn) = crate::component_screen::panel_by("clipboard", cx) {
+            if self.grown.leaving() {
+                window.remove_window();
+                return div().into_any_element();
+            }
+            self.tell(cx);
+            return div()
+                .size_full()
+                .relative()
+                .on_key_down(cx.listener(Self::key))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
+                // What's typed goes through the field, with its keys, its paste and its input method.
+                .child(div().absolute().top_0().left_0().w(px(300.)).h(px(32.)).opacity(0.).child(self.search.clone()))
+                .child(drawn.placed(false, cx))
+                .into_any_element();
+        }
         let rows = self.found.iter().take(SHOWN).enumerate().map(|(i, at)| {
             let copied = &self.all[*at];
             let on = i == self.selected;
-            let words: String = copied.text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
+            let words = said(&copied.text);
             surface::list_row(i)
                 .min_h(px(36.))
                 .py(px(6.))
@@ -283,11 +383,7 @@ impl Render for Clipboard {
             .font_weight(FontWeight::SEMIBOLD)
             .child("Clipboard")
             .when(!self.all.is_empty(), |d| {
-                d.child(surface::word_button("clear", "Clear All", cx).on_click(cx.listener(|this, _, _, cx| {
-                    std::thread::spawn(|| crate::bounded::text("cliphist", &["wipe"], std::time::Duration::from_secs(5)));
-                    this.all.clear();
-                    this.look(cx);
-                })))
+                d.child(surface::word_button("clear", "Clear All", cx).on_click(cx.listener(|this, _, _, cx| this.clear(cx))))
             });
         let foot = (!self.all.is_empty()).then(|| div()
             .px(px(6.))
@@ -316,5 +412,26 @@ impl Render for Clipboard {
             .text_color(rgb(color::text()))
             .font_family(crate::look::font())
             .child(panel)
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LONG, TOLD, file, told_of};
+
+    #[test]
+    fn a_component_has_what_the_list_has() {
+        let all = told_of(&[("12\tOne", "\n  One\nTwo", false), ("11\t[[ binary data 4 KiB png 20x10 ]]", "Image, 20 × 10", true)], 1);
+        assert_eq!(all[0], serde_json::json!({ "id": "12", "text": "One", "selected": false, "picture": null }));
+        assert_eq!((all[1]["picture"].as_str(), all[1]["selected"].as_bool()), (Some("clip:11"), Some(true)));
+        let long = "a".repeat(5000);
+        let many = told_of(&vec![("1\ta", long.as_str(), false); 200], 0);
+        assert_eq!((many.as_array().unwrap().len(), many[0]["text"].as_str().unwrap().len()), (TOLD, LONG));
+    }
+
+    #[test]
+    fn a_picture_is_known_by_its_number_only() {
+        assert!(file("../nami/user").is_none() && file("").is_none() && file("999999999").is_none());
     }
 }

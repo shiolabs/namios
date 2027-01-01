@@ -51,10 +51,15 @@ component "Dictation" {
 			}
 			note "By Moondream, trained from NVIDIA's Parakeet TDT 0.6B v3. Licence: CC BY 4.0."
 		}
-		section {
+		section "Shortcut" {
 			row "Start and stop" "Super+Shift+D" {
 				detail "With Mac keys: Super+Alt+D"
 			}
+			row "While held" "Listens until released"
+			row "Cancel" "Esc"
+		}
+		section {
+			row "Microphone" "Settings › Sound"
 		}
 	}
 	island {

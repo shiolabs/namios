@@ -1,0 +1,15 @@
+user ada {
+	namios {
+		appearance {
+			look "light"
+			design "paper"
+			wallpaper "/home/ada/Pictures/paper.svg"
+		}
+		dock {
+			on false
+		}
+		components {
+			printed-page
+		}
+	}
+}

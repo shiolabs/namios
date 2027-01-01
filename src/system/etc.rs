@@ -180,7 +180,10 @@ impl Writer<'_> {
         self.put("etc/sudoers.d/.keep", 0o444, "")?;
         self.put("copy/sudoers", 0o440, "root ALL=(ALL:ALL) SETENV: ALL\n%wheel ALL=(ALL:ALL) ALL\n@includedir /etc/sudoers.d\n")?;
         self.put("etc/repart.d/50-root.conf", 0o444, "[Partition]\nType=root\nGrowFileSystem=yes\n")?;
-        self.put("etc/sysctl.d/60-nami.conf", 0o444, format!("kernel.modprobe = {kmod}/bin/modprobe\n"))?;
+        // Each app that watches a folder takes an instance, and the kernel allows a person 128:
+        // with that many open, files stop appearing in Files and services don't start.
+        // (Not 60-nami.conf: that one is system.nami's own, nami/src/import/nixos.rs.)
+        self.put("etc/sysctl.d/50-namios.conf", 0o444, format!("kernel.modprobe = {kmod}/bin/modprobe\nfs.inotify.max_user_instances = 1024\n"))?;
         self.put("etc/locale.conf", 0o444, format!("LANG={}\n", spec.language))?;
         self.put("etc/vconsole.conf", 0o444, format!("KEYMAP={}\n", spec.keyboard))?;
         self.put("etc/X11/xorg.conf.d/00-keyboard.conf", 0o444, format!("Section \"InputClass\"\n  Identifier \"system-keyboard\"\n  MatchIsKeyboard \"on\"\n  Option \"XkbLayout\" \"{}\"\nEndSection\n", spec.keyboard))?;

@@ -52,6 +52,8 @@ pub enum Place {
     /// On the desktop, for as long as it's used; a single run says what it shows until the next.
     Widget,
     WidgetOnce,
+    /// In Control Center, while that's open.
+    Tile,
 }
 
 impl Place {
@@ -69,6 +71,7 @@ impl Place {
             Place::Island => "island",
             Place::Launcher => "launcher",
             Place::Widget | Place::WidgetOnce => "widget",
+            Place::Tile => "tile",
         }
     }
 }
@@ -138,6 +141,8 @@ struct Shared {
     pid: u32,
     /// Its folder, for its state.
     data: PathBuf,
+    /// The panel it draws.
+    panel: String,
     tell: Tell,
 }
 
@@ -342,7 +347,7 @@ pub fn start(component: &Component, place: Place, trial: Option<Trial>, given: &
         // SAFETY: our end of its pipe.
         unsafe { libc::fcntl(s.as_raw_fd(), libc::F_SETFL, libc::fcntl(s.as_raw_fd(), libc::F_GETFL) | libc::O_NONBLOCK) };
     }
-    let shared = Arc::new(Shared { stdin: Mutex::new(stdin), asked: Mutex::new(Some(Instant::now())), asks: Default::default(), watched: Default::default(), ours: Default::default(), ended: AtomicBool::new(false), pid: child.id(), child: Mutex::new(child), data, tell });
+    let shared = Arc::new(Shared { stdin: Mutex::new(stdin), asked: Mutex::new(Some(Instant::now())), asks: Default::default(), watched: Default::default(), ours: Default::default(), ended: AtomicBool::new(false), pid: child.id(), child: Mutex::new(child), data, panel: if place == Place::Screen { program.program.screen_at.panel.clone() } else { String::new() }, tell });
     let start = json!({ "place": place.word(), "stay": place.stays() || place == Place::Bar && program.program.watches(), "program": program.program, "state": state, "at": trial.as_ref().and_then(|t| t.at), "twelve": trial.as_ref().is_none_or(|t| t.at.is_none()) && TWELVE.load(Ordering::SeqCst) });
     if let Ok(mut all) = ALL.lock() {
         all.retain(|s| s.strong_count() > 0);
@@ -562,6 +567,10 @@ impl crate::component_desktop::Told for Shared {
             self.write(&json!({ "again": function }));
         }
         there
+    }
+
+    fn panel(&self) -> &str {
+        &self.panel
     }
 }
 

@@ -112,6 +112,16 @@ pub fn window_pids() -> Vec<(i32, String)> {
     pids_of(&windows())
 }
 
+/// Whether an app has a window, by its app id. (Its process isn't always known:
+/// niri gives none for Files'.) True when niri doesn't say. Blocking.
+pub fn has_window(app: &str) -> bool {
+    has_one(&windows(), app)
+}
+
+fn has_one(windows: &Value, app: &str) -> bool {
+    windows.as_array().is_none_or(|all| all.iter().any(|w| w["app_id"] == app))
+}
+
 /// Blocking.
 pub fn windows() -> Value {
     ask(&json!("Windows")).map(|mut answer| answer["Ok"]["Windows"].take()).unwrap_or_default()
@@ -216,4 +226,18 @@ pub fn full_screen_now() -> bool {
 /// Blocking.
 pub fn focused_output_now() -> Option<String> {
     ask(&json!("FocusedOutput"))?["Ok"]["FocusedOutput"]["name"].as_str().map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_without_a_process_is_one() {
+        let windows = json!([{ "app_id": "org.gnome.Nautilus", "pid": null }, { "app_id": "firefox", "pid": 12 }]);
+        assert!(has_one(&windows, "org.gnome.Nautilus"));
+        assert!(!has_one(&windows, "org.gnome.Loupe"));
+        // niri didn't answer: nobody's window is closed for that.
+        assert!(has_one(&Value::Null, "org.gnome.Nautilus"));
+    }
 }

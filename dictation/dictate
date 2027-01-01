@@ -7,8 +7,10 @@
 #     dictate state      listening, transcribing or off
 #
 # While it listens or transcribes, its state is a word in $XDG_RUNTIME_DIR/nami-dictation/state,
-# which the desktop shows. Text that couldn't be typed is in a notification, with Copy. Nothing
-# is saved, and nothing runs in between.
+# which the desktop shows. Started by a shortcut that is held 0.4 s or longer, it listens until the
+# key is let go; else until the next `dictate`. Esc cancels. (namiOS's niri answers both:
+# desktop/niri/37.) Text that couldn't be typed is in a notification, with Copy. Nothing is saved,
+# and nothing runs in between.
 #
 # Exit codes: 0; 1 it failed; 2 the arguments are wrong; 3 the speech model isn't there
 # (dictation-model downloads it).
@@ -21,10 +23,12 @@ now() { echo "$1" > "$d/state"; tell; }
 tell() { nami-desktop island show dictation > /dev/null 2>&1 9>&- & }
 state() { cat "$d/state" 2>/dev/null || echo off; }
 # Held by the dictation that runs, for as long as it does: a state left by one that was killed
-# isn't believed.
-runs() { [ -e "$d/lock" ] && ! flock -n "$d/lock" true; }
+# isn't believed. (Looked at with a shared lock: two that look at once don't see each other.)
+runs() { [ -e "$d/lock" ] && ! flock -s -n "$d/lock" true; }
 # Said to the dictation that runs, through a pipe: a component's sandbox has no signals.
 ask() { if runs && [ -p "$d/ask" ]; then timeout 2 sh -c 'echo "$1" > "$2"' sh "$1" "$d/ask"; fi; }
+# A command that ends with what started it, however that ends.
+alone() { setpriv --pdeathsig TERM "$@"; }
 listen() {
   while :; do
     while read -r what; do
@@ -41,7 +45,7 @@ say() { notify-send -a Dictation -i audio-input-microphone -- "$1" "$2" 2> /dev/
 case ${1:-} in
   state) if runs; then state; else echo off; fi; exit ;;
   '') if runs; then set -- stop; fi ;;
-  stop | cancel | listen) ;;
+  stop | cancel | listen | hold | escape) ;;
   *) usage ;;
 esac
 case ${1:-} in
@@ -50,6 +54,11 @@ case ${1:-} in
   cancel)
     ask cancel; exit 0 ;;
   listen) listen ;;
+  # (A niri without these commands, or none, answers with an error at once: nothing is asked.)
+  hold)
+    timeout 0.4 niri msg bound-keys-released; [ $? = 124 ] || exit 0
+    alone niri msg bound-keys-released && ask stop; exit 0 ;;
+  escape) alone niri msg take-key Escape && ask cancel; exit 0 ;;
 esac
 
 # Asked in a notification, which waits for its answer by itself.
@@ -65,12 +74,14 @@ if ! dictation-model path > /dev/null; then
 fi
 mkdir -p -m 700 "$d" || exit 1
 exec 9> "$d/lock"
-flock -n 9 || exit 0
+# (Waited for: one that asks for the state has it for a moment.)
+flock -w 1 9 || exit 0
 rm -f "$d/cancelled" "$d/failed" "$d/record" "$d/transcribe" "$d/type-text"
 rm -f "$d/ask"; mkfifo -m 600 "$d/ask" || exit 1
-# (It ends with this one, however that ends.)
-setpriv --pdeathsig TERM "$0" listen 9>&- > /dev/null 2>&1 & listener=$!
-trap 'kill "$listener" 2> /dev/null; rm -f "$d/ask" "$d/state" "$d/text" "$d/cancelled" "$d/failed" "$d/record" "$d/transcribe" "$d/type-text"; exec 9>&-; tell' EXIT
+helpers=
+# (Not through a function: each's parent has to be this one, not a shell between.)
+for h in listen hold escape; do setpriv --pdeathsig TERM "$0" "$h" 9>&- > /dev/null 2>&1 & helpers="$helpers $!"; done
+trap 'kill $helpers 2> /dev/null; rm -f "$d/ask" "$d/state" "$d/text" "$d/cancelled" "$d/failed" "$d/record" "$d/transcribe" "$d/type-text"; exec 9>&-; tell' EXIT
 trap 'exit 1' HUP INT TERM
 # Each says its process's number, then becomes the program; none keeps the lock.
 as() { exec 9>&-; sh -c 'echo $$ > "$1"; shift; exec "$@"' sh "$d/$1" "$@"; }
@@ -81,7 +92,7 @@ now listening
 [ ! -e "$d/failed" ] || { say "Dictation Failed" "The speech couldn't be transcribed."; exit 1; }
 [ -s "$d/text" ] || exit 0
 text=$(cat "$d/text")
-kill "$listener" 2> /dev/null; rm -f "$d/ask" "$d/state" "$d/text"
+kill $helpers 2> /dev/null; rm -f "$d/ask" "$d/state" "$d/text"
 # (The lock goes first: the notification waits for an answer, the next dictation doesn't.)
 exec 9>&-; tell; trap - EXIT
 if [ "$(notify-send -a Dictation -i audio-input-microphone -A copy=Copy -A discard=Discard -- "Not Typed: the Text Field Changed" "$text" 2> /dev/null)" = copy ]; then

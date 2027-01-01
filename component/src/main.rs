@@ -103,6 +103,9 @@ fn main() {
     if start["place"] == "widget" {
         program.view = std::mem::take(&mut program.widget);
     }
+    if start["place"] == "tile" {
+        program.view = std::mem::take(&mut program.tile);
+    }
     if start["place"] == "screen" {
         program.view = std::mem::take(&mut program.screen);
     }

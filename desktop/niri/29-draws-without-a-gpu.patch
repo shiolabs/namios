@@ -7,30 +7,31 @@ else can draw: no driver for the card, a VM without 3D, or only the firmware's f
 (LIBGL_ALWAYS_SOFTWARE), and $XDG_RUNTIME_DIR/niri-software-rendering tells the desktop.
 Other GPUs still skip software renderers.
 
-diff -ru niri-a/src/backend/tty.rs niri-b/src/backend/tty.rs
---- niri-a/src/backend/tty.rs	2026-12-16 16:37:22.982269922 +0100
-+++ niri-b/src/backend/tty.rs	2026-12-16 17:50:57.427340516 +0100
-@@ -789,12 +789,17 @@
+diff --git a/src/backend/tty.rs b/src/backend/tty.rs
+index 75a7be8d..3091833d 100644
+--- a/src/backend/tty.rs
++++ b/src/backend/tty.rs
+@@ -819,12 +819,17 @@ impl Tty {
              let _span = tracy_client::span!("DrmDevice::new");
              DrmDevice::new(device_fd.clone(), false)
          }?;
 -        let gbm = {
 +        // (Kept for a second, software GBM device: see below.)
-+        let gbm_fd = device_fd.clone();
++        let gbm_fd = device_fd.device_fd().clone();
 +        let mut gbm = {
              let _span = tracy_client::span!("GbmDevice::new");
-             GbmDevice::new(device_fd)
+             GbmDevice::new(device_fd.device_fd())
          }?;
  
 -        let mut try_initialize_gpu = || {
 +        // namiOS: the primary GPU may draw in software (llvmpipe) when nothing else can: no
 +        // driver for the card, a VM without 3D, or the firmware's framebuffer (simpledrm).
 +        let is_primary = node == self.primary_node;
-+        let mut try_initialize_gpu = |gbm: &GbmDevice<DrmDeviceFd>| {
++        let mut try_initialize_gpu = |gbm: &GbmDevice<DeviceFd>| {
              let display = unsafe { EGLDisplay::new(gbm.clone())? };
              let egl_device = EGLDevice::device_for_display(&display)?;
  
-@@ -802,15 +807,21 @@
+@@ -832,15 +837,21 @@ impl Tty {
              // problems (segfault on importing dmabufs from other renderers) and need to be
              // excluded from some places like DRM leasing.
              ensure!(
@@ -59,7 +60,7 @@ diff -ru niri-a/src/backend/tty.rs niri-b/src/backend/tty.rs
              self.gpu_manager
                  .as_mut()
                  .add_node(render_node, gbm.clone())
-@@ -819,11 +830,27 @@
+@@ -849,11 +860,27 @@ impl Tty {
              Ok(render_node)
          };
  
@@ -88,8 +89,8 @@ diff -ru niri-a/src/backend/tty.rs niri-b/src/backend/tty.rs
              Err(err) => {
                  debug!("failed to initialize renderer, falling back to primary gpu: {err:?}");
                  None
-@@ -3593,3 +3620,15 @@
-         "#);
+@@ -3805,3 +3832,15 @@ mod tests {
+         }
      }
  }
 +

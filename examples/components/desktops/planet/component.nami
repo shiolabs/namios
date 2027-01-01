@@ -1,0 +1,145 @@
+from std import {
+	list
+	time
+}
+from desktop import {
+	dock
+	memory
+	processor
+	sound
+	workspaces
+}
+from ui import {
+	layout
+	shape
+}
+
+part gauge name symbol amount {
+	shape.box {
+		direction row
+		gap 12
+		align center
+		about "{name} {amount} %"
+		layout.layers {
+			shape.ring amount {
+				size 40
+				thickness 2
+				color white
+				ground "#ffffff33"
+			}
+			shape.icon symbol {
+				size 16
+				color white
+			}
+		}
+		shape.box {
+			width 72
+			shape.text name {
+				size 12
+				color "#ffffffa6"
+			}
+			shape.text "{amount} %" {
+				size 15
+				weight medium
+				color white
+			}
+		}
+	}
+}
+
+component "Planet" {
+	about "The apps in a circle around the Earth, in place of the bar and the Dock."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		clock time.now
+		day time.day clock
+		all dock.apps
+		apps list.first all 10
+		spaces workspaces.all
+		load processor.now
+		used memory.now
+		level sound.level
+	}
+	screen {
+		at center
+		replaces bar
+		shape.box {
+			width 1328
+			direction row
+			align center
+			gap 28
+			shape.box {
+				width 240
+				gap 8
+				shape.text day {
+					size 20
+					color "#ffffffa6"
+				}
+				shape.text "{clock}" {
+					size 56
+					weight light
+					color white
+				}
+				shape.box {
+					direction row
+					align center
+					for w in spaces {
+						shape.box {
+							width 24
+							height 24
+							align center
+							about "Workspace {w.number}"
+							justify center
+							shape.box {
+								width 8
+								height 8
+								radius 4
+								fill "#ffffff59"
+								if w.shown {
+									width 20
+									fill white
+								}
+							}
+							click {
+								workspaces.show w.id
+							}
+						}
+					}
+				}
+			}
+			layout.circle 364 {
+				item 64
+				for app in apps {
+					shape.box {
+						width 64
+						height 64
+						radius 32
+						align center
+						justify center
+						grow 1.25
+						about app.name
+						shape.image app.icon {
+							size 52
+						}
+						click {
+							dock.open app.id
+						}
+					}
+				}
+			}
+			shape.box {
+				width 240
+				align end
+				gap 24
+				gauge "Processor" "cpu" load
+				gauge "Memory" "memory" used
+				if level {
+					gauge "Sound" "volume" level
+				}
+			}
+		}
+	}
+}

@@ -1,4 +1,5 @@
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-config/src/mac_keys.rs b/niri-config/src/mac_keys.rs
+diff --git a/niri-config/src/mac_keys.rs b/niri-config/src/mac_keys.rs
+index 46e78c84..c7d5f186 100644
 --- a/niri-config/src/mac_keys.rs
 +++ b/niri-config/src/mac_keys.rs
 @@ -1,7 +1,9 @@
@@ -21,7 +22,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  //! }
  //! ```
  //!
-@@ -39,6 +43,9 @@
+@@ -39,6 +43,9 @@ pub struct KeyAs {
      /// Only in terminals (true), only elsewhere (false), or in both (unset).
      #[knuffel(property)]
      pub terminal: Option<bool>,
@@ -31,7 +32,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  }
  
  /// What a key with Super goes to an app as: keys, with the modifiers that go with each.
-@@ -50,24 +57,33 @@
+@@ -50,24 +57,33 @@ pub struct Sent {
  
  impl MacKeys {
      /// What Super with `keysym`, and `held` (the modifiers down, Super among them), goes to the
@@ -74,7 +75,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          if let Some(rule) = rule {
              // What's held beyond what the rule names goes along with the last key (Shift, to
              // select as it goes).
-@@ -126,6 +142,9 @@
+@@ -126,6 +142,9 @@ mod tests {
                  key "Super+Up" "Ctrl+Home"
                  key "Super+BackSpace" "Shift+Home" "BackSpace"
                  key "Super+BackSpace" "Ctrl+u" terminal=true
@@ -84,7 +85,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              }
          "#;
          let config = crate::Config::parse_mem(text).unwrap();
-@@ -136,13 +155,13 @@
+@@ -136,13 +155,13 @@ mod tests {
      fn super_goes_as_ctrl() {
          let k = keys();
          let c = Keysym::c.raw();
@@ -101,7 +102,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      }
  
      #[test]
-@@ -150,31 +169,66 @@
+@@ -150,30 +169,65 @@ mod tests {
          let k = keys();
          assert!(k.is_terminal(Some("com.mitchellh.ghostty")));
          assert!(!k.is_terminal(Some("firefox")) && !k.is_terminal(None));
@@ -136,7 +137,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          assert_eq!(sent.keys, vec![(Some(Keysym::u.raw()), Modifiers::CTRL)]);
      }
  
-     #[test]
++    #[test]
 +    fn an_apps_own() {
 +        let k = keys();
 +        let files = Some("org.gnome.Nautilus");
@@ -171,14 +172,14 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +        assert_eq!(sent.keys, vec![(Some(Keysym::Home.raw()), Modifiers::ALT)]);
 +    }
 +
-+    #[test]
+     #[test]
      fn off_is_none() {
          let config = crate::Config::parse_mem("mac-keys { off; }").unwrap();
-         assert!(config.mac_keys.is_none());
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/input/mod.rs b/src/input/mod.rs
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index bd4de1f2..5f183baa 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -573,8 +573,8 @@
+@@ -846,8 +846,8 @@ impl State {
                      }
  
                      // Super as Command: a key with it that no bind takes goes to the app
@@ -186,10 +187,10 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 -                    if pressed && !is_inhibiting_shortcuts && mods.logo {
 +                    // as Ctrl with it (`mac-keys`); Alt as its Option, for the keys it names.
 +                    if pressed && !is_inhibiting_shortcuts && (mods.logo || mods.alt) {
-                         if let Some(raw) = raw {
+                         if let Some(raw) = raw_one {
                              if this.mac_key(key_code, raw, *mods, &keysym, time) {
-                                 return FilterResult::Intercept(None);
-@@ -614,7 +614,7 @@
+                                 return ShouldInterceptResult::InterceptOnly;
+@@ -901,7 +901,7 @@ impl State {
      ) -> bool {
          // Only an app's, or the desktop's own panels': not the lock screen, the overview, a
          // screenshot being taken.
@@ -198,7 +199,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              KeyboardFocus::Layout { surface: Some(_) } => {
                  let config = self.niri.config.borrow();
                  let Some(mac) = &config.mac_keys else {
-@@ -623,9 +623,9 @@
+@@ -910,9 +910,9 @@ impl State {
                  let app = self.niri.layout.focus().and_then(|m| {
                      crate::utils::with_toplevel_role(m.toplevel(), |role| role.app_id.clone())
                  });
@@ -210,7 +211,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              _ => return false,
          };
          if is_modifier(raw) {
-@@ -637,7 +637,7 @@
+@@ -924,7 +924,7 @@ impl State {
              let Some(mac) = &config.mac_keys else {
                  return false;
              };

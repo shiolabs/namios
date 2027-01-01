@@ -503,6 +503,8 @@ pub fn run_of(action: &str) -> Option<Value> {
         "ScreenshotScreen" => json!({"ScreenshotScreen": {"write_to_disk": flag(0), "show_pointer": flag(1)}}),
         "ScreenshotWindow" => json!({"ScreenshotWindow": {"write_to_disk": flag(0), "show_pointer": flag(1)}}),
         "MoveColumnToWorkspaceDown" | "MoveColumnToWorkspaceUp" | "MoveWindowToWorkspaceDown" | "MoveWindowToWorkspaceUp" => json!({ name: {"focus": args.is_empty() || flag(0)} }),
+        "MoveColumnLeft" | "MoveColumnRight" | "MoveColumnToFirst" | "MoveColumnToLast" | "MoveWindowUp" | "MoveWindowDown" | "SwapWindowLeft" | "SwapWindowRight" => json!({ name: {"focus": args.is_empty() || flag(0)} }),
+        "FocusWorkspaceDown" | "FocusWorkspaceUp" | "FocusWorkspacePrevious" => json!({ name: {"skip_animation": flag(0)} }),
         "FocusWorkspace" => json!({"FocusWorkspace": {"reference": {"Index": workspace_of(arg(0))?.parse::<u8>().ok()?}}}),
         "MoveColumnToWorkspace" => json!({"MoveColumnToWorkspace": {"reference": {"Index": workspace_of(arg(0))?.parse::<u8>().ok()?}, "focus": args.len() < 2 || flag(1)}}),
         "SnapWindow" if !arg(0).is_empty() => json!({"SnapWindow": {"to": arg(0)}}),
@@ -997,6 +999,9 @@ mod tests {
     fn done_from_here_as_niris_socket_takes_it() {
         assert_eq!(run_of("CloseWindow"), Some(json!({"CloseWindow": {}})));
         assert_eq!(run_of(r#"Spawn(["ghostty", "-e", "a \"b\""])"#), Some(json!({"Spawn": {"command": ["ghostty", "-e", "a \"b\""]}})));
+        assert_eq!(run_of("FocusWorkspace(Index(4), false)"), run_of("FocusWorkspace(Index(4))"));
+        assert_eq!(run_of("MoveColumnLeft(true)"), Some(json!({"MoveColumnLeft": {"focus": true}})));
+        assert_eq!(run_of("FocusWorkspaceDown(false)"), Some(json!({"FocusWorkspaceDown": {"skip_animation": false}})));
         assert_eq!(run_of("FocusWorkspace(Index(4))"), Some(json!({"FocusWorkspace": {"reference": {"Index": 4}}})));
         assert_eq!(run_of("MoveColumnToWorkspace(Index(2), false)"), Some(json!({"MoveColumnToWorkspace": {"reference": {"Index": 2}, "focus": false}})));
         assert_eq!(run_of("MoveColumnToWorkspaceDown(true)"), Some(json!({"MoveColumnToWorkspaceDown": {"focus": true}})));

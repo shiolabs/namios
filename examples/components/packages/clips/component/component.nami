@@ -1,0 +1,109 @@
+from std import list
+from ui import {
+	input
+	motion
+	shape
+}
+from desktop import clipboard
+
+component "Clips" {
+	about "The clipboard history, as cards."
+	places {
+		screen
+	}
+	data {
+		typed clipboard.typed
+		items clipboard.history
+		shown list.first items 30
+	}
+	screen {
+		at right
+		x -12
+		replaces clipboard
+		shape.box {
+			width 320
+			padding 12
+			gap 12
+			radius 28
+			fill surface
+			shadow deep
+			motion.enter left
+			shape.box {
+				direction row
+				align center
+				justify between
+				padding 4
+				if typed {
+					shape.text typed {
+						size 17
+						weight semibold
+						max-width 200
+					}
+				}
+				else {
+					shape.text "Clipboard" {
+						size 17
+						weight semibold
+					}
+				}
+				if items {
+					shape.box {
+						padding 4
+						radius 8
+						about "Clear All"
+						press-fill soft
+						shape.text "Clear All" {
+							size 12
+							color muted
+						}
+						click {
+							clipboard.clear
+						}
+					}
+				}
+			}
+			shape.box {
+				max-height 560
+				scroll down
+				gap 8
+				for i in shown {
+					shape.box {
+						width 292
+						padding 12
+						radius 16
+						about i.text
+						press-fill soft
+						border line
+						if i.selected {
+							fill soft
+							border accent
+						}
+						motion.leave fade
+						if i.picture {
+							shape.image i.picture {
+								width 268
+								height 120
+								radius 8
+							}
+						}
+						else {
+							shape.text i.text {
+								size 13
+								max-width 264
+							}
+						}
+						input.menu {
+							input.choice "Remove" {
+								clipboard.remove i.id
+							}
+						}
+						click {
+							clipboard.pick i.id
+						}
+					}
+					empty "Nothing here. Text and images you copy appear here."
+				}
+			}
+		}
+	}
+}

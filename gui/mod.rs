@@ -54,6 +54,7 @@ pub struct State {
     pub component: Option<Entity<shared::component_view::ComponentView>>,
     /// What Components draws.
     pub gallery: pages::component_gallery::Gallery,
+    pub shelf: pages::community_shelf::Shelf,
     /// Appearance's, with what an agent is drafting.
     pub studio: pages::studio::Studio,
     pub settings_part: Part,
@@ -150,7 +151,7 @@ impl Os for Namios {
         }
         if std::env::args().any(|a| a == "--whats-new") {
             let look = &crate::own_file()["namios"]["appearance"];
-            cx.set_reduce_motion(crate::designs::still(look["design"].as_str(), look["animations"].as_bool() == Some(false)));
+            cx.set_reduce_motion(crate::designs::still(crate::designs::named(look), look["animations"].as_bool() == Some(false)));
             let bounds = Bounds::centered(None, size(px(600.), px(620.)), cx);
             cx.open_window(
                 WindowOptions {
@@ -183,7 +184,7 @@ impl Os for Namios {
             // From Settings › General.
             let how = std::env::args().any(|a| a == "--how");
             let look = &crate::own_file()["namios"]["appearance"];
-            cx.set_reduce_motion(crate::designs::still(look["design"].as_str(), look["animations"].as_bool() == Some(false)));
+            cx.set_reduce_motion(crate::designs::still(crate::designs::named(look), look["animations"].as_bool() == Some(false)));
             crate::motion::set_reduced(look["reduce-motion"].as_bool() == Some(true));
             let bounds = Bounds::centered(None, size(px(760.), px(580.)), cx);
             cx.open_window(
@@ -274,6 +275,7 @@ impl Os for Namios {
         State {
             component: None,
             gallery: Default::default(),
+            shelf: Default::default(),
             studio: Default::default(),
             settings_part: if setup::windows_switch().is_some() { Part::Appearance } else { Part::Terminal },
             people: people::Form::new(cx),
@@ -406,7 +408,8 @@ impl Os for Namios {
         let parts = |group| parts_of(group, s.desktop).into_iter().map(|p| Line::Os(OsLine::Part(p)));
         // Most-used first so small screens show it: devices, desktop, then user's and computer's.
         let heading = |lines: &mut Vec<Line>, name: &'static str| lines.push(Line::Heading(name));
-        for (group, name) in [(Group::Devices, "Devices"), (Group::Desktop, "Desktop")] {
+        lines.extend(parts(Group::Agent));
+        for (group, name) in [(Group::Devices, "Devices"), (Group::Desktop, "Interface")] {
             let these: Vec<Line> = parts(group).collect();
             if !these.is_empty() {
                 heading(&mut lines, name);
@@ -418,10 +421,6 @@ impl Os for Namios {
         lines.extend(own_pages(have_nami).into_iter().filter(|l| !matches!(l, Line::To(_, _, _, Page::History, _))));
         lines.extend(parts(Group::You));
         heading(&mut lines, "This Computer");
-        // While one is waiting (or the page is open).
-        if s.requests {
-            lines.push(Line::To("requests", "inbox", "Requests", Page::Requests, have_nami));
-        }
         let general = |l: &Line| matches!(l, Line::Os(OsLine::Part(Part::Computer)));
         lines.extend(parts(Group::Computer).filter(general));
         // System-wide changes need an admin, or an admin's unlock.
@@ -774,14 +773,15 @@ mod tests {
         assert_eq!(
             side(os),
             [
-                "|Devices", "network", "bluetooth", "phone", "displays", "sound", "power", "keyboard", "printers", "|Desktop", "appearance", "notifications", "dock", "menubar", "components", "accessibility", "|You", "apps", "your-setup", "projects", "sync", "|This Computer", "computer", "people", "accounts", "privacy",
+                "agent", "|Devices", "network", "bluetooth", "phone", "displays", "sound", "power", "keyboard", "printers", "|Interface", "appearance", "components", "notifications", "dock", "menubar", "accessibility", "|You", "apps", "your-setup", "projects", "sync", "|This Computer", "computer", "people", "accounts", "privacy",
             ]
         );
-        assert_eq!(side(os).iter().filter(|l| !l.starts_with('|')).count(), 22);
+        assert_eq!(side(os).iter().filter(|l| !l.starts_with('|')).count(), 23);
         assert_eq!(side(Side { desktop: false, ..os }), ["|You", "apps", "your-setup", "projects", "sync", "|This Computer", "computer", "people"]);
         let more = side(Side { from_stick: true, requests: true, ..os });
-        assert_eq!(&more[..3], ["install", "|Devices", "network"]);
-        assert_eq!(more[more.iter().rposition(|l| l == "|This Computer").unwrap() + 1], "requests");
+        assert_eq!(&more[..3], ["install", "agent", "|Devices"]);
+        // Requests are listed on Agent.
+        assert!(!more.iter().any(|l| l == "requests"));
         let mut seen = std::collections::HashSet::new();
         assert!(more.iter().filter(|l| !l.starts_with('|')).all(|l| seen.insert(l.clone())), "a line twice: {more:?}");
         let plain = Side { have_nami: true, store: true, ..Default::default() };

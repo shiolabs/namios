@@ -398,6 +398,8 @@ pub fn start(cx: &mut App) {
     let (say, mut heard) = mpsc::unbounded();
     std::thread::spawn(move || {
         let mut weather_at: Option<(Instant, Option<(bool, String)>)> = None;
+        // Asked on a thread of its own: an answer can take a while, and the components don't wait.
+        let mut asking: Option<std::thread::JoinHandle<Option<Weather>>> = None;
         let mut due: HashMap<(String, bool), Instant> = HashMap::new();
         let mut bar: HashMap<String, BarLine> = HashMap::new();
         // The files, read again every 5 seconds or when others are on; each second while one is
@@ -409,12 +411,18 @@ pub fn start(cx: &mut App) {
             let now = wanted.lock().map(|w| w.clone()).unwrap_or_default();
             // Every 30 min or on a new request; retry a failure after 5 min.
             let stale = weather_at.as_ref().is_none_or(|(at, asked)| *asked != now.weather || at.elapsed() >= Duration::from_secs(1800));
-            if stale {
-                let told = now.weather.as_ref().and_then(|(f, place)| weather(*f, place));
-                let wait = if told.as_ref().is_some_and(|w| !w.stale) || now.weather.is_none() { 0 } else { 1500 };
-                let at = Instant::now().checked_sub(Duration::from_secs(wait)).unwrap_or_else(Instant::now);
-                weather_at = Some((at, now.weather.clone()));
-                if say.unbounded_send(Heard::Weather(told, now.weather.is_some())).is_err() {
+            if stale && asking.is_none() {
+                weather_at = Some((Instant::now(), now.weather.clone()));
+                let wanted = now.weather.clone();
+                asking = Some(std::thread::spawn(move || wanted.and_then(|(f, place)| weather(f, &place))));
+            }
+            if asking.as_ref().is_some_and(|a| a.is_finished()) && let Some(told) = asking.take().and_then(|a| a.join().ok()) {
+                let asked = weather_at.as_ref().is_some_and(|(_, w)| w.is_some());
+                let wait = if told.as_ref().is_some_and(|w| !w.stale) || !asked { 0 } else { 1500 };
+                if let Some((at, _)) = &mut weather_at {
+                    *at = Instant::now().checked_sub(Duration::from_secs(wait)).unwrap_or_else(Instant::now);
+                }
+                if say.unbounded_send(Heard::Weather(told, asked)).is_err() {
                     return;
                 }
             }

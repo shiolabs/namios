@@ -132,7 +132,7 @@ pub fn toggle(spot: Option<Spot>, cx: &mut App) {
     let outside = surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_all("emoji", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_all(window, cx);
         let search = cx.new(|cx| {
             let mut field = TextInput::new(cx, "Search", "", false);
             field.bare = true;
@@ -141,6 +141,14 @@ pub fn toggle(spot: Option<Spot>, cx: &mut App) {
         window.focus(&gpui::Focusable::focus_handle(search.read(cx), cx), cx);
         cx.new(|cx: &mut Context<Picker>| {
             cx.observe(&search, |this, _, cx| this.look(cx)).detach();
+            crate::component_desktop::panel("emoji", true);
+            cx.on_release(|_, _| {
+                crate::component_desktop::panel("emoji", false);
+                for (name, empty) in [("emoji.found", "[]"), ("emoji.groups", "[]"), ("emoji.typed", "")] {
+                    crate::component_desktop::set(name, empty.into());
+                }
+            })
+            .detach();
             let mut picker = Picker { search, spot, lines: Vec::new(), order: Vec::new(), heads: Vec::new(), selected: 0, scroll: UniformListScrollHandle::new() };
             picker.look(cx);
             picker
@@ -151,7 +159,75 @@ pub fn toggle(spot: Option<Spot>, cx: &mut App) {
     cx.set_global(Open(opened));
 }
 
+/// What a component has at once.
+const PAGE: usize = 64;
+
+/// The page of its group that `at` is on. `starts`: where each group starts; `n`: how many there are.
+fn page(starts: &[usize], n: usize, at: usize) -> std::ops::Range<usize> {
+    let from = starts.iter().copied().filter(|s| *s <= at).max().unwrap_or(0);
+    let to = starts.iter().copied().filter(|s| *s > at).min().unwrap_or(n);
+    let first = from + at.saturating_sub(from) / PAGE * PAGE;
+    first..(first + PAGE).min(to)
+}
+
+/// The first of the page so many on, or back.
+fn turned(starts: &[usize], n: usize, at: usize, by: i32) -> usize {
+    let mut now = page(starts, n, at);
+    for _ in 0..by.unsigned_abs().min(64) {
+        if by > 0 && now.end < n {
+            now = page(starts, n, now.end);
+        } else if by < 0 && now.start > 0 {
+            now = page(starts, n, now.start - 1);
+        }
+    }
+    now.start
+}
+
+/// A component's press, while the picker is open.
+pub fn told(what: &str, arg: &str, cx: &mut App) {
+    let Some(open) = cx.default_global::<Open>().0 else { return };
+    let _ = open.update(cx, |this, window, cx| match what {
+        "emoji.pick" => {
+            if let Some(at) = this.order.iter().position(|(i, _)| all()[*i].text == arg) {
+                this.choose(at, window);
+            }
+        }
+        "emoji.move" => {
+            let by = arg.parse::<f64>().map_or(0, |n| n.clamp(-64., 64.) as i32);
+            this.select(turned(&this.starts(), this.order.len(), this.selected, by), cx);
+        }
+        _ => {
+            if let Some(start) = this.heads.iter().position(|(h, _)| h.to_string() == arg).and_then(|i| this.starts().get(i).copied()) {
+                this.select(start, cx);
+            }
+        }
+    });
+}
+
 impl Picker {
+    /// Where each group starts in `order`.
+    fn starts(&self) -> Vec<usize> {
+        self.heads.iter().map(|(_, line)| self.order.partition_point(|(_, l)| l < line)).collect()
+    }
+
+    /// For the component that draws it.
+    fn tell(&self, cx: &App) {
+        use serde_json::{Value, json};
+        let typed = self.search.read(cx).content.trim().to_string();
+        let now = self.section_now();
+        let groups: Value = if typed.is_empty() {
+            std::iter::once(('r', "Recently Used", "clock")).chain(SECTIONS.iter().copied()).filter(|(s, _, _)| self.heads.iter().any(|(h, _)| h == s)).map(|(id, name, symbol)| json!({ "id": id.to_string(), "name": name, "symbol": symbol, "selected": now == Some(id) })).collect()
+        } else {
+            json!([])
+        };
+        let shown = page(&self.starts(), self.order.len(), self.selected);
+        let found: Value = shown.filter_map(|at| Some((at, &all()[self.order.get(at)?.0]))).map(|(at, i)| json!({ "id": i.text, "name": i.name, "selected": at == self.selected })).collect();
+        let set = crate::component_desktop::set;
+        set("emoji.typed", typed);
+        set("emoji.groups", groups.to_string());
+        set("emoji.found", found.to_string());
+    }
+
     fn look(&mut self, cx: &mut Context<Self>) {
         let asked = self.search.read(cx).content.to_string();
         let mut sections: Vec<(char, &'static str, Vec<usize>)> = Vec::new();
@@ -249,6 +325,17 @@ fn vertical(order: &[(usize, usize)], at: usize, down: bool) -> usize {
 
 impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(drawn) = crate::component_screen::panel_by("emoji", cx) {
+            self.tell(cx);
+            return div()
+                .size_full()
+                .relative()
+                .capture_key_down(cx.listener(Self::key))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
+                .child(div().absolute().top_0().left_0().w(px(300.)).h(px(32.)).opacity(0.).child(self.search.clone()))
+                .child(drawn.placed(true, cx))
+                .into_any_element();
+        }
         let size = window.viewport_size();
         let (vw, vh) = (f32::from(size.width), f32::from(size.height));
         let (x, y) = match &self.spot {
@@ -374,11 +461,24 @@ impl Render for Picker {
                     .child(div().flex_none().h(px(18.)).px(px(4.)).text_size(px(text::META)).text_color(rgb(color::muted())).child(crate::tip::cut(name.to_string()))),
             )
             .with_animation("emoji-shown", gpui::Animation::new(crate::motion::ms(crate::motion::QUICK)).with_easing(crate::motion::ease_out()), |el, t| el.opacity(t))
+            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_component_has_the_emoji_by_pages_of_a_group() {
+        use super::{PAGE, page, turned};
+        // Recently used has 24, the next group 200.
+        let starts = [0, 24, 224];
+        assert_eq!((page(&starts, 300, 3), page(&starts, 300, 30), page(&starts, 300, 24 + PAGE)), (0..24, 24..24 + PAGE, 24 + PAGE..24 + 2 * PAGE));
+        assert_eq!(page(&starts, 300, 223), 24 + 3 * PAGE..224);
+        assert_eq!((turned(&starts, 300, 5, 1), turned(&starts, 300, 30, -1), turned(&starts, 300, 299, 1), turned(&starts, 300, 3, -2)), (24, 0, 224 + PAGE, 0));
+        assert_eq!(page(&[], 0, 0), 0..0);
+        assert!(super::SECTIONS.iter().all(|s| crate::component_tree::ICONS.contains(&s.2)));
+    }
+
 
     #[test]
     fn up_and_down_keep_the_column_across_sections() {

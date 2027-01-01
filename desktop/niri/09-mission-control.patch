@@ -1,7 +1,8 @@
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/floating.rs b/src/layout/floating.rs
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index de71a72e..5a26a4f1 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
-@@ -5,6 +5,7 @@
+@@ -5,6 +5,7 @@ use std::rc::Rc;
  use niri_config::utils::MergeWith as _;
  use niri_config::{PresetSize, RelativeTo};
  use niri_ipc::{PositionChange, SizeChange, WindowLayout};
@@ -9,7 +10,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  use smithay::backend::renderer::gles::GlesRenderer;
  use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
  
-@@ -93,9 +94,14 @@
+@@ -94,9 +95,14 @@ niri_render_elements! {
      FloatingSpaceRenderElement<R> => {
          Tile = TileRenderElement<R>,
          ClosingWindow = ClosingWindowRenderElement,
@@ -24,7 +25,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  /// Extra per-tile data.
  #[derive(Debug, Clone, Copy, PartialEq)]
  struct Data {
-@@ -1537,15 +1543,123 @@
+@@ -1547,6 +1553,112 @@ impl<W: LayoutElement> FloatingSpace<W> {
          }
      }
  
@@ -137,9 +138,10 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      pub fn render<R: NiriRenderer>(
          &self,
          mut ctx: RenderCtx<R>,
-         xray_pos: XrayPos,
+@@ -1554,9 +1666,11 @@ impl<W: LayoutElement> FloatingSpace<W> {
          view_rect: Rectangle<f64, Logical>,
          focus_ring: bool,
+         layer: RenderLayer,
 +        spread: f64,
          push: &mut dyn FnMut(FloatingSpaceRenderElement<R>),
      ) {
@@ -148,7 +150,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          // Draw the closing windows on top of the other windows.
          //
-@@ -1560,6 +1674,16 @@
+@@ -1579,6 +1693,16 @@ impl<W: LayoutElement> FloatingSpace<W> {
              // For the active tile, draw the focus ring.
              let focus_ring = focus_ring && Some(tile.window().id()) == active.as_ref();
  
@@ -165,10 +167,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              let xray_pos = xray_pos.offset(tile_pos);
              tile.render(ctx.r(), tile_pos, xray_pos, focus_ring, &mut |elem| {
                  push(elem.into())
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/monitor.rs b/src/layout/monitor.rs
+diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
+index 3e3302ee..2676eded 100644
 --- a/src/layout/monitor.rs
 +++ b/src/layout/monitor.rs
-@@ -1374,6 +1374,13 @@
+@@ -1398,6 +1398,13 @@ impl<W: LayoutElement> Monitor<W> {
          self.workspace_size(zoom) + Size::from((0., gap))
      }
  
@@ -182,7 +185,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      pub fn overview_zoom(&self) -> f64 {
          let progress = self.overview_progress.as_ref().map(|p| p.value());
          compute_overview_zoom(&self.options, progress)
-@@ -1569,7 +1576,9 @@
+@@ -1600,7 +1607,9 @@ impl<W: LayoutElement> Monitor<W> {
          if self.overview_progress.is_some() {
              let zoom = self.overview_zoom();
              let pos_within_workspace = (pos_within_output - geo.loc).downscale(zoom);
@@ -193,19 +196,27 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              // During the overview animation, we cannot do input hits because we cannot really
              // represent scaled windows properly.
              Some((win, hit.to_activate()))
-@@ -1754,7 +1763,7 @@
-                 }
-             }
+@@ -1799,6 +1808,7 @@ impl<W: LayoutElement> Monitor<W> {
+                             xray_pos,
+                             focus_ring,
+                             RenderLayer::MovingBetweenWorkspaces,
++                            self.overview_spread(),
+                             push!(),
+                         );
+                     }
+@@ -1823,6 +1833,7 @@ impl<W: LayoutElement> Monitor<W> {
+                             xray_pos,
+                             focus_ring,
+                             RenderLayer::Normal,
++                            self.overview_spread(),
+                             push!(),
+                         );
  
--            ws.render_floating(ctx.r(), xray_pos, focus_ring, push!());
-+            ws.render_floating(ctx.r(), xray_pos, focus_ring, self.overview_spread(), push!());
- 
-             if !snapping {
-                 if let Some(loc) = insert_hint_render_loc {
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/tests/floating_mac.rs b/src/layout/tests/floating_mac.rs
+diff --git a/src/layout/tests/floating_mac.rs b/src/layout/tests/floating_mac.rs
+index 078a257e..e3b368fd 100644
 --- a/src/layout/tests/floating_mac.rs
 +++ b/src/layout/tests/floating_mac.rs
-@@ -197,3 +197,66 @@
+@@ -197,3 +197,66 @@ fn opening_maximized_floats_zoomed() {
      );
      assert_eq!(place(&layout, 1), (192, 90, 896, 540));
  }
@@ -272,10 +283,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +    let layout = check_ops(ops);
 +    assert!(layout.active_workspace().unwrap().floating().spread_slots().is_none());
 +}
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/layout/workspace.rs b/src/layout/workspace.rs
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+index 983992ec..dcd7ba5a 100644
 --- a/src/layout/workspace.rs
 +++ b/src/layout/workspace.rs
-@@ -1745,11 +1745,14 @@
+@@ -1769,12 +1769,15 @@ impl<W: LayoutElement> Workspace<W> {
              });
      }
  
@@ -286,20 +298,20 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          ctx: RenderCtx<R>,
          xray_pos: XrayPos,
          focus_ring: bool,
+         layer: RenderLayer,
 +        spread: f64,
          push: &mut dyn FnMut(WorkspaceRenderElement<R>),
      ) {
-         if !self.is_floating_visible() {
-@@ -1759,7 +1762,7 @@
-         let view_rect = Rectangle::from_size(self.view_size);
-         let floating_focus_ring = focus_ring && self.floating_is_active();
-         self.floating
--            .render(ctx, xray_pos, view_rect, floating_focus_ring, &mut |elem| {
-+            .render(ctx, xray_pos, view_rect, floating_focus_ring, spread, &mut |elem| {
-                 push(elem.into())
-             });
+         if !self.is_floating_visible() && layer.is_normal() {
+@@ -1789,6 +1792,7 @@ impl<W: LayoutElement> Workspace<W> {
+             view_rect,
+             floating_focus_ring,
+             layer,
++            spread,
+             &mut |elem| push(elem.into()),
+         );
      }
-@@ -1872,6 +1875,20 @@
+@@ -1902,6 +1906,20 @@ impl<W: LayoutElement> Workspace<W> {
          self.scrolling.start_open_animation(id) || self.floating.start_open_animation(id)
      }
  

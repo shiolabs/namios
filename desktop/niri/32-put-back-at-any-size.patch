@@ -5,10 +5,10 @@ its size back; if it had been smaller in Tiling or Scrolling, that was a window 
 which moves clear of the dock (07). The first size it takes after it's put back is its own.
 
 diff --git a/src/layout/floating.rs b/src/layout/floating.rs
-index 101302c..52d6398 100644
+index 11dfda66..1618471e 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
-@@ -133,6 +133,9 @@ struct Data {
+@@ -134,6 +134,9 @@ struct Data {
  
      /// Working area used for conversions.
      working_area: Rectangle<f64, Logical>,
@@ -18,7 +18,7 @@ index 101302c..52d6398 100644
  }
  
  impl Data {
-@@ -146,6 +149,7 @@ impl Data {
+@@ -147,6 +150,7 @@ impl Data {
              logical_pos: Point::default(),
              size: Size::default(),
              working_area,
@@ -26,7 +26,7 @@ index 101302c..52d6398 100644
          };
          rv.update(tile);
          rv.set_logical_pos(logical_pos);
-@@ -1557,8 +1561,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
+@@ -1567,8 +1571,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
  
          // As on a Mac, a window that floats keeps clear of the dock and the bar: grown by itself
          // past them, it moves back, its top in view; bigger than the room there is, it's asked to
@@ -39,7 +39,7 @@ index 101302c..52d6398 100644
              let area = self.working_area;
              let (x, y) = (
                  data.logical_pos.x + prev_size.w <= area.loc.x + area.size.w + 0.5,
-@@ -1975,6 +1981,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+@@ -1994,6 +2000,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
                          size.w = ensure_min_max_size(size.w, min.w, max.w);
                          size.h = ensure_min_max_size(size.h, min.h, max.h);
                          win.request_size_once(size, true);
@@ -48,7 +48,7 @@ index 101302c..52d6398 100644
                      let pos = self.scale_by_working_area(place.pos);
                      self.move_to(idx, pos, true);
 diff --git a/src/layout/tests/remember.rs b/src/layout/tests/remember.rs
-index af10912..a861586 100644
+index 89a578db..9f5e0f9d 100644
 --- a/src/layout/tests/remember.rs
 +++ b/src/layout/tests/remember.rs
 @@ -350,3 +350,41 @@ fn zoomed_in_tiling_goes_to_scrolling() {

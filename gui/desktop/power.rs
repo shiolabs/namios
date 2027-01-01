@@ -522,8 +522,31 @@ fn asked<T: Chooses>(action: usize, cx: &mut Context<T>) -> gpui::AnyElement {
         .into_any_element()
 }
 
+/// As `session.choices` has them, in the order of `ACTIONS`.
+const IDS: [&str; 6] = ["lock", "sleep", "log-out", "restart", "shut-down", "earlier"];
+
+/// For components. (What asks is asked by namiOS, in this panel: `choose`.)
+pub fn tell() {
+    let all: serde_json::Value = shown(&crate::controls::who().0).into_iter().map(|(a, label)| serde_json::json!({ "id": IDS[a], "name": label.trim_end_matches('…'), "symbol": ACTIONS[a].1, "asks": ACTIONS[a].3 })).collect();
+    crate::component_desktop::set("session.choices", all.to_string());
+}
+
+/// A component's press on one of them. Never done without the question, whoever draws the panel.
+pub fn choose(id: &str, cx: &mut App) {
+    let Some(action) = IDS.iter().position(|i| *i == id).filter(|a| offered(*a)) else { return };
+    if ACTIONS[action].3 {
+        return ask(action, cx);
+    }
+    if let Some(open) = cx.default_global::<Open>().0 {
+        let _ = open.update(cx, |_, window, _| window.remove_window());
+    }
+    run(action);
+}
+
 pub struct Power {
     choosing: Choosing,
+    /// The question was drawn last.
+    asked: bool,
     name: String,
     focus: FocusHandle,
     grown: surface::Grown,
@@ -554,20 +577,24 @@ pub fn toggle(cx: &mut App) {
 }
 
 pub fn ask_restart(cx: &mut App) {
+    ask(RESTART, cx);
+}
+
+fn ask(action: usize, cx: &mut App) {
     let open = cx.default_global::<Open>().0;
     let asked = open.is_some_and(|w| {
         w.update(cx, |this, window, cx| {
             if this.grown.leaving() {
                 this.grown.come_back(window, cx);
             }
-            this.choosing.asking = Some(RESTART);
+            this.choosing.asking = Some(action);
             crate::look::focus_stop(GO, window, cx);
             cx.notify();
         })
         .is_ok()
     });
     if !asked {
-        show(Some(RESTART), cx);
+        show(Some(action), cx);
     }
 }
 
@@ -576,7 +603,7 @@ fn show(asking: Option<usize>, cx: &mut App) {
     let outside = surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_screen("power", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_screen(window, cx);
         cx.new(|cx: &mut Context<Power>| {
             let focus = cx.focus_handle();
             if asking.is_some() {
@@ -584,9 +611,11 @@ fn show(asking: Option<usize>, cx: &mut App) {
             } else {
                 window.focus(&focus, cx);
             }
+            crate::component_desktop::panel("power", true);
+            cx.on_release(|_, _| crate::component_desktop::panel("power", false)).detach();
             let mut grown = surface::Grown::new(false, cx);
             grown.outside = outside;
-            Power { choosing: Choosing { asking }, name: crate::controls::who().0, focus, grown }
+            Power { choosing: Choosing { asking }, asked: false, name: crate::controls::who().0, focus, grown }
         })
     });
     let opened = opened.ok();
@@ -620,6 +649,26 @@ impl Power {
 
 impl Render for Power {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // (The question is always namiOS's.)
+        if self.choosing.asking.is_none() && let Some(drawn) = crate::component_screen::panel_by("power", cx) {
+            if self.grown.leaving() {
+                window.remove_window();
+            }
+            tell();
+            // (After the question, the focus is on a row that isn't drawn.)
+            if std::mem::take(&mut self.asked) {
+                window.focus(&self.focus, cx);
+            }
+            return div()
+                .size_full()
+                .relative()
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(Self::key))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.remove_window())
+                .child(drawn.placed(false, cx))
+                .into_any_element();
+        }
+        self.asked = self.choosing.asking.is_some();
         let name = self.name.clone();
         let content = listed(div().flex().flex_col().p(px(PADDING)), self.choosing, &name, cx);
         let frame = surface::panel_round("power", crate::look::shape::CONTROLS, cx);
@@ -637,6 +686,7 @@ impl Render for Power {
             .text_color(rgb(color::text()))
             .font_family(crate::look::font())
             .child(panel)
+            .into_any_element()
     }
 }
 
@@ -669,6 +719,17 @@ mod tests {
         actions.sort();
         assert_eq!(actions, [0, 1, 2, 3, 4, 5]);
         assert_eq!(label(2, ""), "Log Out…");
+    }
+
+    #[test]
+    fn a_components_choices_are_these() {
+        for (id, (name, ..)) in super::IDS.iter().zip(ACTIONS) {
+            assert!(name.to_lowercase().replace(' ', "-").contains(id), "{id}: {name}");
+        }
+        assert!(ACTIONS.iter().all(|a| crate::component_tree::ICONS.contains(&a.1)));
+        // What a component can't do without the question.
+        let asks: Vec<&str> = super::IDS.iter().zip(ACTIONS).filter(|(_, a)| a.3).map(|(id, _)| *id).collect();
+        assert_eq!(asks, ["log-out", "restart", "shut-down"]);
     }
 
     #[test]

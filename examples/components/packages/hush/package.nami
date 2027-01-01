@@ -1,0 +1,8 @@
+// The Do Not Disturb panel, as a list of times.
+package hush {
+	files {
+		~/.local/share/nami/components/hush {
+			source ./component
+		}
+	}
+}

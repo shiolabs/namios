@@ -87,8 +87,12 @@ pub fn answer(line: &str, reply: UnixStream, cx: &mut App) {
         }
         "show" => crate::component_panel::show(asked["view"].as_str().unwrap_or_default(), pictures(&asked["pictures"]), asked["app"].as_str().filter(|a| !a.is_empty()).unwrap_or("Terminal"), asked["live"] == true, reply, cx),
         "build" => {
-            niri::open_settings("appearance");
+            niri::open_settings("desktop");
             send(reply, ok(json!({ "page": "appearance" })));
+        }
+        "peek" => {
+            crate::corners::peek(cx);
+            send(reply, ok(json!({})));
         }
         "draft" => crate::draft::show(&asked, reply, cx),
         "use" => use_one(&asked, reply, cx),
@@ -121,12 +125,12 @@ fn turned(read: &[String], wrote: Option<(&[String], &[String])>, id: &str, off:
     on
 }
 
-/// Turns on a component, a design or a theme that's in the person's folder, or off again.
+/// Turns on a component, a style or a theme that's in the person's folder, or off again.
 fn use_one(asked: &Value, reply: UnixStream, cx: &mut App) {
     use crate::component_files;
     let off = asked["off"] == true;
     let said = |k: &str| asked[k].as_str().map(String::from);
-    let (component, design, theme) = (said("component"), said("design"), said("theme"));
+    let (component, design, theme) = (said("component"), said("style").or_else(|| said("design")), said("theme"));
     let now = cx.global::<settings::Now>().0.read(cx).clone();
     let mut ask = Vec::new();
     let say = |key: &str, id: &str| {
@@ -153,14 +157,15 @@ fn use_one(asked: &Value, reply: UnixStream, cx: &mut App) {
     }
     // Only the one in use is turned off.
     if let Some(id) = design.as_ref().filter(|id| !off || now.design.as_ref() == Some(*id)) {
-        say("design", id);
+        settings::unset(&["namios", "appearance", "design"]);
+        say("style", id);
     }
     if let Some(id) = theme.as_ref().filter(|id| !off || now.theme.as_ref() == Some(*id)) {
         // A theme brings its own accent.
         settings::unset(&["namios", "appearance", "accent"]);
         say("theme", id);
     }
-    send(reply, ok(json!({ "off": off, "component": component, "design": design, "theme": theme, "ask": ask })));
+    send(reply, ok(json!({ "off": off, "component": component, "style": design, "theme": theme, "ask": ask })));
 }
 
 /// Allows a component what it asks for, or says which of those that are on ask. (Who may, nami says.)

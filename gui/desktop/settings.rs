@@ -161,12 +161,13 @@ pub struct Settings {
     /// Top left, top right, bottom left, bottom right.
     pub hot_corners: [&'static str; 4],
     pub screen_reader: bool,
-    pub controls: Vec<(crate::control_modules::Module, bool)>,
+    pub controls: Vec<crate::control_tiles::Tile>,
     pub airpods: AirPods,
     pub phone: crate::phone::Wanted,
     pub desktop_files: bool,
     pub mac_keys: bool,
     pub app_folders: Vec<crate::app_folders::Folder>,
+    pub icons: crate::app_icon::Own,
 }
 
 #[derive(Clone, PartialEq)]
@@ -412,7 +413,7 @@ fn niri_text(nami: &Value, dark: bool) -> String {
         _ => None,
     };
     let mut layout = gaps.map(|g| format!("    gaps {g}\n")).unwrap_or_default();
-    let (theme, accent, design) = (nami["appearance"]["theme"].as_str(), nami["appearance"]["accent"].as_str(), nami["appearance"]["design"].as_str());
+    let (theme, accent, design) = (nami["appearance"]["theme"].as_str(), nami["appearance"]["accent"].as_str(), crate::designs::named(&nami["appearance"]));
     let picked = crate::themes::chosen(theme, accent, design).map(|(light, night)| if dark { night } else { light });
     // The ring uses the theme's colours, never the accent.
     let colours = crate::themes::chosen(theme, Some("slate"), design).map(|(light, night)| if dark { night } else { light });
@@ -493,7 +494,7 @@ fn niri_text(nami: &Value, dark: bool) -> String {
         text += &format!("layer-rule {{\n    match namespace=\"^nami-desktop:({STAYING})$\"\n    background-effect {{\n{inner}        blur-input-region true\n{xray}    }}\n}}\n");
         text += &format!("layer-rule {{\n    match namespace=\"^nami-desktop:({OVER})$\"\n    background-effect {{\n{inner}        blur-input-region true\n        xray false\n    }}\n}}\n");
         // Patched niri: namios/desktop/niri/24.
-        let round = crate::widget_faces::RADIUS * crate::designs::of(nami["appearance"]["design"].as_str()).corners * crate::look::scale_of(nami["appearance"]["text-size"].as_str());
+        let round = crate::widget_faces::RADIUS * crate::designs::of(crate::designs::named(&nami["appearance"])).corners * crate::look::scale_of(nami["appearance"]["text-size"].as_str());
         text += &format!("layer-rule {{\n    match namespace=\"^nami-desktop:widgets$\"\n    geometry-corner-radius {round:.1}\n}}\n");
         // Our menus are blurred within their input region (menu.rs). Other apps draw menu shadows
         // inside the surface, so only their tooltips are blurred (patched niri: namios/desktop/niri/18).
@@ -541,7 +542,7 @@ const OVER: &str = "launcher|all-apps|clipboard|calendar|power|screens|controls|
 
 pub fn glass_of(nami: &Value) -> crate::look::Glass {
     let look = &nami["appearance"];
-    let reduce = crate::designs::solid(look["design"].as_str(), look["reduce-transparency"].as_bool());
+    let reduce = crate::designs::solid(crate::designs::named(look), look["reduce-transparency"].as_bool());
     crate::look::Glass::read(look["glass"].as_str(), look["blur"].as_str(), reduce, look["theme"].as_str() == Some(crate::themes::HIGH_CONTRAST))
 }
 
@@ -558,8 +559,8 @@ pub fn bar_clear(nami: &Value) -> bool {
 pub fn lens_of(nami: &Value) -> crate::look::Lens {
     let look = &nami["appearance"];
     // (The Clear design is this glass, medium unless a step is picked.)
-    let clear = crate::designs::of(look["design"].as_str()).surface == crate::designs::Surface::Clear;
-    crate::look::Lens::read(look["lens"].as_str().filter(|w| !clear || *w != "off").or(clear.then_some("medium")), crate::designs::solid(look["design"].as_str(), look["reduce-transparency"].as_bool()), look["theme"].as_str() == Some(crate::themes::HIGH_CONTRAST))
+    let clear = crate::designs::of(crate::designs::named(look)).surface == crate::designs::Surface::Clear;
+    crate::look::Lens::read(look["lens"].as_str().filter(|w| !clear || *w != "off").or(clear.then_some("medium")), crate::designs::solid(crate::designs::named(look), look["reduce-transparency"].as_bool()), look["theme"].as_str() == Some(crate::themes::HIGH_CONTRAST))
 }
 
 impl Settings {
@@ -695,11 +696,11 @@ mod tests {
     fn windows_have_the_designs_corners_and_shadow() {
         let own = kdl("{}");
         assert!(!own.contains("softness") && !own.contains("window-rule {\n    geometry-corner-radius"), "{own}");
-        let square = kdl("appearance: { design: terminal }");
+        let square = kdl("appearance: { style: terminal }");
         assert!(square.contains("window-rule {\n    geometry-corner-radius 0\n}"), "{square}");
-        assert!(kdl("appearance: { design: material }").contains("shadow {\n        off"));
+        assert!(kdl("appearance: { style: material }").contains("shadow {\n        off"));
         for d in crate::designs::all() {
-            let text = kdl(&format!("appearance: {{ design: {} }}", d.id));
+            let text = kdl(&format!("appearance: {{ style: {} }}", d.id));
             assert_eq!(text.contains("offset x=5 y=5"), d.shadow == crate::look::Shadow::Hard, "{}", d.id);
         }
     }
@@ -888,7 +889,7 @@ mod tests {
         let strong = kdl("appearance: { glass: strong }\nbar: { style: solid }");
         assert!(strong.contains("offset 6.0") && strong.matches("xray false").count() == 3, "{strong}");
         assert!(kdl("appearance: { blur: wallpaper }").contains("offset 4.5"));
-        for solid in ["appearance: { glass: strong, design: material }", "appearance: { glass: medium, design: terminal }", "appearance: { glass: off }", "appearance: { blur: off }", "appearance: { glass: strong, reduce-transparency: true }", "appearance: { theme: high-contrast }"] {
+        for solid in ["appearance: { glass: strong, style: material }", "appearance: { glass: medium, design: terminal }", "appearance: { glass: off }", "appearance: { blur: off }", "appearance: { glass: strong, reduce-transparency: true }", "appearance: { theme: high-contrast }"] {
             assert!(!kdl(solid).contains("blur") && !kdl(solid).contains("tooltips-only"), "{solid}");
         }
     }
@@ -967,14 +968,11 @@ mod tests {
     }
 
     #[test]
-    fn control_centers_modules_as_picked() {
-        use crate::control_modules::Module;
-        let s = of_text("namios: { controls: { order: [capture, timer], off: [vpn] } }").unwrap();
-        assert_eq!(s.controls.first(), Some(&(Module::AirPods, true)));
-        assert_eq!(s.controls.get(1), Some(&(Module::Capture, true)));
-        assert_eq!(s.controls.get(2), Some(&(Module::Timer, true)));
-        assert!(s.controls.contains(&(Module::Vpn, false)) && s.controls.contains(&(Module::Accessibility, true)));
-        assert_eq!(read_default().controls, crate::control_modules::read(&serde_json::Value::Null, &serde_json::Value::Null));
+    fn control_centers_tiles_as_picked() {
+        let names = |text: &str| of_text(text).unwrap().controls.iter().map(|t| t.name.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(names("namios: { controls: [dark, { sound: medium }, desk-lamp] }"), "dark sound desk-lamp");
+        assert!(names("namios: { controls: { order: [capture, timer], off: [vpn] } }").contains("windows capture timer keep-awake"));
+        assert_eq!(read_default().controls, crate::control_tiles::start());
     }
 
     #[test]
@@ -1014,6 +1012,18 @@ mod tests {
         let s = of_text("namios: { screenshots: { folder: Desktop, preview: false } }").unwrap();
         assert!(s.screenshots.folder.ends_with("Desktop") && !s.screenshots.preview);
         assert!(read_default().screenshots.preview && read_default().screenshots.folder.ends_with(SHOTS));
+    }
+
+    #[test]
+    fn a_draft_changes_how_it_looks_and_nothing_else() {
+        let own = "namios: { appearance: { accent: teal, text-size: large }, dock: { on: true }, sound: { balance: 20 } }";
+        let drafted: Value = serde_yaml::from_str("namios: { appearance: { accent: blue }, bar: { position: bottom }, sound: { balance: 90 }, startup: [firefox] }").unwrap();
+        let (was, now) = (of(own, None).unwrap(), of(own, Some(&drafted)).unwrap());
+        assert_eq!((was.accent.as_deref(), was.dock.on, was.bar.bottom), (Some("teal"), true, false));
+        // What the draft leaves out is gone from it: it's the whole file as it would be.
+        assert_eq!((now.accent.as_deref(), now.dock.on, now.bar.bottom), (Some("blue"), false, true));
+        assert!(now.balance == was.balance && now.startup == was.startup);
+        assert!(of("", Some(&drafted)).unwrap().bar.bottom);
     }
 
     fn read_default() -> Settings {
@@ -1072,6 +1082,40 @@ pub fn read() -> Settings {
     try_read().unwrap_or_else(|_| from_file(&Value::Null))
 }
 
+/// What of `namios` a draft can change on the desktop: how it looks. Not what starts or runs.
+const DRAFTED: [&str; 6] = ["appearance", "bar", "dock", "widgets", "windows", "icons"];
+
+static DRAFT: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+/// A user.nami that isn't the person's yet: the desktop looks as it says, until it's None again.
+/// Nothing is written, so a desktop that starts anew has the person's own.
+pub fn draft(text: Option<&str>) {
+    let said = text.and_then(|t| crate::nami::yaml(t).ok()).filter(Value::is_mapping);
+    let Ok(mut draft) = DRAFT.lock() else { return };
+    if *draft != said {
+        *draft = said;
+        read_again();
+    }
+}
+
+fn with_draft(mut top: Value, draft: &Value) -> Value {
+    if top.is_null() {
+        top = Value::Mapping(Default::default());
+    }
+    let Some(all) = top.as_mapping_mut() else { return top };
+    let own = all.entry("namios".into()).or_insert(Value::Null);
+    if !own.is_mapping() {
+        *own = Value::Mapping(Default::default());
+    }
+    for key in DRAFTED {
+        match draft["namios"][key].clone() {
+            Value::Null => drop(own.as_mapping_mut().and_then(|o| o.remove(key))),
+            said => own[key] = said,
+        }
+    }
+    top
+}
+
 /// A missing file means nothing is set.
 pub fn try_read() -> Result<Settings, String> {
     let text = match std::fs::read(file()) {
@@ -1079,15 +1123,23 @@ pub fn try_read() -> Result<Settings, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.to_string()),
     };
-    of_text(&text)
+    of(&text, DRAFT.lock().ok().and_then(|d| d.clone()).as_ref())
 }
 
+#[allow(dead_code)]
 pub fn of_text(text: &str) -> Result<Settings, String> {
+    of(text, None)
+}
+
+fn of(text: &str, draft: Option<&Value>) -> Result<Settings, String> {
     let top: Value = crate::nami::yaml(text).map_err(|e| e.to_string())?;
     if !top.is_mapping() && !top.is_null() {
         return Err("It should be a list of settings.".to_string());
     }
-    Ok(from_file(&top))
+    Ok(from_file(&match draft {
+        Some(d) => with_draft(top, d),
+        None => top,
+    }))
 }
 
 fn from_file(top: &Value) -> Settings {
@@ -1165,7 +1217,7 @@ fn from_file(top: &Value) -> Settings {
         niri: [niri_text(nami, false), niri_text(nami, true)],
         default_apps: nami["default-apps"].as_mapping().into_iter().flatten().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.as_str()?.to_string()))).collect(),
         wallpaper: crate::wall::with_effect(
-            &word(&nami["appearance"]["wallpaper"]).map(|w| crate::wall::named(&w)).unwrap_or_else(|| crate::wall::of_design(&crate::designs::of(nami["appearance"]["design"].as_str()))),
+            &word(&nami["appearance"]["wallpaper"]).map(|w| crate::wall::named(&w)).unwrap_or_else(|| crate::wall::of_design(&crate::designs::of(crate::designs::named(&nami["appearance"])))),
             word(&nami["appearance"]["wallpaper-effect"]).as_deref(),
         ),
         power: Power {
@@ -1200,7 +1252,7 @@ fn from_file(top: &Value) -> Settings {
         battery_saver: nami["power"]["battery-saver"].as_bool().unwrap_or(false),
         critical_battery: word(&nami["power"]["critical-battery"]).filter(|w| ["sleep", "off", "nothing"].contains(&w.as_str())).unwrap_or_else(|| "sleep".into()),
         theme: word(&nami["appearance"]["theme"]),
-        design: word(&nami["appearance"]["design"]),
+        design: crate::designs::named(&nami["appearance"]).map(String::from),
         accent: word(&nami["appearance"]["accent"]),
         glass: glass_of(nami),
         apps_glass: apps_glass_of(nami),
@@ -1221,15 +1273,16 @@ fn from_file(top: &Value) -> Settings {
         reduce_motion: reduces_motion(nami),
         layouts: nami["keyboard"]["layouts"].as_sequence().into_iter().flatten().filter_map(|l| l.as_str().map(String::from)).collect(),
         screen_reader: nami["accessibility"]["screen-reader"].as_bool().unwrap_or(false),
-        controls: {
-            let said = |key: &str| serde_json::to_value(&nami["controls"][key]).unwrap_or_default();
-            crate::control_modules::read(&said("order"), &said("off"))
-        },
+        controls: crate::control_tiles::read(&serde_json::to_value(&nami["controls"]).unwrap_or_default()),
         airpods: AirPods { pause: nami["airpods"]["ear-detection"].as_bool().unwrap_or(true) },
         phone: crate::phone::Wanted::of(&serde_json::to_value(&nami["phone"]).unwrap_or_default()),
         desktop_files: nami["desktop"]["files"].as_bool().unwrap_or(true),
         mac_keys: mac_keys(nami),
         app_folders: crate::app_folders::read(nami),
+        icons: crate::app_icon::Own::of(
+            nami["icons"].as_mapping().into_iter().flatten().filter_map(|(name, said)| Some((name.as_str()?, said.as_str()?))),
+            &std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default(),
+        ),
         hot_corners: crate::corners::CORNERS.map(|c| crate::corners::action_of(nami["hot-corners"][c].as_str())),
         screenshots: Screenshots {
             folder: {
@@ -1326,6 +1379,31 @@ pub fn retell_niri() {
     crate::niri::load_config();
 }
 
+/// The icon theme picked, for GTK's own windows.
+static ICONS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Apps with windows of their own take the theme too. `changed`: not as the desktop starts.
+pub fn tell_icons(theme: Option<&str>, changed: bool) {
+    let theme = theme.map(String::from);
+    if let Ok(mut now) = ICONS.lock() {
+        *now = theme.clone();
+    }
+    if let Ok(mut gtk3) = GTK3.lock() {
+        gtk3.1.clear();
+    }
+    tell_gtk3();
+    std::thread::spawn(move || {
+        const KEY: &str = "/org/gnome/desktop/interface/icon-theme";
+        let run = |args: &[&str]| crate::bounded::text("dconf", args, std::time::Duration::from_secs(5));
+        match theme {
+            Some(theme) => drop(run(&["write", KEY, &format!("'{}'", theme.replace(['\\', '\''], ""))])),
+            // (None picked at the start: the person's own dconf stays.)
+            None if changed => drop(run(&["reset", KEY])),
+            None => {}
+        }
+    });
+}
+
 static GTK3: std::sync::Mutex<(Option<(crate::themes::Eight, crate::themes::Eight)>, String)> = std::sync::Mutex::new((None, String::new()));
 
 fn system_gtk3_theme(name: &str, file: &str) -> Option<PathBuf> {
@@ -1377,8 +1455,9 @@ pub fn tell_gtk3() {
     let mark = "# namiOS keeps this up to date; remove this line to keep your own.\n";
     // Window buttons for toolkits that don't read GSettings; on Wayland button-layout wins.
     if std::fs::read_to_string(&ini).map_or(true, |had| had.starts_with(mark)) {
+        let icons = ICONS.lock().ok().and_then(|i| i.clone()).unwrap_or_else(|| "nami".into());
         let (theme, prefer) = if is_dark { ("adw-gtk3-dark", "true") } else { ("adw-gtk3", "false") };
-        let _ = std::fs::write(&ini, format!("{mark}[Settings]\ngtk-theme-name={theme}\ngtk-application-prefer-dark-theme={prefer}\ngtk-icon-theme-name=nami\ngtk-font-name=Geist 11\ngtk-decoration-layout=close,minimize,maximize:\n"));
+        let _ = std::fs::write(&ini, format!("{mark}[Settings]\ngtk-theme-name={theme}\ngtk-application-prefer-dark-theme={prefer}\ngtk-icon-theme-name={icons}\ngtk-font-name=Geist 11\ngtk-decoration-layout=close,minimize,maximize:\n"));
     }
     gtk3.1 = key;
 }
@@ -1424,7 +1503,7 @@ pub fn tell_look(theme: Option<&str>, accent: Option<&str>, design: Option<&str>
         // Not in its first 5 seconds: its window is still to come, and would be lost.
         let me = unsafe { libc::getuid() }.to_string();
         let running = std::process::Command::new("pgrep").args(["-u", &me, "-O", "5", "nautilus"]).output().is_ok_and(|o| o.status.success());
-        if running && !crate::niri::window_pids().iter().any(|(_, app)| app == "org.gnome.Nautilus") {
+        if running && !crate::niri::has_window("org.gnome.Nautilus") {
             run("nautilus", &["--quit"]);
         }
     });

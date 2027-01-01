@@ -1,0 +1,143 @@
+from ui import {
+	motion
+	shape
+}
+from desktop import emoji
+
+component "Stickers" {
+	about "The emoji picker, with large emoji and the groups at the side."
+	places {
+		screen
+	}
+	data {
+		typed emoji.typed
+		groups emoji.groups
+		found emoji.found
+	}
+	screen {
+		at bottom
+		y -24
+		replaces emoji
+		shape.box {
+			direction row
+			padding 12
+			gap 12
+			radius 28
+			fill surface
+			shadow deep
+			motion.enter up
+			shape.box {
+				width 36
+				gap 4
+				if groups {
+					for g in groups {
+						shape.box {
+							width 36
+							height 36
+							radius 16
+							align center
+							justify center
+							about g.name
+							press-fill soft
+							if g.selected {
+								fill soft
+							}
+							shape.icon g.symbol {
+								size 16
+								color muted
+								if g.selected {
+									color text
+								}
+							}
+							click {
+								emoji.show g.id
+							}
+						}
+					}
+				}
+			}
+			shape.box {
+				width 384
+				gap 8
+				shape.box {
+					direction row
+					align center
+					justify between
+					padding 4
+					if typed {
+						shape.text typed {
+							size 17
+							weight semibold
+							max-width 260
+						}
+					}
+					else {
+						shape.text "Emoji" {
+							size 17
+							weight semibold
+						}
+					}
+					shape.box {
+						direction row
+						shape.box {
+							width 28
+							height 28
+							radius 14
+							align center
+							justify center
+							about "Previous Page"
+							press-fill soft
+							shape.icon "chevron-left" {
+								size 14
+							}
+							click {
+								emoji.move -1
+							}
+						}
+						shape.box {
+							width 28
+							height 28
+							radius 14
+							align center
+							justify center
+							about "Next Page"
+							press-fill soft
+							shape.icon "chevron-right" {
+								size 14
+							}
+							click {
+								emoji.move 1
+							}
+						}
+					}
+				}
+				shape.box {
+					height 384
+					direction row
+					wrap true
+					align start
+					for e in found {
+						shape.box {
+							width 48
+							height 48
+							radius 16
+							align center
+							justify center
+							about e.name
+							press-fill soft
+							if e.selected {
+								fill soft
+							}
+							shape.text e.id {
+								size 28
+							}
+							click {
+								emoji.pick e.id
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

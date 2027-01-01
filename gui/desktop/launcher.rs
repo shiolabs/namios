@@ -72,9 +72,10 @@ const KEEP_TYPED: Duration = Duration::from_secs(30);
 
 const PAGES: &[(&str, &str, &str, &str)] = &[
     ("Appearance", "contrast", "appearance", "wallpaper theme dark light accent colour color blur frosted glass liquid lens transparency night font"),
+    ("Desktop", "blocks", "desktop", "components styles style design studio extensions"),
     ("Wi-Fi & Network", "wifi", "network", "wifi internet wireless ethernet vpn"),
     ("Bluetooth", "bluetooth", "bluetooth", "headphones pair"),
-    ("Desktop & Dock", "window", "dock", "scrolling tiling tile floating float magnify windows widgets hot corners"),
+    ("Windows & Dock", "window", "dock", "scrolling tiling tile floating float magnify windows widgets hot corners"),
     ("Menu Bar", "menu-bar", "menubar", "clock weather battery"),
     ("Notifications", "bell", "notifications", "do not disturb quiet"),
     ("Sound", "volume", "sound", "audio speakers microphone"),
@@ -88,7 +89,6 @@ const PAGES: &[(&str, &str, &str, &str)] = &[
     ("Startup Apps", "startup", "startup", "login autostart"),
     ("Default Apps", "default-apps", "default-apps", "browser mail open with"),
     ("Printers", "printer", "printers", "print"),
-    ("Components", "plug", "components", "extensions"),
     ("Privacy & Security", "privacy", "privacy", "security firewall password lock encryption camera microphone location permissions"),
     ("Sharing", "screen-share", "sharing", "screen sharing vnc remote receiving airdrop localsend"),
     ("Phone", "phone", "phone", "iphone android kde connect"),
@@ -560,7 +560,7 @@ pub fn toggle(cx: &mut App) {
     let kept = if crate::component_screen::drawn_by(|s| s.search, cx).is_some() { String::new() } else { kept };
     let windows: Vec<Win> = cx.try_global::<crate::state::Shared>().map(|s| s.0.read(cx).windows.iter().map(|w| Win { id: w.id, app_id: w.app_id.clone(), title: w.title.clone(), minimized: w.minimized, used: w.used }).collect()).unwrap_or_default();
     let opened = cx.open_window(options, |window, cx| {
-        crate::surface::follow_theme(window, cx);
+        crate::surface::opened_over_all(window, cx);
         let search = cx.new(|cx| {
             let mut field = TextInput::new(cx, "Search apps, files, settings and commands", &kept, false);
             field.plain = true;

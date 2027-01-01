@@ -28,6 +28,76 @@ pub enum Choice {
     Sleep,
 }
 
+impl Choice {
+    /// As `notifications.modes` has it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Choice::On => "on",
+            Choice::Hour => "hour",
+            Choice::Evening => "evening",
+            Choice::Tomorrow => "tomorrow",
+            Choice::Sleep => "sleep",
+        }
+    }
+
+    /// Its row, for tests/vm-quick.sh to press.
+    pub fn place(self) -> &'static str {
+        match self {
+            Choice::On => "focus-on",
+            Choice::Hour => "focus-hour",
+            Choice::Evening => "focus-evening",
+            Choice::Tomorrow => "focus-tomorrow",
+            Choice::Sleep => "focus-sleep",
+        }
+    }
+}
+
+/// One that can be picked: its name, until when it is, and whether it's on.
+pub struct Offered {
+    pub choice: Choice,
+    pub name: &'static str,
+    pub until: String,
+    pub on: bool,
+}
+
+/// Those that can be picked at this time of day, with the one that's on.
+pub fn offered(focus: Option<Focus>, now: i64, clock: &str) -> Vec<Offered> {
+    let focus = focus.filter(|f| !f.hours);
+    // Timed choices match within two minutes of the stored value.
+    let near = |a: i64, choice: Choice| until_of(choice, now).is_some_and(|b| (a - b).abs() < 120);
+    let ticked = focus.map(|f| match (f.kind, f.until) {
+        (Kind::Sleep, _) => Choice::Sleep,
+        (_, None) => Choice::On,
+        (_, Some(at)) if near(at, Choice::Evening) => Choice::Evening,
+        (_, Some(at)) if near(at, Choice::Tomorrow) => Choice::Tomorrow,
+        _ => Choice::Hour,
+    });
+    let mut choices = vec![(Choice::On, "Do Not Disturb"), (Choice::Hour, "For 1 hour")];
+    if evening_ahead(now) || ticked == Some(Choice::Evening) {
+        choices.push((Choice::Evening, "Until this evening"));
+    }
+    choices.extend([(Choice::Tomorrow, "Until tomorrow morning"), (Choice::Sleep, "Sleep")]);
+    choices.into_iter().map(|(choice, name)| {
+        let on = ticked == Some(choice);
+        let ends = if on { focus.and_then(|f| f.until) } else { until_of(choice, now) };
+        let until = ends.map_or_else(|| "Until turned off".to_string(), |at| format!("Until {}", time_of(at, clock)));
+        Offered { choice, name, until, on }
+    }).collect()
+}
+
+/// For components: `notifications.modes`.
+pub fn told(settings: &Settings) -> serde_json::Value {
+    offered(current(settings), seconds_now(), &settings.bar.clock).into_iter().map(|o| serde_json::json!({ "id": o.choice.id(), "name": o.name, "until": o.until, "selected": o.on })).collect()
+}
+
+/// A component's press on one of them; the one that's on is turned off.
+pub fn choose(id: &str, cx: &mut App) {
+    let settings = cx.global::<crate::settings::Now>().0.read(cx).clone();
+    if let Some(o) = offered(current(&settings), seconds_now(), &settings.bar.clock).into_iter().find(|o| o.choice.id() == id) {
+        set((!o.on).then_some(o.choice), cx);
+    }
+}
+
 /// Local hours.
 const EVENING: i32 = 19;
 const MORNING: i32 = 8;

@@ -8,7 +8,33 @@ surfaces it was over (it's still told where it is, outside itself), as Wayland's
 has it, so the program hears the release and closes its menu. With no button held it's
 smithay's grab exactly.
 
---- a/src/input/held_popup_grab.rs
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index 1c9d2ce5..29a2e83b 100644
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -36,6 +36,7 @@ use smithay::wayland::shell::xdg::{
+ use smithay::wayland::xdg_foreign::{XdgForeignHandler, XdgForeignState};
+ use tracing::field::Empty;
+ 
++use crate::input::held_popup_grab::HeldPopupPointerGrab;
+ use crate::input::move_grab::MoveGrab;
+ use crate::input::resize_grab::ResizeGrab;
+ use crate::input::{AnyStartData, DOUBLE_CLICK_TIME};
+@@ -464,7 +465,9 @@ impl XdgShellHandler for State {
+         if can_receive_keyboard_focus {
+             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+         }
+-        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
++        // (A press held as it opened stays with the program, wherever it's let go.)
++        let pointer_grab = HeldPopupPointerGrab::new(PopupPointerGrab::new(&grab), root.clone());
++        pointer.set_grab(self, pointer_grab, serial, Focus::Keep);
+         self.niri.popup_grab = Some(PopupGrabState {
+             root,
+             grab,
+diff --git a/src/input/held_popup_grab.rs b/src/input/held_popup_grab.rs
+new file mode 100644
+index 00000000..cf8d7a3e
+--- /dev/null
 +++ b/src/input/held_popup_grab.rs
 @@ -0,0 +1,175 @@
 +//! A pop-up's pointer grab that keeps a held press with the program (namiOS's).
@@ -186,34 +212,15 @@ smithay's grab exactly.
 +        self.inner.unset(data);
 +    }
 +}
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 459a5a73..06b0a757 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -59,6 +59,7 @@
- 
+@@ -73,6 +73,7 @@ use crate::window::Mapped;
  mod accents;
  pub mod backend_ext;
+ pub mod click_grab;
 +pub mod held_popup_grab;
  pub mod move_grab;
  pub mod pick_color_grab;
  pub mod pick_window_grab;
---- a/src/handlers/xdg_shell.rs
-+++ b/src/handlers/xdg_shell.rs
-@@ -37,6 +37,7 @@
- };
- use tracing::field::Empty;
- 
-+use crate::input::held_popup_grab::HeldPopupPointerGrab;
- use crate::input::move_grab::MoveGrab;
- use crate::input::resize_grab::ResizeGrab;
- use crate::input::touch_resize_grab::TouchResizeGrab;
-@@ -400,7 +401,9 @@
-         if can_receive_keyboard_focus {
-             keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-         }
--        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
-+        // (A press held as it opened stays with the program, wherever it's let go.)
-+        let pointer_grab = HeldPopupPointerGrab::new(PopupPointerGrab::new(&grab), root.clone());
-+        pointer.set_grab(self, pointer_grab, serial, Focus::Keep);
-         self.niri.popup_grab = Some(PopupGrabState {
-             root,
-             grab,

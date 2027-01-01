@@ -38,7 +38,7 @@ pub fn ask(question: &str, cx: &mut App) {
     let outside = crate::surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_all("screens", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_all(window, cx);
         cx.new(|cx: &mut Context<Asking>| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);

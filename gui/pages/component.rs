@@ -1,4 +1,4 @@
-//! Settings › Components: the components there are, and adding one. And a component's own page: its view
+//! Settings › Desktop: the components there are, and adding one. And a component's own page: its view
 //! (`component_view`), and its line in the sidebar.
 
 use std::sync::Mutex;
@@ -140,7 +140,7 @@ fn allow_button(component: &Component, on: &[String], cx: &mut Context<Shell>) -
     })))
 }
 
-/// Settings › Components: a gallery of them, or the details of one.
+/// Settings › Desktop: a gallery of them, or the details of one.
 pub fn list(g: &Shell, body: Div, cx: &mut Context<Shell>) -> Div {
     let on = turned_on(g);
     if let Some(component) = detailed(g).cloned() {
@@ -153,7 +153,8 @@ pub fn list(g: &Shell, body: Div, cx: &mut Context<Shell>) -> Div {
             let c = component.clone();
             pill(ElementId::Name(format!("component-change-{}", c.id).into()), "Change…", false).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
                 super::studio::start(this, Some(c.clone()), cx);
-                super::preferences::open(this, Part::Appearance, cx);
+                this.os.gallery.about = None;
+                cx.notify();
             }))
         });
         let controls = [allow_button(&component, &on, cx), open, change, remove_button(g, &component, installed.as_ref(), &on, cx), toggle(&component, &on, cx)].into_iter().flatten().collect();
@@ -170,6 +171,7 @@ pub fn list(g: &Shell, body: Div, cx: &mut Context<Shell>) -> Div {
     let adding = g.os.gallery.adding;
     let add_one = pill("component-add-one".into(), if adding { "Done" } else { "Add…" }, false).role(gpui::Role::Button).aria_label(if adding { "Done adding" } else { "Add a component" }).stop(cx).on_click(cx.listener(|this, _, _, cx| {
         this.os.gallery.adding = !this.os.gallery.adding;
+        super::community_shelf::opened(this);
         cx.notify();
     }));
     let from = adding.then(|| {
@@ -177,11 +179,11 @@ pub fn list(g: &Shell, body: Div, cx: &mut Context<Shell>) -> Div {
         let install = pill("component-add".into(), "Install", false).stop(cx).on_click(cx.listener(|this, _, _, cx| add(this, cx)));
         let store = pill("component-store".into(), "Browse…", false).role(gpui::Role::Link).aria_label("Browse components on namios.dev").stop(cx).on_click(cx.listener(|_, _, _, cx| cx.open_url(STORE)));
         card("", vec![
-            row("Your own", "", pill("component-build".into(), "Design…", false).stop(cx).on_click(cx.listener(|this, _, _, cx| super::preferences::open(this, Part::Appearance, cx))).into_any_element(), false),
             row("namios.dev", "", store.into_any_element(), false),
             row("GitHub", "", div().flex().items_center().gap(px(8.)).child(div().w(px(300.)).child(field)).child(install).into_any_element(), true),
         ])
     });
+    let from = from.map(|card| div().flex().flex_col().gap(px(20.)).child(super::community_shelf::render(g, cx)).child(card));
     body.child(component_gallery::grid(g, tiles, div().child(add_one), from, cx))
 }
 

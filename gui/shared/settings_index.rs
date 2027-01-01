@@ -3,6 +3,7 @@
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
+    Agent,
     Appearance,
     Network,
     Bluetooth,
@@ -30,7 +31,8 @@ pub enum Part {
 }
 
 /// Last field: exists only on namiOS's desktop. Most used first within each group.
-pub const PARTS: [(Part, &str, &str, bool); 24] = [
+pub const PARTS: [(Part, &str, &str, bool); 25] = [
+    (Part::Agent, "Agent", "message", true),
     (Part::Network, "Wi-Fi & Network", "wifi", true),
     (Part::Bluetooth, "Bluetooth", "bluetooth", true),
     (Part::Phone, "Phone", "phone", true),
@@ -40,10 +42,10 @@ pub const PARTS: [(Part, &str, &str, bool); 24] = [
     (Part::Keyboard, "Keyboard & Mouse", "keyboard", true),
     (Part::Printers, "Printers", "printer", true),
     (Part::Appearance, "Appearance", "contrast", true),
+    (Part::Components, "Desktop", "blocks", true),
     (Part::Notifications, "Notifications", "bell", true),
-    (Part::Dock, "Desktop & Dock", "window", true),
+    (Part::Dock, "Windows & Dock", "window", true),
     (Part::MenuBar, "Menu Bar", "menu-bar", true),
-    (Part::Components, "Components", "plug", true),
     (Part::Accessibility, "Accessibility", "accessibility", true),
     (Part::DateTime, "Date & Time", "clock", true),
     (Part::Storage, "Storage", "disk", false),
@@ -261,6 +263,12 @@ pub const SETTINGS: &[Setting] = &[
 ];
 
 pub const ELSEWHERE: &[(Part, &str, &str)] = &[
+    (Part::Agent, "AI agent", "ai agent assistant claude codex gemini copilot design choose"),
+    (Part::Agent, "Allowed without asking", "ai agents permissions rules install remove apps settings files"),
+    (Part::Agent, "Requests", "ai agents claude ask change computer propose approve"),
+    (Part::Agent, "Dangerously skip permissions", "ai agents claude password yolo without asking root"),
+    (Part::Agent, "Changes by agents", "ai agents claude history undo what changed"),
+    (Part::Appearance, "App icons", "icon theme papirus custom picture svg"),
     (Part::Appearance, "Wallpaper", "background picture desktop image"),
     (Part::Appearance, "Accent", "colour color highlight tint blue green red"),
     (Part::Appearance, "Themes", "colours colors palette nord solarized gruvbox catppuccin"),
@@ -271,6 +279,8 @@ pub const ELSEWHERE: &[(Part, &str, &str)] = &[
     (Part::Dock, "Add widgets", "clock calendar weather battery photos note music playing favourites folders cpu memory disk"),
     (Part::Dock, "World clocks", "world clock time zone cities"),
     (Part::DateTime, "Menu bar clock", "menu bar seconds date 24-hour"),
+    (Part::Components, "Styles", "design skin look template studio agent build"),
+    (Part::Components, "Components", "component parts widgets replace bar dock search"),
     (Part::Components, "Add a component", "extension addon install github store bar widget menu"),
     (Part::Network, "Wi-Fi networks", "wireless internet password connect ethernet vpn"),
     (Part::Network, "DNS", "dns servers dot over tls encrypted resolver nameserver cloudflare google quad9 1.1.1.1 8.8.8.8 9.9.9.9"),
@@ -329,8 +339,6 @@ pub const ELSEWHERE: &[(Part, &str, &str)] = &[
     (Part::Privacy, "Lock when the screen turns off", "lock password security away idle screen off"),
     (Part::Privacy, "Ask for the password after sleep", "lock password security suspend lid sleep wake"),
     (Part::Privacy, "Fingerprints", "fingerprint finger reader fprintd unlock add enroll biometric touch id sudo"),
-    (Part::Privacy, "Requests", "ai agents claude ask change computer propose approve"),
-    (Part::Privacy, "Dangerously skip permissions", "ai agents claude password yolo without asking root"),
     (Part::Privacy, "Developer Mode", "developer files user.nami system.nami terminal edit code"),
     (Part::Privacy, "Disk encryption", "luks encrypted password security"),
     (Part::Privacy, "Secure Boot", "uefi signed boot security"),
@@ -339,6 +347,7 @@ pub const ELSEWHERE: &[(Part, &str, &str)] = &[
 
 pub fn named(name: &str) -> Option<Part> {
     Some(match name {
+        "agent" | "agents" | "ai" => Part::Agent,
         "appearance" => Part::Appearance,
         "network" => Part::Network,
         "bluetooth" => Part::Bluetooth,
@@ -357,7 +366,7 @@ pub fn named(name: &str) -> Option<Part> {
         "default-apps" => Part::DefaultApps,
         "printers" => Part::Printers,
         "widgets" => Part::Dock,
-        "components" | "plugins" => Part::Components,
+        "desktop" | "components" | "styles" | "designs" | "plugins" => Part::Components,
         "datetime" | "date-time" | "clock" => Part::DateTime,
         "storage" => Part::Storage,
         "sharing" | "screen-sharing" => Part::Sharing,
@@ -372,6 +381,7 @@ pub fn named(name: &str) -> Option<Part> {
 
 pub fn name_of(part: Part) -> &'static str {
     match part {
+        Part::Agent => "agent",
         Part::Appearance => "appearance",
         Part::Network => "network",
         Part::Bluetooth => "bluetooth",
@@ -389,7 +399,7 @@ pub fn name_of(part: Part) -> &'static str {
         Part::Startup => "startup",
         Part::DefaultApps => "default-apps",
         Part::Printers => "printers",
-        Part::Components => "components",
+        Part::Components => "desktop",
         Part::Terminal => "terminal",
         Part::Computer => "general",
         Part::DateTime => "datetime",

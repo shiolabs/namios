@@ -12,9 +12,29 @@ ease-out brings the window back quickly and lets it settle. Animations off and R
 write `window-minimize { off; }` and no `minimize-effect`, so what comes back fades in as the
 close faded it out.
 
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index b951af39..11dfda66 100644
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -607,9 +607,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         if self.tiles[idx].minimized {
+             self.tiles[idx].minimized = false;
+             self.tiles[idx].window_mut().set_minimized(false);
++            // Out of where it went: the genie backwards, or the close (Hide, or minimizing in
++            // place) backwards.
++            let genie = !self.tiles[idx].hidden && self.options.animations.minimize_genie;
+             self.tiles[idx].hidden = false;
+             self.tiles[idx].window_mut().set_hidden(false);
+-            self.tiles[idx].start_open_animation();
++            self.tiles[idx].start_restore_animation(genie);
+             let id = self.tiles[idx].window().id().clone();
+             self.dwindle_relayout(true, true, Some(&id));
+         }
+diff --git a/src/layout/opening_window.rs b/src/layout/opening_window.rs
+index 5ba97a35..9cc9aec3 100644
 --- a/src/layout/opening_window.rs
 +++ b/src/layout/opening_window.rs
-@@ -22,6 +22,9 @@
+@@ -22,6 +22,9 @@ pub struct OpenAnimation {
      anim: Animation,
      random_seed: f32,
      buffer: OffscreenBuffer,
@@ -24,7 +44,7 @@ close faded it out.
  }
  
  niri_render_elements! {
-@@ -37,6 +40,16 @@
+@@ -37,6 +40,16 @@ impl OpenAnimation {
              anim,
              random_seed: fastrand::f32(),
              buffer: OffscreenBuffer::default(),
@@ -41,7 +61,7 @@ close faded it out.
          }
      }
  
-@@ -54,6 +67,7 @@
+@@ -54,6 +67,7 @@ impl OpenAnimation {
          location: Point<f64, Logical>,
          scale: Scale<f64>,
          alpha: f32,
@@ -49,7 +69,7 @@ close faded it out.
      ) -> anyhow::Result<(OpeningWindowRenderElement, OffscreenData)> {
          let progress = self.anim.value();
          let clamped_progress = self.anim.clamped_value().clamp(0., 1.);
-@@ -63,7 +77,8 @@
+@@ -63,7 +77,8 @@ impl OpenAnimation {
              .render(renderer, scale, elements)
              .context("error rendering to offscreen buffer")?;
  
@@ -59,7 +79,7 @@ close faded it out.
              // OffscreenBuffer renders with Transform::Normal and the scale that we passed, so we
              // can assume that below.
              let offset = elem.offset();
-@@ -81,6 +96,12 @@
+@@ -81,6 +96,12 @@ impl OpenAnimation {
              area.loc -= diff;
              area.size += diff.upscale(2.).to_size();
  
@@ -72,7 +92,7 @@ close faded it out.
              let area_loc = Vec2::new(area.loc.x as f32, area.loc.y as f32);
              let area_size = Vec2::new(area.size.w as f32, area.size.h as f32);
  
-@@ -98,7 +119,7 @@
+@@ -98,7 +119,7 @@ impl OpenAnimation {
                  Mat3::from_translation(-tex_loc / tex_size) * Mat3::from_scale(geo_size / tex_size);
  
              let elem = ShaderRenderElement::new(
@@ -81,7 +101,7 @@ close faded it out.
                  area.size,
                  None,
                  scale.x as f32,
-@@ -122,13 +143,19 @@
+@@ -122,13 +143,19 @@ impl OpenAnimation {
              return Ok((elem.into(), data));
          }
  
@@ -103,9 +123,11 @@ close faded it out.
          );
  
          let elem = RelocateRenderElement::from_element(
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index f9b0501b..74e94ad2 100644
 --- a/src/layout/tile.rs
 +++ b/src/layout/tile.rs
-@@ -25,6 +25,7 @@
+@@ -25,6 +25,7 @@ use crate::render_helpers::damage::ExtraDamage;
  use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
  use crate::render_helpers::renderer::NiriRenderer;
  use crate::render_helpers::resize::ResizeRenderElement;
@@ -113,7 +135,7 @@ close faded it out.
  use crate::render_helpers::shadow::ShadowRenderElement;
  use crate::render_helpers::snapshot::RenderSnapshot;
  use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
-@@ -106,6 +107,10 @@
+@@ -106,6 +107,10 @@ pub struct Tile<W: LayoutElement> {
      /// The animation upon opening a window.
      open_animation: Option<OpenAnimation>,
  
@@ -124,7 +146,7 @@ close faded it out.
      /// The animation of the window resizing.
      resize_animation: Option<ResizeAnimation>,
  
-@@ -240,6 +245,7 @@
+@@ -245,6 +250,7 @@ impl<W: LayoutElement> Tile<W> {
              floating_preset_width_idx: None,
              floating_preset_height_idx: None,
              open_animation: None,
@@ -132,7 +154,7 @@ close faded it out.
              resize_animation: None,
              move_x_animation: None,
              move_y_animation: None,
-@@ -549,6 +555,7 @@
+@@ -567,6 +573,7 @@ impl<W: LayoutElement> Tile<W> {
  
      pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
          self.is_active = is_active;
@@ -140,7 +162,7 @@ close faded it out.
          let rules = self.window.rules();
          let animated_tile_size = self.animated_tile_size();
          let expanded_progress = self.expanded_progress();
-@@ -660,6 +667,18 @@
+@@ -678,6 +685,18 @@ impl<W: LayoutElement> Tile<W> {
          )));
      }
  
@@ -159,7 +181,7 @@ close faded it out.
      pub fn resize_animation(&self) -> Option<&Animation> {
          self.resize_animation.as_ref().map(|resize| &resize.anim)
      }
-@@ -1494,6 +1513,7 @@
+@@ -1542,6 +1561,7 @@ impl<W: LayoutElement> Tile<W> {
                  location,
                  scale,
                  tile_alpha,
@@ -167,19 +189,3 @@ close faded it out.
              ) {
                  Ok((elem, data)) => {
                      self.window().set_offscreen_data(Some(data));
---- a/src/layout/floating.rs
-+++ b/src/layout/floating.rs
-@@ -592,9 +592,12 @@
-         if self.tiles[idx].minimized {
-             self.tiles[idx].minimized = false;
-             self.tiles[idx].window_mut().set_minimized(false);
-+            // Out of where it went: the genie backwards, or the close (Hide, or minimizing in
-+            // place) backwards.
-+            let genie = !self.tiles[idx].hidden && self.options.animations.minimize_genie;
-             self.tiles[idx].hidden = false;
-             self.tiles[idx].window_mut().set_hidden(false);
--            self.tiles[idx].start_open_animation();
-+            self.tiles[idx].start_restore_animation(genie);
-             let id = self.tiles[idx].window().id().clone();
-             self.dwindle_relayout(true, true, Some(&id));
-         }

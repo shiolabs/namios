@@ -1,0 +1,94 @@
+from ui import {
+	motion
+	shape
+}
+from desktop import notifications
+
+component "Hush" {
+	about "The Do Not Disturb panel, as a list of times."
+	places {
+		screen
+	}
+	data {
+		silent notifications.silent
+		modes notifications.modes
+	}
+	screen {
+		at top-right
+		x -8
+		y 8
+		replaces do-not-disturb
+		shape.box {
+			width 300
+			padding 12
+			gap 12
+			radius 28
+			fill surface
+			shadow deep
+			motion.enter down
+			shape.box {
+				align center
+				gap 12
+				padding 16
+				shape.box {
+					width 72
+					height 72
+					radius 36
+					align center
+					justify center
+					fill soft
+					if silent {
+						fill accent
+					}
+					motion.change smooth
+					shape.icon "moon" {
+						size 30
+						if silent {
+							color on-accent
+						}
+					}
+				}
+				if silent {
+					shape.text "Notifications arrive silently" {
+						size 13
+						color muted
+					}
+				}
+				else {
+					shape.text "Do Not Disturb is off" {
+						size 13
+						color muted
+					}
+				}
+			}
+			shape.box {
+				gap 4
+				for m in modes {
+					shape.box {
+						gap 2
+						padding 8
+						radius 16
+						about "{m.name}, {m.until}"
+						press-fill soft
+						if m.selected {
+							fill soft
+						}
+						shape.text m.name {
+							size 13
+							weight medium
+							max-width 240
+						}
+						shape.text m.until {
+							size 11
+							color muted
+							max-width 240
+						}
+						click {
+							notifications.choose-mode m.id
+						}
+					}
+				}
+			}
+		}
+	}
+}

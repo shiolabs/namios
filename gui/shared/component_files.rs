@@ -54,7 +54,7 @@ impl Component {
                 _ => None,
             })
         }
-        self.program.as_ref().and_then(|p| first(&p.program.bar).or_else(|| first(&p.program.island))).filter(|i| crate::component_tree::ICONS.contains(i)).unwrap_or("plug")
+        self.program.as_ref().and_then(|p| Some(p.program.tile_icon.as_str()).filter(|i| !i.is_empty()).or_else(|| first(&p.program.bar)).or_else(|| first(&p.program.island))).filter(|i| crate::component_tree::ICONS.contains(i)).unwrap_or("plug")
     }
 
     /// Where it's listed: its folder, or the link to it.
@@ -96,6 +96,8 @@ pub struct Program {
     pub launcher: bool,
     /// Its widget's size, when it has one.
     pub widget: Option<crate::widget_layout::Size>,
+    /// The size its tile of Control Center starts with, when it has one.
+    pub tile: Option<crate::control_tiles::Size>,
     pub access: Access,
     pub program: lang::program::Program,
     /// What likely isn't meant, for `check`.
@@ -133,9 +135,11 @@ pub struct Access {
 
 impl Access {
     /// It reaches only the desktop, and nothing it sees there can leave it: it runs sealed off,
-    /// with no host, no program and no address to send it to. Nobody is asked about one of these.
+    /// with no host, no program and no address to send it to. Nobody is asked about one of these,
+    /// unless it's given something of `PRIVATE`.
     pub fn stays_here(&self) -> bool {
-        self.commands.is_empty() && self.network.is_empty() && !self.files && !self.typed && (self.desktop.is_empty() || !self.links)
+        let private = self.desktop.iter().any(|d| lang::program::PRIVATE.contains(&d.as_str()));
+        !private && self.commands.is_empty() && self.network.is_empty() && !self.files && !self.typed && (self.desktop.is_empty() || !self.links)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -259,12 +263,13 @@ pub fn read_saying(dir: PathBuf, from: From, wrong: &mut Vec<String>) -> Option<
             Ok(p) => {
                 let shows = |place: &str| p.places.iter().any(|x| x == place);
                 let widget = shows("widget").then(|| crate::widget_layout::Size::of(&p.program.size).unwrap_or(crate::widget_layout::Size::Medium));
+                let tile = shows("control-center-tile").then(|| crate::control_tiles::Size::of(&p.program.tile_size).unwrap_or(crate::control_tiles::Size::Small));
                 let mut access = Access { typed: shows("launcher"), ..access(&p.program) };
                 // namiOS's own item does what the bar did before it: nothing to ask.
                 if is_item(&id, from) {
                     access.desktop.clear();
                 }
-                let program = Program { bar: shows("bar"), settings: shows("settings"), control_center: shows("control-center"), dock: shows("dock"), screen: shows("screen"), island: shows("island"), launcher: shows("launcher"), widget, access, program: p.program, notes: p.notes, pictures: Default::default() };
+                let program = Program { bar: shows("bar"), settings: shows("settings"), control_center: shows("control-center"), dock: shows("dock"), screen: shows("screen"), island: shows("island"), launcher: shows("launcher"), widget, tile, access, program: p.program, notes: p.notes, pictures: Default::default() };
                 return Some(Component { name: p.name, about: p.about, id, dir, program: Some(program), from });
             }
         }
@@ -390,6 +395,9 @@ mod tests {
     fn only_what_can_leave_is_asked_about() {
         let sees = Access { desktop: vec!["windows.all".into()], ..Default::default() };
         assert!(sees.stays_here());
+        // What was copied is asked about in any case, also of one that was allowed something else.
+        let clips = Access { desktop: vec!["clipboard.history".into()], ..Default::default() };
+        assert!(!clips.stays_here() && !sees.covers(&clips) && clips.said()[0].starts_with("Reads your clipboard history"));
         assert!(!Access { links: true, ..sees.clone() }.stays_here());
         assert!(!Access { network: vec!["a.example".into()], ..sees.clone() }.stays_here());
         assert!(Access { links: true, ..Default::default() }.stays_here());
@@ -424,6 +432,11 @@ mod tests {
         assert_eq!(example("weather").access.network.len(), 2);
         let dock = example("packages/meter-dock/component");
         assert_eq!((dock.dock, dock.bar, dock.access.said()), (true, false, vec!["Sees which apps are open.".to_string(), "Opens apps.".into()]));
+        // One for each panel. Only the clipboard's is asked about.
+        for (name, panel) in [("airwaves", "network"), ("mixer", "sound"), ("reserve", "battery"), ("hush", "do-not-disturb"), ("clips", "clipboard"), ("sign-off", "power"), ("key-list", "shortcuts"), ("stickers", "emoji")] {
+            let p = example(&format!("packages/{name}/component"));
+            assert_eq!((p.program.screen_at.panel.as_str(), p.access.stays_here()), (panel, panel != "clipboard"), "{name}");
+        }
         // Our own first ones ask for nothing that has to be thought about.
         for (name, network) in [("currency", 1), ("days-left", 0), ("electricity-price", 1), ("pull-requests", 1)] {
             let p = example(&format!("packages/{name}/component"));
@@ -468,7 +481,7 @@ mod tests {
     fn what_is_wrong_is_said() {
         let said = |text: &str| reading(text).1.join("\n");
         assert!(said("component \"A\" {\n}\n").contains("places is missing"));
-        assert!(said("component \"A\" {\n\tplaces {\n\t\ttaskbar\n\t}\n}\n").contains("places has no taskbar. It has one or more of: bar, control-center, dock, island, launcher, screen, widget, settings"));
+        assert!(said("component \"A\" {\n\tplaces {\n\t\ttaskbar\n\t}\n}\n").contains("places has no taskbar. It has one or more of: bar, control-center, control-center-tile, dock, island, launcher, screen, widget, settings"));
         // A package's file outside its folder isn't read.
         assert!(said("from ./../../x import y\ncomponent \"A\" {\n\tplaces {\n\t\tsettings\n\t}\n\tdata {\n\t\ta y.b\n\t}\n\tview {\n\t\trow \"A\" a\n\t}\n}\n").contains("there's no ./../../x/y/package.nami"));
     }

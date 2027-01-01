@@ -75,10 +75,26 @@ fn run(program: &str, args: &[&str]) -> String {
 /// Runs pw-dump: call off the UI thread. Names by node id, and the outputs a card has but
 /// doesn't have on (`offers_in`), as (id for `choose`, name).
 pub fn outputs() -> (std::collections::HashMap<u32, String>, Vec<(String, String)>) {
-    let dump: serde_json::Value = serde_json::from_str(&run("pw-dump", &["--no-colors"])).unwrap_or_default();
+    outputs_of(&dump())
+}
+
+/// Both, from one pw-dump.
+// Used by nami-desktop.
+#[allow(dead_code)]
+#[allow(clippy::type_complexity)]
+pub fn outputs_and_inputs() -> ((std::collections::HashMap<u32, String>, Vec<(String, String)>), Vec<(String, String, bool)>) {
+    let dump = dump();
+    (outputs_of(&dump), inputs_in(&dump))
+}
+
+fn dump() -> serde_json::Value {
+    serde_json::from_str(&run("pw-dump", &["--no-colors"])).unwrap_or_default()
+}
+
+fn outputs_of(dump: &serde_json::Value) -> (std::collections::HashMap<u32, String>, Vec<(String, String)>) {
     let computer = computer_name();
-    let names = names_in(&dump, computer.as_deref()).0;
-    let offers = offers_in(&dump, computer.as_deref(), &names).into_iter().map(|o| (o.id(), o.name)).collect();
+    let names = names_in(dump, computer.as_deref()).0;
+    let offers = offers_in(dump, computer.as_deref(), &names).into_iter().map(|o| (o.id(), o.name)).collect();
     (names, offers)
 }
 
@@ -86,7 +102,7 @@ pub fn outputs() -> (std::collections::HashMap<u32, String>, Vec<(String, String
 /// the nodes, not `wpctl status`: a Bluetooth headset's is under its "Filters" (WirePlumber's
 /// loopback, which turns the headset's microphone on once an app records).
 pub fn inputs() -> Vec<(String, String, bool)> {
-    inputs_in(&serde_json::from_str(&run("pw-dump", &["--no-colors"])).unwrap_or_default())
+    inputs_in(&dump())
 }
 
 pub fn inputs_in(dump: &serde_json::Value) -> Vec<(String, String, bool)> {
@@ -196,7 +212,6 @@ pub fn choose(id: &str) -> bool {
     if !id.starts_with("card:") {
         return default(id);
     }
-    let dump = || -> serde_json::Value { serde_json::from_str(&run("pw-dump", &["--no-colors"])).unwrap_or_default() };
     let Some(offer) = offers_in(&dump(), None, &Default::default()).into_iter().find(|o| o.id() == id) else { return false };
     // Saved, so WirePlumber goes back to it when it's plugged in again.
     let pod = format!("{{ index: {}, save: true }}", offer.profile);

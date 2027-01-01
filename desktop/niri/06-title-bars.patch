@@ -1,8 +1,9 @@
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/niri-config/src/layout.rs b/niri-config/src/layout.rs
+diff --git a/niri-config/src/layout.rs b/niri-config/src/layout.rs
+index a1fd9ff1..e842af5b 100644
 --- a/niri-config/src/layout.rs
 +++ b/niri-config/src/layout.rs
-@@ -26,6 +26,8 @@
-     pub background_color: Color,
+@@ -27,6 +27,8 @@ pub struct Layout {
+     pub fullscreen_backdrop_color: Color,
      /// namiOS's Tiling: windows laid out as Hyprland's dwindle does, rather than in a row.
      pub dwindle: bool,
 +    /// namiOS's title bars: windows that float and don't draw their own get one from niri.
@@ -10,15 +11,15 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  }
  
  impl Default for Layout {
-@@ -55,6 +57,7 @@
-             ],
+@@ -57,6 +59,7 @@ impl Default for Layout {
              background_color: DEFAULT_BACKGROUND_COLOR,
+             fullscreen_backdrop_color: Color::from_array_unpremul([0., 0., 0., 1.]),
              dwindle: false,
 +            title_bars: false,
          }
      }
  }
-@@ -72,6 +75,7 @@
+@@ -74,6 +77,7 @@ impl MergeWith<LayoutPart> for Layout {
              empty_workspace_above_first,
              gaps,
              dwindle,
@@ -26,8 +27,8 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          );
  
          merge_clone!(
-@@ -132,6 +136,8 @@
-     pub background_color: Option<Color>,
+@@ -138,6 +142,8 @@ pub struct LayoutPart {
+     /// namiOS's Tiling.
      #[knuffel(child)]
      pub dwindle: Option<Flag>,
 +    #[knuffel(child)]
@@ -35,10 +36,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  }
  
  #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index e0b710a9..a9aa98f5 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -1473,6 +1473,7 @@
+@@ -2000,6 +2000,7 @@ mod tests {
                      a: 1.0,
                  },
                  dwindle: false,
@@ -46,59 +48,62 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              },
              prefer_no_csd: true,
              cursor: Cursor {
-@@ -1875,6 +1876,7 @@
+@@ -2414,6 +2415,7 @@ mod tests {
                      ),
-                     scroll_factor: None,
                      tiled_state: None,
+                     offscreen_fps: None,
 +                    title_bar: None,
                      background_effect: BackgroundEffectRule {
                          xray: None,
                          blur: None,
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/niri-config/src/window_rule.rs b/niri-config/src/window_rule.rs
+diff --git a/niri-config/src/window_rule.rs b/niri-config/src/window_rule.rs
+index 824bcc34..1ff9b247 100644
 --- a/niri-config/src/window_rule.rs
 +++ b/niri-config/src/window_rule.rs
-@@ -75,6 +75,8 @@
-     pub scroll_factor: Option<FloatOrInt<0, 100>>,
-     #[knuffel(child, unwrap(argument))]
+@@ -84,6 +84,8 @@ pub struct WindowRule {
      pub tiled_state: Option<bool>,
+     #[knuffel(child, unwrap(argument))]
+     pub offscreen_fps: Option<FloatOrInt<0, 30>>,
 +    #[knuffel(child, unwrap(argument))]
 +    pub title_bar: Option<bool>,
      #[knuffel(child, default)]
      pub background_effect: BackgroundEffectRule,
      #[knuffel(child, default)]
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/input/mod.rs b/src/input/mod.rs
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 4bea2b91..d3c907ad 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -48,10 +48,11 @@
- #[cfg(feature = "dbus")]
- use crate::dbus::freedesktop_a11y::KbMonBlock;
+@@ -58,11 +58,12 @@ use crate::dbus::freedesktop_a11y::KbMonBlock;
+ use crate::dbus::gnome_shell::GlobalShortcutsPortalBinds;
+ use crate::input::click_grab::ClickGrab;
  use crate::layout::scrolling::ScrollDirection;
 -use crate::layout::{ActivateWindow, LayoutElement as _};
 +use crate::layout::{ActivateWindow, HitType, LayoutElement as _};
- use crate::niri::{CastTarget, PointerVisibility, State};
+ use crate::niri::{CastTarget, Niri, PointerVisibility, State};
+ use crate::protocols::xx_hotkey::XxHotkeyManagerState;
  use crate::ui::mru::{WindowMru, WindowMruUi};
  use crate::ui::screenshot_ui::ScreenshotUi;
 +use crate::ui::title_bar::TitleBarPart;
- use crate::utils::spawning::{spawn, spawn_sh};
- use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
- 
-@@ -2615,6 +2616,7 @@
-                 time: event.time_msec(),
+ use crate::utils::{center, get_monotonic_time, with_toplevel_role, CastSessionId, ResizeEdge};
+ use crate::window::mapped::MappedId;
+ use crate::window::Mapped;
+@@ -3304,6 +3305,7 @@ impl State {
+                 time: event.time(),
              },
          );
 +        self.niri.update_title_bar_hover();
  
          pointer.relative_motion(
              self,
-@@ -2718,6 +2720,7 @@
-                 time: event.time_msec(),
+@@ -3408,6 +3410,7 @@ impl State {
+                 time: event.time(),
              },
          );
 +        self.niri.update_title_bar_hover();
  
          pointer.frame(self);
  
-@@ -2898,6 +2901,24 @@
+@@ -3640,6 +3643,24 @@ impl State {
                  }
              }
  
@@ -123,7 +128,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              if let Some(mapped) = self.niri.window_under_cursor() {
                  let window = mapped.window.clone();
  
-@@ -3114,6 +3135,99 @@
+@@ -3858,6 +3879,99 @@ impl State {
          pointer.frame(self);
      }
  
@@ -162,7 +167,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +                        button: button_code,
 +                        location,
 +                    };
-+                    let grab = ResizeGrab::new(start_data, window);
++                    let grab = ResizeGrab::new(AnyStartData::Pointer(start_data), window);
 +                    pointer.set_grab(self, grab, serial, Focus::Clear);
 +                    self.niri
 +                        .cursor_manager
@@ -202,7 +207,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +                        button: button_code,
 +                        location,
 +                    };
-+                    let start_data = PointerOrTouchStartData::Pointer(start_data);
++                    let start_data = AnyStartData::Pointer(start_data);
 +                    if let Some(grab) = MoveGrab::new(self, start_data, window, false, None) {
 +                        pointer.set_grab(self, grab, serial, Focus::Clear);
 +                    }
@@ -221,12 +226,13 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +    }
 +
      fn on_pointer_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
-         let pointer = &self.niri.seat.get_pointer().unwrap();
+         self.niri.cancel_interrupted_release_binds();
  
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/floating.rs b/src/layout/floating.rs
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index 7db6a57c..2893036c 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
-@@ -517,6 +517,7 @@
+@@ -532,6 +532,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
              }
          }
  
@@ -234,7 +240,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          let pos = self.stored_or_default_tile_pos(&tile).unwrap_or_else(|| {
              // Down and to the right of a window already there, so both show.
              let mut pos = center_preferring_top_left_in_area(self.working_area, tile.tile_size());
-@@ -1590,6 +1591,8 @@
+@@ -1609,6 +1610,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
      /// dragged onto, they change places); beside one it was dragged onto; or in half of the
      /// focused one's area.
      pub fn add_tile_tiled(&mut self, mut tile: Tile<W>, activate: bool, next_to: Option<&W::Id>) {
@@ -243,7 +249,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          tile.update_config(self.view_size, self.scale, self.options.clone());
          tile.minimized = false;
          tile.window_mut().set_minimized(false);
-@@ -1649,6 +1652,9 @@
+@@ -1668,6 +1671,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
              return;
          }
          let idx = self.idx_of(id).unwrap();
@@ -253,10 +259,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          if tiled {
              // Its floating size and place, for when it floats again.
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/mod.rs b/src/layout/mod.rs
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 6d0a1371..c591bf48 100644
 --- a/src/layout/mod.rs
 +++ b/src/layout/mod.rs
-@@ -68,6 +68,7 @@
+@@ -68,6 +68,7 @@ use crate::render_helpers::texture::TextureBuffer;
  use crate::render_helpers::xray::{Xray, XrayPos};
  use crate::render_helpers::{BakedBuffer, RenderCtx};
  use crate::rubber_band::RubberBand;
@@ -264,7 +271,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  use crate::utils::transaction::{Transaction, TransactionBlocker};
  use crate::utils::{
      ensure_min_max_size_maybe_zero, output_matches_name, output_size,
-@@ -320,6 +321,16 @@
+@@ -326,6 +327,16 @@ pub trait LayoutElement {
  
      fn is_child_of(&self, parent: &Self) -> bool;
  
@@ -281,7 +288,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      fn rules(&self) -> &ResolvedWindowRules;
  
      /// Runs periodic clean-up tasks.
-@@ -542,6 +553,8 @@
+@@ -548,6 +559,8 @@ pub enum HitType {
          /// Whether the hit was on the tab indicator.
          is_tab_indicator: bool,
      },
@@ -290,7 +297,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  }
  
  #[derive(Debug)]
-@@ -623,7 +636,7 @@
+@@ -637,7 +650,7 @@ impl HitType {
      pub fn offset_win_pos(mut self, offset: Point<f64, Logical>) -> Self {
          match &mut self {
              HitType::Input { win_pos } => *win_pos += offset,
@@ -299,7 +306,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          }
          self
      }
-@@ -640,7 +653,7 @@
+@@ -654,7 +667,7 @@ impl HitType {
  
      pub fn to_activate(self) -> Self {
          match self {
@@ -308,10 +315,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
                  is_tab_indicator: false,
              },
              HitType::Activate { .. } => self,
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/tests.rs b/src/layout/tests.rs
+diff --git a/src/layout/tests.rs b/src/layout/tests.rs
+index a6d375b7..71cce50d 100644
 --- a/src/layout/tests.rs
 +++ b/src/layout/tests.rs
-@@ -349,10 +349,12 @@
+@@ -351,10 +351,12 @@ prop_compose! {
      fn arbitrary_rules()(
          focus_ring in arbitrary_focus_ring(),
          border in arbitrary_border(),
@@ -324,7 +332,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              ..ResolvedWindowRules::default()
          }
      }
-@@ -3561,6 +3563,102 @@
+@@ -4529,6 +4531,102 @@ fn restore_to_floating_persists_across_fullscreen_maximize() {
      assert!(scrolling.tiles().next().is_none());
  }
  
@@ -427,7 +435,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  #[test]
  fn unmaximize_during_fullscreen_does_not_float() {
      let ops = [
-@@ -3897,6 +3995,7 @@
+@@ -4925,6 +5023,7 @@ prop_compose! {
          always_center_single_column in prop::option::of(any::<bool>().prop_map(Flag)),
          empty_workspace_above_first in prop::option::of(any::<bool>().prop_map(Flag)),
          dwindle in prop::option::of(any::<bool>().prop_map(Flag)),
@@ -435,7 +443,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      ) -> niri_config::LayoutPart {
          niri_config::LayoutPart {
              gaps,
-@@ -3909,6 +4008,7 @@
+@@ -4937,6 +5036,7 @@ prop_compose! {
              shadow,
              tab_indicator,
              dwindle,
@@ -443,10 +451,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              ..Default::default()
          }
      }
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/tile.rs b/src/layout/tile.rs
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index c426d835..5070fc7e 100644
 --- a/src/layout/tile.rs
 +++ b/src/layout/tile.rs
-@@ -28,8 +28,10 @@
+@@ -28,8 +28,10 @@ use crate::render_helpers::resize::ResizeRenderElement;
  use crate::render_helpers::shadow::ShadowRenderElement;
  use crate::render_helpers::snapshot::RenderSnapshot;
  use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -457,7 +466,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  use crate::utils::transaction::Transaction;
  use crate::utils::{
      baba_is_float_offset, round_logical_in_physical, round_logical_in_physical_max1,
-@@ -130,6 +132,16 @@
+@@ -130,6 +132,16 @@ pub struct Tile<W: LayoutElement> {
  
      /// Configurable properties of the layout.
      pub(super) options: Rc<Options>,
@@ -474,7 +483,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  }
  
  niri_render_elements! {
-@@ -145,6 +157,7 @@
+@@ -145,6 +157,7 @@ niri_render_elements! {
          Offscreen = OffscreenRenderElement,
          ExtraDamage = ExtraDamage,
          BackgroundEffect = BackgroundEffectElement,
@@ -482,7 +491,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      }
  }
  
-@@ -228,6 +241,9 @@
+@@ -233,6 +246,9 @@ impl<W: LayoutElement> Tile<W> {
              scale,
              clock,
              options,
@@ -492,7 +501,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          }
      }
  
-@@ -303,6 +319,9 @@
+@@ -311,6 +327,9 @@ impl<W: LayoutElement> Tile<W> {
                      tile_size.w += width * 2.;
                      tile_size.h += width * 2.;
                  }
@@ -502,7 +511,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
                  tile_size.w = tile_size_from.w + (tile_size.w - tile_size_from.w) * val;
                  tile_size.h = tile_size_from.h + (tile_size.h - tile_size_from.h) * val;
-@@ -342,6 +361,9 @@
+@@ -350,6 +369,9 @@ impl<W: LayoutElement> Tile<W> {
                      tile_size.w += width * 2.;
                      tile_size.h += width * 2.;
                  }
@@ -512,7 +521,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
                  let fullscreen_from = if prev_sizing_mode.is_fullscreen() {
                      1.
-@@ -420,12 +442,55 @@
+@@ -428,12 +450,55 @@ impl<W: LayoutElement> Tile<W> {
  
          let window_size = self.window_size();
          let radius = self
@@ -570,7 +579,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      pub fn advance_animations(&mut self) {
          if let Some(open) = &mut self.open_animation {
              if open.is_done() {
-@@ -473,6 +538,7 @@
+@@ -491,6 +556,7 @@ impl<W: LayoutElement> Tile<W> {
      }
  
      pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
@@ -578,7 +587,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          let rules = self.window.rules();
          let animated_tile_size = self.animated_tile_size();
          let expanded_progress = self.expanded_progress();
-@@ -767,8 +833,11 @@
+@@ -809,8 +875,11 @@ impl<W: LayoutElement> Tile<W> {
          //   the tile size matches the window.
          // - During animations, the window remains centered within the tile; this is important for
          //   the to/from fullscreen animation.
@@ -591,7 +600,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          // Round to physical pixels.
          loc = loc
-@@ -793,6 +862,7 @@
+@@ -835,6 +904,7 @@ impl<W: LayoutElement> Tile<W> {
              size.w += width * 2.;
              size.h += width * 2.;
          }
@@ -599,7 +608,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          size
      }
-@@ -812,6 +882,7 @@
+@@ -854,6 +924,7 @@ impl<W: LayoutElement> Tile<W> {
              size.w += width * 2.;
              size.h += width * 2.;
          }
@@ -607,7 +616,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          size
      }
-@@ -901,6 +972,19 @@
+@@ -943,6 +1014,19 @@ impl<W: LayoutElement> Tile<W> {
          let offset = self.bob_offset();
          let point = point - offset;
  
@@ -627,7 +636,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          if self.is_in_input_region(point) {
              let win_pos = self.buf_loc() + offset;
              Some(HitType::Input { win_pos })
-@@ -925,6 +1009,7 @@
+@@ -967,6 +1051,7 @@ impl<W: LayoutElement> Tile<W> {
              size.w = f64::max(1., size.w - width * 2.);
              size.h = f64::max(1., size.h - width * 2.);
          }
@@ -635,7 +644,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          // The size request has to be i32 unfortunately, due to Wayland. We floor here instead of
          // round to avoid situations where proportionally-sized columns don't fit on the screen
-@@ -946,6 +1031,7 @@
+@@ -988,6 +1073,7 @@ impl<W: LayoutElement> Tile<W> {
      }
  
      pub fn tile_height_for_window_height(&self, size: f64) -> f64 {
@@ -643,7 +652,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          if self.border.is_off() {
              size
          } else {
-@@ -962,6 +1048,7 @@
+@@ -1004,6 +1090,7 @@ impl<W: LayoutElement> Tile<W> {
      }
  
      pub fn window_height_for_tile_height(&self, size: f64) -> f64 {
@@ -651,7 +660,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          if self.border.is_off() {
              size
          } else {
-@@ -971,10 +1058,11 @@
+@@ -1013,10 +1100,11 @@ impl<W: LayoutElement> Tile<W> {
  
      pub fn request_maximized(
          &mut self,
@@ -661,10 +670,10 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          transaction: Option<Transaction>,
      ) {
 +        size.h = f64::max(1., size.h - self.title_bar_height_nonfullscreen());
-         self.window.request_size(
-             size.to_i32_round(),
-             SizingMode::Maximized,
-@@ -1005,6 +1093,7 @@
+         let size = size.to_i32_round();
+         let rules = self.window.rules();
+         let size = rules.apply_max_size(size);
+@@ -1049,6 +1137,7 @@ impl<W: LayoutElement> Tile<W> {
              size.w += width * 2.;
              size.h += width * 2.;
          }
@@ -672,7 +681,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          size
      }
-@@ -1023,6 +1112,9 @@
+@@ -1067,6 +1156,9 @@ impl<W: LayoutElement> Tile<W> {
                  size.h += width * 2.;
              }
          }
@@ -682,7 +691,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
          size
      }
-@@ -1086,8 +1178,7 @@
+@@ -1130,8 +1222,7 @@ impl<W: LayoutElement> Tile<W> {
          // that submit a full-sized buffer before acking the fullscreen state (Firefox).
          let clip_to_geometry = fullscreen_progress < 1. && rules.clip_to_geometry == Some(true);
          let radius = self
@@ -692,7 +701,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              .scaled_by(1. - expanded_progress as f32);
  
          // Popups go on top, whether it's resize or not.
-@@ -1254,6 +1345,30 @@
+@@ -1298,6 +1389,30 @@ impl<W: LayoutElement> Tile<W> {
                  });
          }
  
@@ -723,10 +732,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
          if fullscreen_progress > 0. {
              let alpha = fullscreen_progress as f32;
  
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/layout/workspace.rs b/src/layout/workspace.rs
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+index 95492a80..c884904f 100644
 --- a/src/layout/workspace.rs
 +++ b/src/layout/workspace.rs
-@@ -1366,9 +1366,19 @@
+@@ -1385,9 +1385,19 @@ impl<W: LayoutElement> Workspace<W> {
          if self.floating.has_window(window) {
              if maximize {
                  restore_to_floating = true;
@@ -746,7 +756,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              } else {
                  // Floating windows are never maximized, so this is an unmaximize request for an
                  // already unmaximized window.
-@@ -1459,7 +1469,9 @@
+@@ -1478,7 +1488,9 @@ impl<W: LayoutElement> Workspace<W> {
              .map(|(_, pos, _)| pos);
  
          if self.floating.has_window(&id) {
@@ -757,10 +767,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              // FIXME: compute closest pos?
              self.scrolling.add_tile(
                  None,
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/main.rs b/src/main.rs
+diff --git a/src/main.rs b/src/main.rs
+index dc748520..3f3c7f92 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -228,6 +228,10 @@
+@@ -253,6 +253,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
      #[cfg(feature = "dbus")]
      dbus::DBusServers::start(&mut state, cli.session);
  
@@ -771,34 +782,35 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      #[cfg(feature = "dbus")]
      if cli.session {
          state.niri.a11y.start();
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/niri.rs b/src/niri.rs
+diff --git a/src/niri.rs b/src/niri.rs
+index 3042149e..4d81add6 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -171,6 +171,7 @@
+@@ -189,6 +189,7 @@ use crate::ui::hotkey_overlay::HotkeyOverlay;
  use crate::ui::mru::{MruCloseRequest, WindowMruUi, WindowMruUiRenderElement};
  use crate::ui::screen_transition::{self, ScreenTransition};
  use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
 +use crate::ui::title_bar::TitleBarPart;
  use crate::utils::transaction::Transaction;
  use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
- use crate::utils::spawning::{CHILD_DISPLAY, CHILD_ENV};
-@@ -873,6 +874,7 @@
-                 time: get_monotonic_time().as_millis() as u32,
+ use crate::utils::spawning::{self, CHILD_DISPLAY, CHILD_ENV};
+@@ -1101,6 +1102,7 @@ impl State {
+                 time: InputTime::now(),
              },
          );
 +        self.niri.update_title_bar_hover();
          pointer.frame(self);
  
          self.niri.maybe_activate_pointer_constraint();
-@@ -1116,6 +1118,7 @@
-                 time: get_monotonic_time().as_millis() as u32,
+@@ -1359,6 +1361,7 @@ impl State {
+                 time: InputTime::now(),
              },
          );
 +        self.niri.update_title_bar_hover();
  
          self.niri.maybe_activate_pointer_constraint();
  
-@@ -2667,7 +2670,8 @@
+@@ -3234,7 +3237,8 @@ impl Niri {
          let config = self.config.borrow();
          let data = Arc::new(ClientState {
              compositor_state: Default::default(),
@@ -808,7 +820,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              primary_selection_disabled: config.clipboard.disable_primary,
              restricted,
              credentials_unknown,
-@@ -6197,6 +6201,60 @@
+@@ -7836,6 +7840,60 @@ impl Niri {
          }
      }
  
@@ -866,19 +878,22 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +        });
 +    }
 +
-     pub fn handle_focus_follows_mouse(&mut self, new_focus: &PointContents) {
-         let Some(ffm) = self.config.borrow().input.focus_follows_mouse.filter(|f| f.off != Some(true)) else {
-             return;
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/ui/mod.rs b/src/ui/mod.rs
+     pub fn handle_focus_follows_mouse(
+         &mut self,
+         prev_location: Point<f64, Logical>,
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+index c194a247..01302b06 100644
 --- a/src/ui/mod.rs
 +++ b/src/ui/mod.rs
-@@ -4,3 +4,4 @@
+@@ -4,3 +4,4 @@ pub mod hotkey_overlay;
  pub mod mru;
  pub mod screen_transition;
  pub mod screenshot_ui;
 +pub mod title_bar;
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/ui/title_bar.rs b/src/ui/title_bar.rs
---- a/src/ui/title_bar.rs
+diff --git a/src/ui/title_bar.rs b/src/ui/title_bar.rs
+new file mode 100644
+index 00000000..119e6a67
+--- /dev/null
 +++ b/src/ui/title_bar.rs
 @@ -0,0 +1,429 @@
 +//! namiOS's title bars: for a window that floats and doesn't draw its own (it asked for
@@ -1310,18 +1325,19 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +        warn!("error spawning a thread to follow the color scheme: {err:?}");
 +    }
 +}
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/window/mapped.rs b/src/window/mapped.rs
+diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+index baf4fec1..b4f2aac0 100644
 --- a/src/window/mapped.rs
 +++ b/src/window/mapped.rs
-@@ -39,6 +39,7 @@
+@@ -43,6 +43,7 @@ use crate::render_helpers::surface::{
  };
  use crate::render_helpers::xray::XrayPos;
- use crate::render_helpers::{background_effect, BakedBuffer, RenderCtx, RenderTarget};
+ use crate::render_helpers::{background_effect, BakedBuffer, RenderCtx};
 +use crate::ui::title_bar::TitleBarPart;
  use crate::utils::id::IdCounter;
  use crate::utils::transaction::Transaction;
  use crate::utils::{
-@@ -138,6 +139,12 @@
+@@ -144,6 +145,12 @@ pub struct Mapped {
      /// Used for double-resize-click tracking.
      last_interactive_resize_start: Cell<Option<(Duration, ResizeEdge)>>,
  
@@ -1334,7 +1350,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      /// Whether this window is in windowed (fake) fullscreen.
      ///
      /// In this mode, the underlying window is told that it's fullscreen, while keeping it as
-@@ -305,6 +312,8 @@
+@@ -329,6 +336,8 @@ impl Mapped {
              pending_transactions: Vec::new(),
              interactive_resize: None,
              last_interactive_resize_start: Cell::new(None),
@@ -1343,7 +1359,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              is_windowed_fullscreen: false,
              is_pending_windowed_fullscreen: false,
              uncommitted_windowed_fullscreen: Vec::new(),
-@@ -503,6 +512,15 @@
+@@ -528,6 +537,15 @@ impl Mapped {
          &self.last_interactive_resize_start
      }
  
@@ -1358,8 +1374,8 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +
      pub fn render_for_screen_cast<R: NiriRenderer>(
          &self,
-         renderer: &mut R,
-@@ -1362,6 +1380,14 @@
+         ctx: RenderCtx<R>,
+@@ -1500,6 +1518,14 @@ impl LayoutElement for Mapped {
          self.toplevel().parent().as_ref() == Some(parent.toplevel().wl_surface())
      }
  
@@ -1374,23 +1390,23 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      fn refresh(&self) {
          self.window.refresh();
      }
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' a/src/window/mod.rs b/src/window/mod.rs
+diff --git a/src/window/mod.rs b/src/window/mod.rs
+index dfb5850d..6a36fec9 100644
 --- a/src/window/mod.rs
 +++ b/src/window/mod.rs
-@@ -120,6 +120,10 @@
-     /// Override whether to set the Tiled xdg-toplevel state on the window.
-     pub tiled_state: Option<bool>,
+@@ -131,6 +131,9 @@ pub struct ResolvedWindowRules {
  
+     /// Keep sending frame callbacks at this FPS even when this window is invisible.
+     pub offscreen_fps: f64,
 +    /// Whether niri draws a title bar for the window (with `layout { title-bars; }`), whatever
 +    /// decorations it asked for.
 +    pub title_bar: Option<bool>,
-+
+ 
      /// Background effect configuration.
      pub background_effect: BackgroundEffect,
- 
-@@ -302,6 +306,9 @@
-                 if let Some(x) = rule.tiled_state {
-                     resolved.tiled_state = Some(x);
+@@ -328,6 +331,9 @@ impl ResolvedWindowRules {
+                 if let Some(x) = rule.offscreen_fps {
+                     resolved.offscreen_fps = x.0;
                  }
 +                if let Some(x) = rule.title_bar {
 +                    resolved.title_bar = Some(x);

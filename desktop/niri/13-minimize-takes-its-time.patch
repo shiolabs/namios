@@ -1,7 +1,8 @@
 diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
+index 13cfb178..05485a4d 100644
 --- a/niri-config/src/animations.rs
 +++ b/niri-config/src/animations.rs
-@@ -13,6 +13,7 @@
+@@ -18,6 +18,7 @@ pub struct Animations {
      pub workspace_switch: WorkspaceSwitchAnim,
      pub window_open: WindowOpenAnim,
      pub window_close: WindowCloseAnim,
@@ -9,7 +10,7 @@ diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
      pub horizontal_view_movement: HorizontalViewMovementAnim,
      pub window_movement: WindowMovementAnim,
      pub window_resize: WindowResizeAnim,
-@@ -34,6 +35,7 @@
+@@ -39,6 +40,7 @@ impl Default for Animations {
              window_movement: Default::default(),
              window_open: Default::default(),
              window_close: Default::default(),
@@ -17,7 +18,7 @@ diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
              window_resize: Default::default(),
              config_notification_open_close: Default::default(),
              exit_confirmation_open_close: Default::default(),
-@@ -62,6 +64,8 @@
+@@ -67,6 +69,8 @@ pub struct AnimationsPart {
      #[knuffel(child)]
      pub window_close: Option<WindowCloseAnim>,
      #[knuffel(child)]
@@ -26,7 +27,7 @@ diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
      pub horizontal_view_movement: Option<HorizontalViewMovementAnim>,
      #[knuffel(child)]
      pub window_movement: Option<WindowMovementAnim>,
-@@ -98,6 +102,7 @@
+@@ -103,6 +107,7 @@ impl MergeWith<AnimationsPart> for Animations {
              workspace_switch,
              window_open,
              window_close,
@@ -34,7 +35,7 @@ diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
              horizontal_view_movement,
              window_movement,
              window_resize,
-@@ -202,6 +207,24 @@
+@@ -262,6 +267,24 @@ impl Default for WindowCloseAnim {
      }
  }
  
@@ -59,10 +60,14 @@ diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
  #[derive(Debug, Clone, Copy, PartialEq)]
  pub struct HorizontalViewMovementAnim(pub Animation);
  
-@@ -477,6 +500,21 @@
- where
-     S: knuffel::traits::ErrorSpan,
- {
+@@ -560,6 +583,21 @@ where
+     }
+ }
+ 
++impl<S> knuffel::Decode<S> for WindowMinimizeAnim
++where
++    S: knuffel::traits::ErrorSpan,
++{
 +    fn decode_node(
 +        node: &knuffel::ast::SpannedNode<S>,
 +        ctx: &mut knuffel::decode::Context<S>,
@@ -74,17 +79,14 @@ diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
 +    }
 +}
 +
-+impl<S> knuffel::Decode<S> for WindowMinimizeAnim
-+where
-+    S: knuffel::traits::ErrorSpan,
-+{
-     fn decode_node(
-         node: &knuffel::ast::SpannedNode<S>,
-         ctx: &mut knuffel::decode::Context<S>,
+ impl<S> knuffel::Decode<S> for ScreenshotUiOpenAnim
+ where
+     S: knuffel::traits::ErrorSpan,
 diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index fb2fa6a5..c57d116a 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -1555,6 +1555,22 @@
+@@ -2082,6 +2082,22 @@ mod tests {
                      },
                      custom_shader: None,
                  },
@@ -108,9 +110,10 @@ diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
                      Animation {
                          off: false,
 diff --git a/src/layout/closing_window.rs b/src/layout/closing_window.rs
+index b60c6fb4..7be2be3f 100644
 --- a/src/layout/closing_window.rs
 +++ b/src/layout/closing_window.rs
-@@ -161,6 +161,14 @@
+@@ -159,6 +159,14 @@ impl ClosingWindow {
          })
      }
  
@@ -126,9 +129,10 @@ diff --git a/src/layout/closing_window.rs b/src/layout/closing_window.rs
          match &mut self.anim_state {
              AnimationState::Waiting { blocker, anim } => {
 diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index 3c90621f..fe5c9293 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
-@@ -528,8 +528,10 @@
+@@ -543,8 +543,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
          self.tiles[idx].window_mut().set_minimized(true);
          // The animation just started for it, in the effect asked for.
          if self.options.animations.minimize_genie {
@@ -139,7 +143,7 @@ diff --git a/src/layout/floating.rs b/src/layout/floating.rs
              }
          }
          if self.active_window_id.as_ref() == Some(id) {
-@@ -551,8 +553,10 @@
+@@ -566,8 +568,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
          if !self.minimize_window(id) {
              return false;
          }

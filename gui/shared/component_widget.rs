@@ -18,6 +18,7 @@ const DETAIL: f32 = 15.;
 const BUTTON: f32 = 26.;
 const SWITCH: f32 = 26.;
 const CHART: f32 = 44.;
+const SLIDER: f32 = 48.;
 /// A chart's names under it.
 const NAMES: f32 = 16.;
 
@@ -83,6 +84,8 @@ pub(super) enum Part<'a> {
     Titled(&'a Node),
     Buttons(Vec<&'a Node>),
     Progress(&'a Node),
+    /// A tile's only.
+    Slider(&'a Node),
     Chart(&'a Node),
     /// Rows there's no room for.
     More(usize),
@@ -117,7 +120,10 @@ fn inner(size: Size) -> (f32, f32) {
 }
 
 pub(super) fn plan(nodes: &[Node], size: Size) -> Plan<'_> {
-    let (w, h) = inner(size);
+    plan_in(nodes, size, inner(size))
+}
+
+fn plan_in(nodes: &[Node], size: Size, (w, h): (f32, f32)) -> Plan<'_> {
     let mut out = Plan { parts: Vec::new(), left: Vec::new(), cut: Vec::new() };
     add(nodes, w, size, &mut out);
     let tall = |p: &[(Part, f32)]| p.iter().map(|x| x.1).sum::<f32>() + p.windows(2).map(|p| between(&p[0].0, &p[1].0)).sum::<f32>();
@@ -234,8 +240,9 @@ fn add<'a>(nodes: &'a [Node], w: f32, size: Size, out: &mut Plan<'a>) {
                 let tall = if values.is_empty() { LINE } else if lies(labels, *line) { values.len() as f32 * 26. - 4. } else { CHART + if labels.is_empty() { 0. } else { NAMES } };
                 out.parts.push((Part::Chart(n), head + tall));
             }
-            // (Refused as the file is read.)
-            Node::Choice { .. } | Node::TextField { .. } | Node::Slider { .. } | Node::Layout { .. } | Node::Image { .. } | Node::Shape(_) => {}
+            // (A widget's is refused as the file is read.)
+            Node::Slider { .. } => out.parts.push((Part::Slider(n), SLIDER)),
+            Node::Choice { .. } | Node::TextField { .. } | Node::Layout { .. } | Node::Image { .. } | Node::Shape(_) => {}
         }
     }
 }
@@ -257,7 +264,25 @@ pub fn fits(nodes: &[Node], size: Size) -> (Vec<String>, Vec<String>) {
     (p.left, p.cut)
 }
 
+/// The same of room that isn't a widget's.
+pub fn fits_in(nodes: &[Node], room: (f32, f32)) -> (Vec<String>, Vec<String>) {
+    let p = plan_in(nodes, Size::Medium, room);
+    (p.left, p.cut)
+}
+
 impl ComponentView {
+    /// Its elements in the room there is, as high as they are.
+    pub(super) fn compact(&self, room: (f32, f32), cx: &mut Context<Self>) -> Div {
+        let plan = plan_in(&self.nodes, Size::Medium, room);
+        let mut out = div().w_full().flex().flex_col().text_size(px(text::CALLOUT));
+        let mut before: Option<&Part> = None;
+        for (i, (part, tall)) in plan.parts.iter().enumerate() {
+            out = out.child(div().w_full().flex_none().h(px(*tall)).mt(px(before.map_or(0., |b| between(b, part)))).child(self.part(part, i, cx)));
+            before = Some(part);
+        }
+        out
+    }
+
     /// Grey when windows cover the desktop, as namiOS's own.
     fn ink(&self) -> u32 {
         if self.quiet { color::muted() } else { color::fill() }
@@ -307,11 +332,13 @@ impl ComponentView {
 
     fn part(&self, part: &Part, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let meta = |t: String| div().text_size(px(text::META)).line_height(px(LINE)).text_color(rgb(color::muted())).child(t);
-        let title = |t: &str| div().flex_1().min_w_0().child(crate::tip::cut(t.to_string()));
+        // (As the titles of Control Center's own.)
+        let strong = self.place == crate::component_run::Place::Tile;
+        let title = |t: &str| div().flex_1().min_w_0().when(strong, |d| d.font_weight(FontWeight::SEMIBOLD)).child(crate::tip::cut(t.to_string()));
         // A title with its detail under it, and what's at the right.
         let line = |t: &str, detail: &str, right: AnyElement| {
             div().size_full().flex().items_center().gap(px(10.))
-                .child(div().flex_1().min_w_0().flex().flex_col().child(div().line_height(px(18.)).child(crate::tip::cut(t.to_string()))).when(!detail.is_empty(), |d| d.child(meta(detail.to_string()).line_height(px(DETAIL)).truncate())))
+                .child(div().flex_1().min_w_0().flex().flex_col().child(div().line_height(px(18.)).when(strong && !detail.is_empty(), |d| d.font_weight(FontWeight::SEMIBOLD)).child(crate::tip::cut(t.to_string()))).when(!detail.is_empty(), |d| d.child(meta(detail.to_string()).line_height(px(DETAIL)).truncate())))
                 .child(div().flex_none().child(right))
         };
         match part {
@@ -345,6 +372,7 @@ impl ComponentView {
                 .child(div().flex().gap(px(8.)).line_height(px(LINE)).child(title(t)).child(meta(detail.clone()).font_features(crate::look::figures())))
                 .child(crate::motion::bar(&format!("widget-progress-{i}"), Some((value / max) as f32), 6., self.ink()))
                 .into_any_element(),
+            Part::Slider(Node::Slider { id, title, detail, value, min, max, step, unit }) => self.slider(id, title, detail, *value, (*min, *max, *step), unit, cx).into_any_element(),
             Part::Chart(Node::Chart { title, values, labels, line, unit }) => self.small_chart(title, values, labels, *line, unit).into_any_element(),
             _ => div().into_any_element(),
         }

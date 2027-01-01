@@ -94,7 +94,7 @@
   presses a key by its evdev code and lets it go, through the same path as a keyboard's (binds,
   layout, lock screen), for the on-screen keyboard. It's rebuilt only when the patches change.
 
-namiOS's niri is niri 26.04's source (github.com/YaLTeR/niri, tag v26.04) with
+namiOS's niri is niri 26.12's source (github.com/niri-wm/niri, tag v26.12) with
 these patches applied in order (`patch -p1`), built with `niri/project.nami.yaml`'s
 tools (`nami run build` in the patched source). nami's niri package
 (`examples/packages/niri` in shiolabs/nami) points at the release built so.

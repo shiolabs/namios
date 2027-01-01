@@ -1,11 +1,14 @@
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+index 571b9150..92027c17 100644
 --- a/src/layout/workspace.rs
 +++ b/src/layout/workspace.rs
-@@ -1684,7 +1684,20 @@
+@@ -1713,7 +1713,21 @@ impl<W: LayoutElement> Workspace<W> {
          matches!(
              self.floating_is_active,
              FloatingActive::Yes | FloatingActive::NoButRaised
--        ) || !self.render_above_top_layer()
-+        ) || !(self.render_above_top_layer() || self.active_maximized_from_floating())
+-        ) || self.fullscreen_window_above_top_layer().is_none()
++        ) || (self.fullscreen_window_above_top_layer().is_none()
++            && !self.active_maximized_from_floating())
 +    }
 +
 +    /// Whether the focus is on a floating window that was maximized: it fills the screen, so like

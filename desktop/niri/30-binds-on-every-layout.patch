@@ -7,7 +7,7 @@ src/input/layout_keys.rs. A bind whose symbol a key has alone is as it was; a te
 every layout for that. `niri msg binds` says where such a bind is on the active layout (`here`).
 
 diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
-index fd77481..066f2bd 100644
+index 7b129aa0..3c282d4c 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
 @@ -188,6 +188,9 @@ pub struct KeyBinds {
@@ -22,10 +22,10 @@ index fd77481..066f2bd 100644
      /// What it does, as niri says it.
 diff --git a/src/input/layout_keys.rs b/src/input/layout_keys.rs
 new file mode 100644
-index 0000000..bc64700
+index 00000000..55253d88
 --- /dev/null
 +++ b/src/input/layout_keys.rs
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,356 @@
 +//! Binds whose symbol no key has alone on the active layout (namiOS's).
 +//!
 +//! A bind is found by the key's symbol without Shift, and with exactly its modifiers. Many
@@ -211,7 +211,7 @@ index 0000000..bc64700
 +
 +#[cfg(test)]
 +mod tests {
-+    use niri_config::Action;
++    use niri_config::{Action, BoundAction};
 +
 +    use super::*;
 +
@@ -219,8 +219,9 @@ index 0000000..bc64700
 +    fn binds(keys: &str) -> Vec<Bind> {
 +        let one = |key: &str| Bind {
 +            key: key.parse().unwrap(),
-+            action: Action::SpawnSh(key.to_string()),
++            action: BoundAction::Press(Action::SpawnSh(key.to_string())),
 +            repeat: true,
++            pass_through: None,
 +            cooldown: None,
 +            allow_when_locked: false,
 +            allow_inhibiting: true,
@@ -241,7 +242,7 @@ index 0000000..bc64700
 +    }
 +
 +    fn does(bind: &Bind) -> String {
-+        let Action::SpawnSh(key) = &bind.action else { unreachable!() };
++        let Some(Action::SpawnSh(key)) = bind.press_action() else { unreachable!() };
 +        key.clone()
 +    }
 +
@@ -382,23 +383,24 @@ index 0000000..bc64700
 +    }
 +}
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index b298b60..4dbf634 100644
+index 49d333be..318e219b 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -60,6 +60,7 @@ use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
- mod accents;
+@@ -74,6 +74,7 @@ mod accents;
  pub mod backend_ext;
+ pub mod click_grab;
  pub mod held_popup_grab;
 +pub mod layout_keys;
  pub mod move_grab;
  pub mod pick_color_grab;
  pub mod pick_window_grab;
-@@ -551,6 +552,24 @@ impl State {
+@@ -813,6 +814,26 @@ impl State {
                      }
                  }
  
 +                // (namiOS's: a bind whose symbol no key has alone on this layout.)
-+                let (mut raw_here, mut mods_here) = (raw, *mods);
++                let sym_here;
++                let (mut modified_here, mut raw_here, mut mods_here) = (modified, raw, modifiers);
 +                if pressed && (mods.logo || mods.ctrl || mods.alt) {
 +                    let config = this.niri.config.borrow();
 +                    let xkb = keysym.xkb().lock().unwrap();
@@ -407,34 +409,37 @@ index b298b60..4dbf634 100644
 +                        keymap: unsafe { xkb.keymap() },
 +                        layout: xkb.active_layout().0,
 +                    };
-+                    let (binds, held) = (&config.binds.0, modifiers_from_state(*mods));
++                    let (binds, held) = (&config.binds.0, modifiers);
 +                    let found = layout_keys::bind_at(&keyboard, binds, mod_key, key_code, held);
 +                    if let Some(Key { trigger: Trigger::Keysym(sym), modifiers }) = found.map(|b| b.key) {
-+                        raw_here = Some(sym);
-+                        mods_here.shift = modifiers.contains(Modifiers::SHIFT);
++                        sym_here = [sym];
++                        (modified_here, raw_here) = (Some(sym), &sym_here[..]);
++                        mods_here.set(Modifiers::SHIFT, modifiers.contains(Modifiers::SHIFT));
 +                    }
 +                }
 +
                  let res = {
                      // (nami's niri: `focus-workspace-left` and `-right` only where the workspaces
                      // are side by side; one above the other, their keys are the app's: Ctrl+Left
-@@ -573,9 +592,9 @@ impl State {
+@@ -844,10 +865,10 @@ impl State {
+                         bindings,
                          mod_key,
                          key_code,
-                         modified,
+-                        modified,
 -                        raw,
++                        modified_here,
 +                        raw_here,
                          pressed,
--                        *mods,
+-                        modifiers,
 +                        mods_here,
-                         &this.niri.screenshot_ui,
                          this.niri.config.borrow().input.disable_power_key_handling,
                          is_inhibiting_shortcuts,
+                         is_locked,
 diff --git a/src/ipc/server.rs b/src/ipc/server.rs
-index bfaf2d3..7335347 100644
+index f52ed6da..9c7d3c97 100644
 --- a/src/ipc/server.rs
 +++ b/src/ipc/server.rs
-@@ -453,14 +453,28 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
+@@ -458,14 +458,28 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
          Request::Binds => {
              let (tx, rx) = async_channel::bounded(1);
              ctx.event_loop.insert_idle(move |state| {
@@ -463,5 +468,28 @@ index bfaf2d3..7335347 100644
                              .replace(" + ", "+"),
 +                        here,
                          title: bind.hotkey_overlay_title.clone().flatten(),
-                         action: format!("{:?}", bind.action),
-                     })
+                         // (A bind with both: what its press does.)
+                         action: bind
+diff --git a/src/tests/binds.rs b/src/tests/binds.rs
+index e6d309ac..2a121331 100644
+--- a/src/tests/binds.rs
++++ b/src/tests/binds.rs
+@@ -875,6 +875,7 @@ fn layouts() {
+         Super+Shift+question { close-window; }
+     }
+     "#;
++    // (niri without namiOS: no bind, as the Shift that types the question mark isn't in it.)
+     assert_snapshot!(run(c, "+LCTL +AB10 -AB10 +LFSH +AB10 -AB10"),
+     @"
+     +LCTL  37 XK_Control_L
+@@ -888,9 +889,8 @@ fn layouts() {
+         surface key pressed: 42
+         surface modifiers: depressed=5, latched=0, locked=0, group=0
+     +AB10  61 XK_question
+-        surface key pressed: 53
++        niri test-action
+     -AB10  61 XK_question
+-        surface key released: 53
+     ");
+     assert_snapshot!(run(c, "+LWIN +LFSH +AB10 -AB10"),
+     @"

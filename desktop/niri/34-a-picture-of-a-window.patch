@@ -4,9 +4,11 @@ A picture of one window, for previews of it.
 side, and writes it as a PNG. A screenshot goes in the clipboard and shows a notification; this
 doesn't. Components show it with window:<id> as an image (gui/desktop/component_values.rs).
 
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index 78d12382..981e0995 100644
 --- a/niri-config/src/binds.rs
 +++ b/niri-config/src/binds.rs
-@@ -140,6 +140,12 @@
+@@ -282,6 +282,12 @@ pub enum Action {
          Option<String>,
      ),
      #[knuffel(skip)]
@@ -19,8 +21,8 @@ doesn't. Components show it with window:<id> as an image (gui/desktop/component_
      ScreenshotWindowById {
          id: u64,
          write_to_disk: bool,
-@@ -457,6 +463,9 @@
-                 show_pointer,
+@@ -666,6 +672,9 @@ impl From<niri_ipc::Action> for Action {
+                 send_notification,
                  path,
              },
 +            niri_ipc::Action::PictureWindow { id, size, path } => {
@@ -29,9 +31,11 @@ doesn't. Components show it with window:<id> as an image (gui/desktop/component_
              niri_ipc::Action::ToggleKeyboardShortcutsInhibit {} => {
                  Self::ToggleKeyboardShortcutsInhibit
              }
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 3c282d4c..63fcb7d8 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
-@@ -287,6 +287,20 @@
+@@ -307,6 +307,20 @@ pub enum Action {
          #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set))]
          path: Option<String>,
      },
@@ -52,9 +56,11 @@ doesn't. Components show it with window:<id> as an image (gui/desktop/component_
      /// Screenshot a window.
      #[cfg_attr(feature = "clap", clap(about = "Screenshot the focused window"))]
      ScreenshotWindow {
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 318e219b..0b16be22 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -972,6 +972,20 @@
+@@ -1334,6 +1334,20 @@ impl State {
                      });
                  }
              }
@@ -75,9 +81,11 @@ doesn't. Components show it with window:<id> as an image (gui/desktop/component_
              Action::ScreenshotWindowById {
                  id,
                  write_to_disk,
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+index 9c7d3c97..5b97190b 100644
 --- a/src/ipc/server.rs
 +++ b/src/ipc/server.rs
-@@ -511,6 +511,12 @@
+@@ -521,6 +521,12 @@ fn validate_action(action: &Action) -> Result<(), String> {
          }
      }
  
@@ -90,9 +98,11 @@ doesn't. Components show it with window:<id> as an image (gui/desktop/component_
      if let Action::LoadConfigFile { path: Some(path) } = action {
          let p = Path::new(path);
          if !p.is_file() {
+diff --git a/src/niri.rs b/src/niri.rs
+index 57585509..be1c637e 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -5897,6 +5897,76 @@
+@@ -7380,6 +7380,76 @@ impl Niri {
              .context("error saving screenshot")
      }
  

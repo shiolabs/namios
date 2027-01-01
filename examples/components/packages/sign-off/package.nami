@@ -1,0 +1,8 @@
+// The power menu, as a row of round buttons.
+package sign-off {
+	files {
+		~/.local/share/nami/components/sign-off {
+			source ./component
+		}
+	}
+}

@@ -1,0 +1,26 @@
+// A tile of Control Center: on and off in the tile, and the brightness behind a press on its name.
+// `on` and `level` are its own state. For a lamp of yours, set them with a function in ./functions
+// that calls it: `change { lamp.set-on value }`.
+component "Desk Lamp" {
+	about "A lamp's switch and brightness in Control Center."
+	places {
+		control-center-tile
+	}
+	state {
+		on true
+		level 60
+	}
+	control-center-tile {
+		icon "lightbulb"
+		switch "Desk Lamp" on
+	}
+	view {
+		switch "Lamp" on
+		slider "Brightness" level {
+			min 0
+			max 100
+			step 5
+			unit "%"
+		}
+	}
+}

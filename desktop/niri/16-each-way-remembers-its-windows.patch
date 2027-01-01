@@ -1,6 +1,8 @@
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index b18ed35b..965cf3c7 100644
 --- a/niri-config/src/binds.rs
 +++ b/niri-config/src/binds.rs
-@@ -391,6 +391,9 @@
+@@ -579,6 +579,9 @@ pub enum Action {
      UnsetWindowUrgent(u64),
      #[knuffel(skip)]
      LoadConfigFile(#[knuffel(argument)] Option<String>),
@@ -10,20 +12,22 @@
      #[knuffel(skip)]
      MruAdvance {
          direction: MruDirection,
-@@ -732,6 +735,7 @@
-             niri_ipc::Action::SetWindowUrgent { id } => Self::SetWindowUrgent(id),
+@@ -1004,6 +1007,7 @@ impl From<niri_ipc::Action> for Action {
              niri_ipc::Action::UnsetWindowUrgent { id } => Self::UnsetWindowUrgent(id),
              niri_ipc::Action::LoadConfigFile { path } => Self::LoadConfigFile(path),
+             niri_ipc::Action::ForceSendFrameCallbacks {} => Self::ForceSendFrameCallbacks,
 +            niri_ipc::Action::WindowsMode { from, to } => Self::WindowsMode(from, to),
          }
      }
  }
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index cd6800f1..fc0ece69 100644
 --- a/niri-ipc/src/lib.rs
 +++ b/niri-ipc/src/lib.rs
-@@ -1013,6 +1013,24 @@
-         #[cfg_attr(feature = "clap", arg(long))]
-         path: Option<String>,
-     },
+@@ -1309,6 +1309,24 @@ pub enum Action {
+     /// Can be useful to get currently-invisible windows to redraw,
+     /// e.g. after changing between light and dark style.
+     ForceSendFrameCallbacks {},
 +    /// namiOS: windows go another way (scrolling, tiling or floating).
 +    ///
 +    /// How each window is now is remembered for the way they went, and they're put back as they
@@ -45,9 +49,11 @@
  }
  
  /// Change in window or column size.
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 5f183baa..06518aaf 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -2507,6 +2507,10 @@
+@@ -3051,6 +3051,10 @@ impl State {
                      watcher.load_config(path);
                  }
              }
@@ -58,9 +64,11 @@
              Action::MruConfirm => {
                  self.confirm_mru();
              }
+diff --git a/src/layout/dwindle.rs b/src/layout/dwindle.rs
+index 080ccde9..bacafa40 100644
 --- a/src/layout/dwindle.rs
 +++ b/src/layout/dwindle.rs
-@@ -20,12 +20,12 @@
+@@ -20,12 +20,12 @@ pub enum Side {
      Down,
  }
  
@@ -75,7 +83,7 @@
  enum Node<Id> {
      Leaf {
          id: Id,
-@@ -37,7 +37,7 @@
+@@ -37,7 +37,7 @@ enum Node<Id> {
      Split(Box<Split<Id>>),
  }
  
@@ -84,7 +92,7 @@
  struct Split<Id> {
      /// Top and bottom, rather than side by side.
      vertical: bool,
-@@ -345,6 +345,22 @@
+@@ -345,6 +345,22 @@ impl<Id: Clone + PartialEq> Dwindle<Id> {
          }
      }
  
@@ -107,9 +115,11 @@
      /// Whether the window keeps a place here without showing.
      pub fn has_hole(&self, want: &Id) -> bool {
          fn find<Id: PartialEq>(node: &Node<Id>, want: &Id) -> bool {
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index fe5c9293..b951af39 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
-@@ -99,6 +99,21 @@
+@@ -100,6 +100,21 @@ niri_render_elements! {
      }
  }
  
@@ -131,7 +141,7 @@
  /// Spread out in the overview: the gap around and between the windows.
  const SPREAD_GAP: f64 = 32.;
  
-@@ -1881,6 +1896,132 @@
+@@ -1900,6 +1915,132 @@ impl<W: LayoutElement> FloatingSpace<W> {
          }
      }
  
@@ -264,9 +274,11 @@
      /// Whether namiOS's Tiling is on here.
      pub fn is_dwindle(&self) -> bool {
          self.dwindle.is_some()
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 2cf8ddcc..e487c7d3 100644
 --- a/src/layout/mod.rs
 +++ b/src/layout/mod.rs
-@@ -54,7 +54,7 @@
+@@ -54,7 +54,7 @@ use workspace::{WorkspaceAddWindowTarget, WorkspaceId};
  
  pub use self::monitor::MonitorRenderElement;
  use self::monitor::{Monitor, WorkspaceSwitch};
@@ -275,7 +287,7 @@
  use crate::animation::{Animation, Clock};
  use crate::input::swipe_tracker::SwipeTracker;
  use crate::layout::scrolling::ScrollDirection;
-@@ -385,6 +385,12 @@
+@@ -391,6 +391,12 @@ pub struct Layout<W: LayoutElement> {
      overview_progress: Option<OverviewProgress>,
      /// Configurable properties of the layout.
      options: Rc<Options>,
@@ -288,7 +300,7 @@
  }
  
  #[derive(Debug)]
-@@ -725,6 +731,8 @@
+@@ -749,6 +755,8 @@ impl<W: LayoutElement> Layout<W> {
              overview_open: false,
              overview_progress: None,
              options: Rc::new(options),
@@ -297,7 +309,7 @@
          }
      }
  
-@@ -750,6 +758,8 @@
+@@ -774,6 +782,8 @@ impl<W: LayoutElement> Layout<W> {
              overview_open: false,
              overview_progress: None,
              options: opts,
@@ -306,7 +318,7 @@
          }
      }
  
-@@ -3056,6 +3066,76 @@
+@@ -3217,6 +3227,76 @@ impl<W: LayoutElement> Layout<W> {
          self.options = options;
      }
  
@@ -383,6 +395,8 @@
      pub fn toggle_width(&mut self, forwards: bool) {
          let Some(workspace) = self.active_workspace_mut() else {
              return;
+diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
+index 6d91f066..75c0666c 100644
 --- a/src/layout/scrolling.rs
 +++ b/src/layout/scrolling.rs
 @@ -1,5 +1,6 @@
@@ -392,7 +406,7 @@
  use std::rc::Rc;
  use std::time::Duration;
  
-@@ -231,6 +232,33 @@
+@@ -257,6 +258,33 @@ struct TileData {
      interactively_resizing_by_left_edge: bool,
  }
  
@@ -426,7 +440,7 @@
  /// Width of a column.
  #[derive(Debug, Clone, Copy, PartialEq)]
  pub enum ColumnWidth {
-@@ -3740,6 +3768,161 @@
+@@ -3830,6 +3858,161 @@ impl<W: LayoutElement> ScrollingSpace<W> {
          self.active_column_idx
      }
  
@@ -588,9 +602,11 @@
      #[cfg(test)]
      pub(super) fn view_offset(&self) -> &ViewOffset {
          &self.view_offset
+diff --git a/src/layout/tests.rs b/src/layout/tests.rs
+index 1b543fe4..4b36232a 100644
 --- a/src/layout/tests.rs
 +++ b/src/layout/tests.rs
-@@ -16,6 +16,7 @@
+@@ -18,6 +18,7 @@ use super::*;
  mod animations;
  mod dwindle;
  mod floating_mac;
@@ -598,7 +614,7 @@
  mod fullscreen;
  
  impl<W: LayoutElement> Default for Layout<W> {
-@@ -657,6 +658,13 @@
+@@ -697,6 +698,13 @@ enum Op {
          size: Option<Size<i32, Logical>>,
      },
      Communicate(#[proptest(strategy = "1..=5usize")] usize),
@@ -612,7 +628,7 @@
      Refresh {
          is_active: bool,
      },
-@@ -1633,6 +1641,14 @@
+@@ -1733,6 +1741,14 @@ impl Op {
              Op::ToggleOverview => {
                  layout.toggle_overview();
              }
@@ -627,7 +643,10 @@
              Op::UpdateConfig { layout_config } => {
                  let options = Options {
                      layout: niri_config::Layout::from_part(&layout_config),
---- a/src/layout/tests/remember.rs
+diff --git a/src/layout/tests/remember.rs b/src/layout/tests/remember.rs
+new file mode 100644
+index 00000000..89a578db
+--- /dev/null
 +++ b/src/layout/tests/remember.rs
 @@ -0,0 +1,352 @@
 +//! namiOS: each way windows go (scrolling, tiling, floating) remembers how each window was in it,
@@ -705,7 +724,7 @@
 +            change: SizeChange::SetProportion(33.),
 +        },
 +        Op::FocusWindow(3),
-+        Op::MoveColumnToFirst,
++        Op::MoveColumnToFirst { focus: true },
 +        Op::Communicate(1),
 +        Op::Communicate(2),
 +        Op::Communicate(3),
@@ -787,7 +806,7 @@
 +        &mut layout,
 +        [
 +            Op::FocusWindow(2),
-+            Op::MoveColumnToFirst,
++            Op::MoveColumnToFirst { focus: true },
 +            Op::SetWindowWidth {
 +                id: Some(1),
 +                change: SizeChange::SetProportion(80.),
@@ -822,7 +841,7 @@
 +            add(4),
 +            // 1 swapped to the right, its line moved.
 +            Op::FocusWindow(1),
-+            Op::MoveColumnRight,
++            Op::MoveColumnRight { focus: true },
 +            Op::SetWindowWidth {
 +                id: Some(3),
 +                change: SizeChange::AdjustFixed(-100),
@@ -891,8 +910,8 @@
 +        Op::FocusWorkspaceUp,
 +        Op::ConsumeOrExpelWindowLeft { id: None },
 +        Op::ConsumeOrExpelWindowRight { id: None },
-+        Op::MoveColumnLeft,
-+        Op::MoveColumnRight,
++        Op::MoveColumnLeft { focus: true },
++        Op::MoveColumnRight { focus: true },
 +        Op::FocusColumnLeft,
 +        Op::FocusColumnRight,
 +        Op::FocusWindowUp,
@@ -982,9 +1001,11 @@
 +    ]);
 +    check_ops_on_layout(&mut layout, [Op::WindowsMode { from: 1, to: 0 }]);
 +}
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+index e9110625..aa1fc78a 100644
 --- a/src/layout/workspace.rs
 +++ b/src/layout/workspace.rs
-@@ -17,15 +17,16 @@
+@@ -17,15 +17,16 @@ use smithay::utils::{Logical, Point, Rectangle, Serial, Size, Transform};
  use smithay::wayland::compositor::with_states;
  use smithay::wayland::shell::xdg::SurfaceCachedState;
  
@@ -1003,8 +1024,8 @@
 +    RemovedTile, SizeFrac, SizingMode,
  };
  use crate::animation::Clock;
- use crate::niri_render_elements;
-@@ -166,6 +167,30 @@
+ use crate::layout::RenderLayer;
+@@ -167,6 +168,30 @@ pub enum ResolvedSize {
  }
  
  /// Whether the floating space is active.
@@ -1035,11 +1056,10 @@
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  enum FloatingActive {
      /// The scrolling space is active.
-@@ -2277,6 +2302,82 @@
-             self.floating_is_active = FloatingActive::Yes;
+@@ -2309,6 +2334,82 @@ impl<W: LayoutElement> Workspace<W> {
          }
      }
-+
+ 
 +    /// How the windows here are, to put back as they were (namiOS, desktop/niri/16).
 +    pub fn remember(&self) -> Arrangement<W::Id> {
 +        Arrangement {
@@ -1115,12 +1135,15 @@
 +            self.floating_is_active = FloatingActive::Yes;
 +        }
 +    }
- 
++
      /// Whether windows tile here (namiOS's Tiling).
      pub fn is_dwindle(&self) -> bool {
+         self.floating.is_dwindle()
+diff --git a/src/niri.rs b/src/niri.rs
+index 15237efb..b2f8103b 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -1787,6 +1787,10 @@
+@@ -2142,6 +2142,10 @@ impl State {
          // global suddenly appearing? Either way, right now it's live-reloaded in a sense that new
          // clients will use the new xdg-decoration setting.
  

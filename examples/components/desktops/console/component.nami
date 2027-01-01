@@ -1,0 +1,261 @@
+from std import {
+	list
+	time
+}
+from desktop import {
+	dock
+	media
+	memory
+	processor
+	sound
+	workspaces
+}
+from ui import {
+	input
+	layout
+	shape
+}
+
+part label words {
+	shape.text words {
+		size 11
+		color muted
+		font mono
+	}
+}
+
+part key name symbol press {
+	shape.box {
+		width 52
+		height 52
+		radius 10
+		align center
+		justify center
+		fill panel
+		border line
+		press-fill soft
+		about name
+		shape.icon symbol {
+			size 18
+		}
+		click {
+			press
+		}
+	}
+}
+
+part screen-line name amount past {
+	shape.box {
+		width 176
+		gap 8
+		about "{name} {amount} %"
+		shape.box {
+			direction row
+			justify between
+			shape.text name {
+				size 11
+				font mono
+				color "#ffffffa6"
+			}
+			shape.text "{amount}" {
+				size 11
+				font mono
+				color white
+			}
+		}
+		shape.line past {
+			width 176
+			height 44
+			least 0
+			most 100
+			thickness 2
+			color "#ff7a1a"
+		}
+	}
+}
+
+component "Console" {
+	about "A control surface at the bottom: the time, the volume as a knob, the load, the apps as keys and the player."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		clock time.now
+		day time.day clock
+		spaces workspaces.all
+		all dock.apps
+		apps list.first all 10
+		song media.now
+		level sound.level
+		load processor.now
+		past processor.history
+		used memory.now
+		was memory.history
+	}
+	screen {
+		at bottom
+		layer top
+		reserve true
+		stretch true
+		replaces bar
+		shape.box {
+			direction row
+			height 208
+			padding 28
+			align center
+			justify center
+			gap 40
+			fill soft
+			border line
+			shape.box {
+				width 168
+				gap 12
+				label day
+				shape.text "{clock}" {
+					size 44
+					weight medium
+				}
+				shape.box {
+					direction row
+					gap 8
+					for w in spaces {
+						shape.box {
+							width 36
+							height 28
+							radius 6
+							align center
+							justify center
+							fill panel
+							border line
+							about "Workspace {w.number}"
+							if w.shown {
+								fill accent
+								shape.text "{w.number}" {
+									size 12
+									font mono
+									color on-accent
+								}
+							}
+							else {
+								shape.text "{w.number}" {
+									size 12
+									font mono
+								}
+							}
+							click {
+								workspaces.show w.id
+							}
+						}
+					}
+				}
+			}
+			if level {
+				layout.layers {
+					shape.ring level {
+						size 144
+						thickness 5
+						from -135
+						to 135
+						color accent
+						ground line
+						about "Volume {level} %"
+					}
+					shape.box {
+						width 108
+						height 108
+						radius 54
+						align center
+						justify center
+						gap 2
+						fill panel
+						border line
+						shadow soft
+						about "Volume"
+						input.drag {
+							sound.set input.up
+						}
+						shape.text "{level}" {
+							size 30
+							weight medium
+						}
+						label "volume"
+					}
+				}
+			}
+			shape.box {
+				height 144
+				padding 20
+				gap 24
+				direction row
+				radius 10
+				align center
+				fill "#1c1d1f"
+				screen-line "processor" load past
+				screen-line "memory" used was
+			}
+			shape.box {
+				width 312
+				direction row
+				wrap true
+				gap 13
+				for app in apps {
+					shape.box {
+						width 52
+						height 52
+						radius 10
+						align center
+						justify center
+						fill panel
+						border line
+						press-fill soft
+						about app.name
+						shape.image app.icon {
+							size 34
+						}
+						click {
+							dock.open app.id
+						}
+					}
+				}
+			}
+			shape.box {
+				width 184
+				gap 14
+				if song {
+					shape.box {
+						gap 2
+						shape.text song.title {
+							size 15
+							weight medium
+							max-width 184
+						}
+						if song.artist {
+							shape.text song.artist {
+								size 12
+								color muted
+								max-width 184
+							}
+						}
+					}
+				}
+				else {
+					label "no media"
+				}
+				shape.box {
+					direction row
+					gap 14
+					key "Previous" "previous" {
+						media.previous
+					}
+					key "Play or pause" "play" {
+						media.toggle
+					}
+					key "Next" "next" {
+						media.next
+					}
+				}
+			}
+		}
+	}
+}

@@ -76,10 +76,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: niri 26.04, patched
+      - name: niri 26.12, patched
         run: |
-          curl -fsSL -o niri.tar.gz https://github.com/YaLTeR/niri/archive/refs/tags/v26.04.tar.gz
-          echo "134c602d8e0d53413a52d6cd58f9ce7e79a07d03288ee0a51ba1abd5db1b1ad9  niri.tar.gz" | sha256sum -c --quiet
+          curl -fsSL -o niri.tar.gz https://github.com/niri-wm/niri/archive/refs/tags/v26.12.tar.gz
+          echo "5f569b775f50b1962c910d24009886977ee53cfd71b484a9cf43fe7ae59e1faf  niri.tar.gz" | sha256sum -c --quiet
           mkdir niri && tar xzf niri.tar.gz -C niri --strip-components=1
           for p in desktop/niri/*.patch; do echo "$p"; patch -s -d niri -p1 < "$p"; done
 

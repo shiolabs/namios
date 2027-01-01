@@ -1,6 +1,8 @@
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index 2893036c..c943a229 100644
 --- a/src/layout/floating.rs
 +++ b/src/layout/floating.rs
-@@ -246,6 +246,12 @@
+@@ -247,6 +247,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
          scale: f64,
          options: Rc<Options>,
      ) {
@@ -13,7 +15,7 @@
          for (tile, data) in zip(&mut self.tiles, &mut self.data) {
              tile.update_config(view_size, scale, options.clone());
              data.update(tile);
-@@ -257,6 +263,14 @@
+@@ -258,6 +264,14 @@ impl<W: LayoutElement> FloatingSpace<W> {
          self.scale = scale;
          self.options = options;
  
@@ -28,7 +30,7 @@
          self.dwindle_relayout(true, true, None);
      }
  
-@@ -530,6 +544,13 @@
+@@ -545,6 +559,13 @@ impl<W: LayoutElement> FloatingSpace<W> {
              }
              pos
          });
@@ -42,7 +44,7 @@
  
          let data = Data::new(self.working_area, &tile, pos);
          self.data.insert(idx, data);
-@@ -1257,9 +1278,44 @@
+@@ -1267,9 +1288,44 @@ impl<W: LayoutElement> FloatingSpace<W> {
              data.set_logical_pos(data.logical_pos + offset);
          }
  
@@ -87,7 +89,7 @@
      pub fn render<R: NiriRenderer>(
          &self,
          mut ctx: RenderCtx<R>,
-@@ -2121,6 +2177,23 @@
+@@ -2140,6 +2196,23 @@ impl<W: LayoutElement> FloatingSpace<W> {
      }
  }
  

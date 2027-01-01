@@ -1,0 +1,8 @@
+// The Wi-Fi panel, with a ring of strength for each network.
+package airwaves {
+	files {
+		~/.local/share/nami/components/airwaves {
+			source ./component
+		}
+	}
+}

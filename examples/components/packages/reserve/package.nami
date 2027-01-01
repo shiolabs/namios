@@ -1,0 +1,8 @@
+// The battery panel, as a large ring with the power modes under it.
+package reserve {
+	files {
+		~/.local/share/nami/components/reserve {
+			source ./component
+		}
+	}
+}

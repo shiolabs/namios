@@ -1,0 +1,57 @@
+from ui import {
+	motion
+	shape
+}
+from desktop import session
+
+component "Sign-off" {
+	about "The power menu, as a grid of round buttons."
+	places {
+		screen
+	}
+	data {
+		choices session.choices
+	}
+	screen {
+		at center
+		replaces power
+		shape.box {
+			width 648
+			direction row
+			wrap true
+			padding 24
+			gap 16
+			radius 36
+			fill surface
+			shadow deep
+			motion.enter scale
+			for c in choices {
+				shape.box {
+					width 188
+					align center
+					gap 8
+					about c.name
+					shape.box {
+						width 64
+						height 64
+						radius 32
+						align center
+						justify center
+						fill soft
+						shape.icon c.symbol {
+							size 24
+						}
+					}
+					shape.text c.name {
+						size 12
+						color muted
+						max-width 184
+					}
+					click {
+						session.choose c.id
+					}
+				}
+			}
+		}
+	}
+}

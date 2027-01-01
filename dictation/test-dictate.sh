@@ -29,7 +29,15 @@ put wl-copy <<'X'
 cat > "$T/copied"
 X
 put nami-desktop < /dev/null
-put nami-desktop < /dev/null
+# The keyboard: the file held is the shortcut held down, and the file esc is Esc pressed.
+put niri <<'X'
+[ -z "${NO_NIRI:-}" ] || { echo "error: unrecognized subcommand" >&2; exit 2; }
+echo $$ >> "$T/niris"
+case $2 in
+  bound-keys-released) while [ -e "$T/held" ]; do sleep .02; done ;;
+  take-key) [ "$3" = Escape ] || exit 1; while [ ! -e "$T/esc" ]; do sleep .02; done; rm "$T/esc" ;;
+esac
+X
 PATH="$d/bin:$PATH"
 is() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAILED: $1: '$3', not '$2'"; bad=1; fi; }
 field() { cat "$d/field" 2>/dev/null; rm -f "$d/field"; }
@@ -50,5 +58,14 @@ MISSING=1 ANSWER=download dictate 2> /dev/null; sleep .5; is "Download in the no
 dictate & p=$!; until_state listening; sleep .2; kill -9 $p; pkill -9 -P $p; kill -9 "$(cat "$d/run/nami-dictation/record")"; sleep .3; is "killed: its state isn't believed" off "$(dictate state)"
 dictate & p=$!; until_state listening; sleep .2; dictate; wait $p; is "and the next one works" "the words" "$(field)"
 dictate stop; is "stop when it's off" 0 $?
+left() { sleep .3; for p in $(cat "$d/niris"); do kill -0 "$p" 2> /dev/null && echo "$p"; done; rm -f "$d/niris"; }
+is "no key is waited for after it ended" "" "$(left)"
+touch "$d/held"; dictate & p=$!; until_state listening; sleep .8; is "held: it listens" listening "$(dictate state)"; rm "$d/held"; wait $p; is "let go: it types" "the words" "$(field)"
+touch "$d/held"; dictate & p=$!; until_state listening; sleep .1; rm "$d/held"; sleep .8; is "a tap: it goes on listening" listening "$(dictate state)"; dictate; wait $p; is "until the next" "the words" "$(field)"
+dictate & p=$!; until_state listening; sleep .2; touch "$d/esc"; wait $p; is "Esc while listening: ends well" 0 $?; is "and types nothing" "" "$(field)"; is "and is off" off "$(dictate state)"
+SLOW=3 dictate & p=$!; until_state listening; sleep .2; dictate; sleep .3; touch "$d/esc"; wait $p; is "Esc while transcribing" "" "$(field)"
+touch "$d/held"; dictate & p=$!; until_state listening; sleep .6; touch "$d/esc"; wait $p; rm "$d/held"; is "Esc while held" "" "$(field)"
+NO_NIRI=1 dictate & p=$!; until_state listening; sleep .8; is "another niri: it listens" listening "$(dictate state)"; dictate; wait $p; is "and types" "the words" "$(field)"
+touch "$d/held"; dictate & p=$!; until_state listening; sleep .6; kill -9 $p; pkill -9 -P $p -f record; is "killed: Esc is given back" "" "$(left)"; rm -f "$d/held"; kill -9 "$(cat "$d/run/nami-dictation/record")" 2> /dev/null
 dictate nonsense 2> /dev/null; is "a wrong argument" 2 $?
 exit $bad

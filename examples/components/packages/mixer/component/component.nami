@@ -1,0 +1,153 @@
+from std import {
+	logic
+	math
+}
+from ui import {
+	input
+	motion
+	shape
+}
+from desktop import {
+	settings
+	sound
+}
+
+component "Mixer" {
+	about "The sound panel, as one wide bar and the devices under it."
+	places {
+		screen
+	}
+	data {
+		volume sound.level
+		muted sound.muted
+		next logic.not muted
+		outputs sound.outputs
+		long math.multiply volume 2.96
+	}
+	screen {
+		at top-right
+		x -8
+		y 8
+		replaces sound
+		shape.box {
+			width 320
+			padding 12
+			gap 12
+			radius 28
+			fill surface
+			shadow deep
+			motion.enter down
+			if volume {
+				shape.box {
+					width 296
+					height 64
+					radius 16
+					clip true
+					fill soft
+					about "Volume, {volume} percent"
+					shape.box {
+						width long
+						height 64
+						radius 16
+						fill accent
+						motion.change quick
+						if muted {
+							opacity 0.35
+						}
+					}
+					input.drag {
+						sound.set input.across
+					}
+				}
+				shape.box {
+					direction row
+					align center
+					justify between
+					padding 4
+					shape.text "{volume} %" {
+						size 28
+						weight semibold
+					}
+					shape.box {
+						width 40
+						height 40
+						radius 20
+						align center
+						justify center
+						fill soft
+						about "Mute"
+						if muted {
+							fill accent
+							shape.icon "volume-muted" {
+								size 18
+								color on-accent
+							}
+						}
+						else {
+							shape.icon "volume-2" {
+								size 18
+							}
+						}
+						click {
+							sound.mute next
+						}
+					}
+				}
+			}
+			shape.box {
+				gap 4
+				for d in outputs {
+					shape.box {
+						direction row
+						align center
+						gap 12
+						padding 8
+						radius 16
+						about d.name
+						press-fill soft
+						shape.box {
+							width 32
+							height 32
+							radius 16
+							align center
+							justify center
+							fill soft
+							if d.selected {
+								fill accent
+							}
+							motion.change quick
+							shape.icon d.symbol {
+								size 16
+								if d.selected {
+									color on-accent
+								}
+							}
+						}
+						shape.text d.name {
+							size 14
+							max-width 220
+						}
+						click {
+							sound.choose d.id
+						}
+					}
+					empty "No Output Devices"
+				}
+			}
+			shape.box {
+				padding 8
+				radius 16
+				align center
+				about "Sound Settings"
+				press-fill soft
+				shape.text "Sound Settings" {
+					size 14
+					color muted
+				}
+				click {
+					settings.show "sound"
+				}
+			}
+		}
+	}
+}

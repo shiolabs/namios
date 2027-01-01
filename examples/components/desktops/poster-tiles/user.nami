@@ -1,0 +1,15 @@
+user ada {
+	namios {
+		appearance {
+			look "light"
+			design "poster"
+			wallpaper "/run/current-system/sw/etc/backgrounds/poster-light.svg"
+		}
+		dock {
+			on false
+		}
+		components {
+			poster-tiles
+		}
+	}
+}

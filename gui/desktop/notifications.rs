@@ -166,6 +166,12 @@ fn icon_named(name: &str) -> Option<Picture> {
     crate::apps::tray_icon(name, "").map(Picture::File)
 }
 
+/// The screenshot niri tells of: its file is the image-path hint since niri 26.12, the icon before.
+fn shot_of(icon: &str, hints: &HashMap<String, OwnedValue>) -> Option<String> {
+    let hint = hints.get("image-path").and_then(|v| <&str>::try_from(v).ok());
+    hint.into_iter().chain([icon]).find_map(|f| f.strip_prefix("file://")).map(crate::capture::unescape)
+}
+
 #[zbus::interface(name = "org.freedesktop.Notifications")]
 impl Server {
     fn get_capabilities(&self) -> Vec<&str> {
@@ -180,10 +186,11 @@ impl Server {
             return id;
         }
         // niri's screenshot already shows a corner preview: list only, silently.
-        if app_name == "niri" && app_icon.strip_prefix("file://").is_some_and(|p| crate::api::quiet_shot(Some(&crate::capture::unescape(p)))) {
+        let shot = if app_name == "niri" { shot_of(app_icon, &hints) } else { None };
+        if shot.as_deref().is_some_and(|p| crate::api::quiet_shot(Some(p))) {
             return id;
         }
-        let in_list_only = (app_name == "niri" && crate::capture::shown_instead(app_icon, &wanted)) || hints.get("x-nami-list-only").and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
+        let in_list_only = shot.is_some_and(|p| crate::capture::shown_instead(&p, &wanted)) || hints.get("x-nami-list-only").and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
         let text = |key: &str| hints.get(key).and_then(|v| <&str>::try_from(v).ok()).map(str::to_string);
         let picture = hints.get("image-data").or_else(|| hints.get("image_data")).and_then(picture_of_hint)
             .or_else(|| text("image-path").or_else(|| text("image_path")).and_then(|p| icon_named(&p)))
@@ -1135,7 +1142,7 @@ pub fn toggle_list_from(x: Option<f32>, arrive: bool, cx: &mut App) {
     let outside = crate::surface::catch_outside(display.as_ref(), cx);
     let options = crate::surface::over_screen("notification-list", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        crate::surface::follow_theme(window, cx);
+        crate::surface::opened_over_screen(window, cx);
         cx.new(|cx: &mut Context<List>| {
             cx.observe(&notes, |_, _, cx| cx.notify()).detach();
             let focus = cx.focus_handle();
@@ -1372,6 +1379,16 @@ mod tests {
         assert_eq!(super::plain("if a < b and c > d"), "if a < b and c > d");
         assert_eq!(super::plain("<a href=\"x\">link</a> &amp; more<br/>"), "link & more");
         assert_eq!(super::plain("x <3"), "x <3");
+    }
+
+    #[test]
+    fn a_screenshots_file_is_read_as_either_niri_says_it() {
+        let hint = |v: &str| HashMap::from([("image-path".to_string(), OwnedValue::try_from(zbus::zvariant::Value::from(v)).unwrap())]);
+        assert_eq!(shot_of("niri", &hint("file:///tmp/a%20b.png")).as_deref(), Some("/tmp/a b.png"));
+        assert_eq!(shot_of("file:///tmp/s.png", &HashMap::new()).as_deref(), Some("/tmp/s.png"));
+        // Only in the clipboard: no file.
+        assert_eq!(shot_of("niri", &HashMap::new()), None);
+        assert_eq!(shot_of("", &hint("camera-photo")), None);
     }
 
     #[test]

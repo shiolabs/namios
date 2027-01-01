@@ -1,0 +1,58 @@
+from std import {
+	logic
+	math
+	time
+}
+
+component "Water" {
+	about "Glasses of water today, counted in Control Center."
+	places {
+		control-center-tile
+		widget
+	}
+	every "5m"
+	state {
+		count 0
+		counted ""
+	}
+	data {
+		clock time.now
+		day time.day clock
+		// It starts from 0 on another day.
+		same logic.equal counted day
+		glasses logic.choose same count 0
+		more math.add glasses 1
+	}
+	control-center-tile {
+		size medium
+		progress "Water" glasses {
+			max 8
+			detail "{glasses} of 8 glasses"
+		}
+		button "Add a Glass" {
+			main true
+			click {
+				set count more
+				set counted day
+			}
+		}
+		button "Reset" {
+			click {
+				set count 0
+			}
+		}
+	}
+	widget {
+		size small
+		text "Water"
+		text "{glasses} of 8" {
+			headline true
+		}
+		button "Add a Glass" {
+			click {
+				set count more
+				set counted day
+			}
+		}
+	}
+}

@@ -103,7 +103,7 @@ pub fn said<T>(what: &str, opened: gpui::Result<T>) -> gpui::Result<T> {
 /// Exclusive keyboard; the caller closes it on Escape or an outside click.
 pub fn over_screen(namespace: &str, display: &dyn PlatformDisplay) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(display.bounds())),
+        window_bounds: Some(WindowBounds::Windowed(beside_keyboard(display))),
         titlebar: None,
         focus: true,
         show: true,
@@ -122,13 +122,63 @@ pub fn over_screen(namespace: &str, display: &dyn PlatformDisplay) -> WindowOpti
     }
 }
 
-/// Also over the bar and dock, so modal dimming leaves no edge undimmed.
+/// Also over the bar and dock, so modal dimming leaves no edge undimmed. Not over the on-screen
+/// keyboard, which types into it: then it takes the room the keyboard leaves.
 pub fn over_all(namespace: &str, display: &dyn PlatformDisplay) -> WindowOptions {
     let mut options = over_screen(namespace, display);
     if let WindowKind::LayerShell(shell) = &mut options.kind {
-        shell.exclusive_zone = Some(gpui::px(-1.));
+        shell.exclusive_zone = (!crate::keyboard::shown()).then_some(gpui::px(-1.));
     }
     options
+}
+
+/// The screen, without the on-screen keyboard's part of it.
+fn beside_keyboard(display: &dyn PlatformDisplay) -> gpui::Bounds<gpui::Pixels> {
+    let mut all = display.bounds();
+    if crate::keyboard::shown() {
+        all.size.height -= crate::keyboard::high(all.size.width);
+    }
+    all
+}
+
+/// The windows of `over_screen`, each with whether it's over the bar too, for the on-screen
+/// keyboard to take its room from.
+#[derive(Default)]
+struct OverScreen(Vec<(gpui::AnyWindowHandle, bool)>);
+impl gpui::Global for OverScreen {}
+
+/// In a window of `over_all`, as it opens: it follows the theme, and stays clear of the on-screen
+/// keyboard, which can come and go while it's open.
+pub fn opened_over_all(window: &mut Window, cx: &mut App) {
+    follow_theme(window, cx);
+    cx.default_global::<OverScreen>().0.push((window.window_handle(), true));
+}
+
+/// The same in a window of `over_screen`.
+pub fn opened_over_screen(window: &mut Window, cx: &mut App) {
+    follow_theme(window, cx);
+    cx.default_global::<OverScreen>().0.push((window.window_handle(), false));
+}
+
+/// The on-screen keyboard came or went.
+pub fn keyboard_changed(cx: &mut App) {
+    cx.defer(|cx| {
+        let shown = crate::keyboard::shown();
+        let mut windows = std::mem::take(&mut cx.default_global::<OverScreen>().0);
+        windows.retain(|(w, over_bar)| {
+            let told = w.update(cx, |_, window, cx| {
+                if *over_bar {
+                    window.set_exclusive_zone(gpui::px(if shown { 0. } else { -1. }));
+                }
+                // (Their size is ours to say.)
+                if let Some(display) = window.display(cx) {
+                    window.resize(beside_keyboard(display.as_ref()).size);
+                }
+            });
+            told.is_ok()
+        });
+        cx.default_global::<OverScreen>().0.append(&mut windows);
+    });
 }
 
 pub const DIM: u32 = 0x00000047;

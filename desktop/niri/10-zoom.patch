@@ -1,7 +1,8 @@
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-config/src/binds.rs b/niri-config/src/binds.rs
---- a/niri-config/src/binds.rs	2026-11-07 11:52:49.127123917 +0100
-+++ b/niri-config/src/binds.rs	2026-11-07 11:59:10.907084406 +0100
-@@ -371,6 +371,9 @@
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index 956cb5e0..635c7089 100644
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -559,6 +559,9 @@ pub enum Action {
      ToggleOverview,
      OpenOverview,
      CloseOverview,
@@ -11,7 +12,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      #[knuffel(skip)]
      ToggleWindowUrgent(u64),
      #[knuffel(skip)]
-@@ -710,6 +713,9 @@
+@@ -981,6 +984,9 @@ impl From<niri_ipc::Action> for Action {
              niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
              niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
              niri_ipc::Action::CloseOverview {} => Self::CloseOverview,
@@ -21,10 +22,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              niri_ipc::Action::ToggleWindowUrgent { id } => Self::ToggleWindowUrgent(id),
              niri_ipc::Action::SetWindowUrgent { id } => Self::SetWindowUrgent(id),
              niri_ipc::Action::UnsetWindowUrgent { id } => Self::UnsetWindowUrgent(id),
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
---- a/niri-ipc/src/lib.rs	2026-11-07 11:52:49.144935426 +0100
-+++ b/niri-ipc/src/lib.rs	2026-11-07 11:59:10.906903521 +0100
-@@ -939,6 +939,12 @@
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index 9674a3ed..b3d9e99f 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -1230,6 +1230,12 @@ pub enum Action {
      OpenOverview {},
      /// Close the Overview.
      CloseOverview {},
@@ -37,18 +39,19 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      /// Toggle urgent status of a window.
      ToggleWindowUrgent {
          /// Id of the window to toggle urgent.
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/input/mod.rs b/src/input/mod.rs
---- a/src/input/mod.rs	2026-11-07 11:52:49.145409663 +0100
-+++ b/src/input/mod.rs	2026-11-07 11:59:16.206670256 +0100
-@@ -50,6 +50,7 @@
- use crate::layout::scrolling::ScrollDirection;
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 47ccb1f4..1d989d56 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -61,6 +61,7 @@ use crate::layout::scrolling::ScrollDirection;
  use crate::layout::{ActivateWindow, HitType, LayoutElement as _};
- use crate::niri::{CastTarget, PointerVisibility, State};
+ use crate::niri::{CastTarget, Niri, PointerVisibility, State};
+ use crate::protocols::xx_hotkey::XxHotkeyManagerState;
 +use crate::render_helpers::zoom;
  use crate::ui::mru::{WindowMru, WindowMruUi};
  use crate::ui::screenshot_ui::ScreenshotUi;
  use crate::ui::title_bar::TitleBarPart;
-@@ -2288,6 +2289,12 @@
+@@ -2812,6 +2813,12 @@ impl State {
                      self.niri.queue_redraw_all();
                  }
              }
@@ -61,10 +64,10 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
              Action::ToggleWindowUrgent(id) => {
                  let window = self
                      .niri
-@@ -4772,6 +4779,10 @@
-             | Action::PowerOnMonitors
+@@ -5892,6 +5899,10 @@ fn allowed_when_locked(action: &Action) -> bool {
              | Action::SwitchLayout(_)
              | Action::ToggleKeyboardShortcutsInhibit
+             | Action::ToggleTouchpad
 +            // (Zoom is for reading the screen, the lock screen's too.)
 +            | Action::ZoomToggle
 +            | Action::ZoomIn
@@ -72,21 +75,22 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      )
  }
  
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/niri.rs b/src/niri.rs
---- a/src/niri.rs	2026-11-07 11:52:49.140212685 +0100
-+++ b/src/niri.rs	2026-11-07 11:59:10.905550107 +0100
-@@ -159,6 +159,7 @@
+diff --git a/src/niri.rs b/src/niri.rs
+index 4d81add6..bc88bb01 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -177,6 +177,7 @@ use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderEleme
  use crate::render_helpers::surface::push_elements_from_surface_tree;
  use crate::render_helpers::texture::TextureBuffer;
  use crate::render_helpers::xray::{Xray, XrayPos};
 +use crate::render_helpers::zoom::{self, ZoomRenderElement};
  use crate::render_helpers::{
-     encompassing_geo, render_to_dmabuf, render_to_encompassing_texture, render_to_shm,
-     render_to_texture, render_to_vec, shaders, RenderCtx, RenderTarget,
-@@ -370,6 +371,10 @@
-     /// resolution mice.
+     encompassing_geo, render_to_encompassing_texture, render_to_shm, render_to_texture,
+     render_to_vec, shaders, CaptureBuffer, RenderCtx, RenderTarget,
+@@ -444,6 +445,10 @@ pub struct Niri {
      pub notified_activity_this_iteration: bool,
      pub pointer_inside_hot_corner: bool,
+     pub pointer_constraint_position_hint: Option<Point<f64, Logical>>,
 +    /// The screen zoomed in around the pointer: how much (1: not zoomed), and how much it was
 +    /// zoomed in last, for `zoom-toggle`.
 +    pub zoom: f64,
@@ -94,16 +98,16 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      pub tablet_cursor_location: Option<Point<f64, Logical>>,
      pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
      pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
-@@ -2607,6 +2612,8 @@
-             pointer_inactivity_timer_got_reset: false,
+@@ -3165,6 +3170,8 @@ impl Niri {
              notified_activity_this_iteration: false,
              pointer_inside_hot_corner: false,
+             pointer_constraint_position_hint: None,
 +            zoom: 1.,
 +            zoom_kept: zoom::FIRST,
              tablet_cursor_location: None,
              gesture_swipe_3f_cumulative: None,
              overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
-@@ -4213,11 +4220,51 @@
+@@ -4931,11 +4938,51 @@ impl Niri {
          let state = self.output_state.get(output).unwrap();
          ctx.xray = Some(&state.xray);
  
@@ -156,7 +160,7 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
      fn render_inner<R: NiriRenderer>(
          &self,
          mut ctx: RenderCtx<R>,
-@@ -6609,5 +6656,7 @@
+@@ -8289,5 +8336,7 @@ niri_render_elements! {
          Texture = PrimaryGpuTextureRenderElement,
          // Used for the CPU-rendered panels.
          RelocatedMemoryBuffer = RelocateRenderElement<MemoryRenderBufferRenderElement<R>>,
@@ -164,10 +168,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
 +        Zoomed = ZoomRenderElement<OutputRenderElements<R>>,
      }
  }
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/render_helpers/mod.rs b/src/render_helpers/mod.rs
---- a/src/render_helpers/mod.rs	2026-04-25 13:19:21.000000000 +0200
-+++ b/src/render_helpers/mod.rs	2026-11-07 11:59:00.251853959 +0100
-@@ -50,6 +50,7 @@
+diff --git a/src/render_helpers/mod.rs b/src/render_helpers/mod.rs
+index 4caf50e2..fd2f3b5d 100644
+--- a/src/render_helpers/mod.rs
++++ b/src/render_helpers/mod.rs
+@@ -50,6 +50,7 @@ pub mod solid_color;
  pub mod surface;
  pub mod texture;
  pub mod xray;
@@ -175,9 +180,11 @@ diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--e
  
  /// A rendering context.
  ///
-diff -ruN '--exclude=project.nami' '--exclude=target' '--exclude=nami.lock' '--exclude=*.pending-snap' '--exclude=*.orig' '--exclude=*.rej' '--exclude=.git' a/src/render_helpers/zoom.rs b/src/render_helpers/zoom.rs
---- a/src/render_helpers/zoom.rs	1970-01-01 01:00:00.000000000 +0100
-+++ b/src/render_helpers/zoom.rs	2026-11-07 12:01:02.112777892 +0100
+diff --git a/src/render_helpers/zoom.rs b/src/render_helpers/zoom.rs
+new file mode 100644
+index 00000000..7ee0b294
+--- /dev/null
++++ b/src/render_helpers/zoom.rs
 @@ -0,0 +1,122 @@
 +//! The screen zoomed in (Super+Alt+8): everything larger around the pointer, the point under it
 +//! where it is, so what's drawn under the pointer is what's really there and input needs nothing.

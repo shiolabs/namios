@@ -67,23 +67,47 @@ const BEFORE: &str = "~/.local/share/nami/plugins/";
 
 const USAGE: &str = "nami component new <name>       A package with a component: package.nami and component/component.nami.
   --widget                   For the desktop, in place of the bar
-  --design                   A package with a design instead: design.nami (yours, if you have one by this name)
+  --style                    A package with a style instead: style.nami (yours, if you have one by this name)
 nami component check [folder]   Read it, run it everywhere it shows, use every control, say what's wrong
 nami component preview [folder] Show it as text, or as a picture
   --screenshot <file.png>    Draw it into a picture
   --light, --dark, --both    How it's drawn (light if not said). Both: file-light.png and file-dark.png
-  --place <bar|dock|screen|widget|settings>  The bar with its panel, the widget, or the page in Settings (if not
+  --place <bar|control-center-tile|dock|screen|widget|settings>  The bar with its panel, the widget, or the page in Settings (if not
                              said, the widget, else the bar, else Settings)
-  --design <name|file.nami>  Drawn with this design
+  --style <name|file.nami>   Drawn in this style
   --theme <file.nami>        With this theme's colors. Without a component.nami, a sample is drawn
   --event \"<title>=<value>\"  Use a control first. Again for another. A button or row: --event \"<title>\"
   --state <file.json>        Start with this state; without it, with test/state.json's
   --live                     Ask hosts for real where test/fetch.json has no answer
   --json                     Its places and access, as JSON in place of the view's text
-nami component functions        The functions and data it can import
+nami component functions [name]  What it can import, with types: all, or a library's, a module's or one (desktop, windows, list.sort)
+  --json                     As JSON
 The folder is the package's or the component's. A preview touches nothing of the computer's, and runs no
 program of the component's. In the component's test folder: fetch.json has what hosts answer, run.json what
 functions print, and now the time it is (UTC). For check, bin has a script for each command, home is ~.";
+
+/// `nami component functions windows`.
+fn functions(args: &[String]) -> Result<(), String> {
+    use crate::lang::component::reference;
+    let asked: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    let found = if asked.is_empty() { reference::all() } else { asked.iter().flat_map(|a| reference::named(a)).collect() };
+    if found.is_empty() {
+        return Err(format!("There's no library, module or function named {}. nami component functions lists them all.", asked.iter().map(|a| a.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?);
+        return Ok(());
+    }
+    let mut last = "";
+    for e in &found {
+        if last != e.module {
+            println!("{}from {} import {}\n", if last.is_empty() { "" } else { "\n" }, e.from, e.module);
+            last = e.module;
+        }
+        println!("{}", reference::text(e));
+    }
+    Ok(())
+}
 
 pub fn command(args: &[String]) -> bool {
     if !args.first().is_some_and(|a| ["component", "plugin"].contains(&a.as_str())) {
@@ -93,18 +117,7 @@ pub fn command(args: &[String]) -> bool {
     let done = match asked {
         Some("new") => new(&args[2..]),
         Some("check") => check(&args[2..]),
-        Some("functions") => {
-            for (n, from) in ["std", "net", "desktop"].into_iter().enumerate() {
-                let its = crate::lang::component::program::modules(from);
-                println!("{}With from {from} import {}:", if n == 0 { "" } else { "\n" }, if from == "desktop" { "answer, clipboard, link or notifications".into() } else { its.join(", ") });
-                crate::lang::component::program::STD.iter().filter(|f| f.name.split_once('.').is_some_and(|m| its.contains(&m.0))).for_each(|f| println!("{}", f.says));
-            }
-            println!("\nIn a view, with from ui import image, layout or shape:");
-            crate::lang::component::program::PLACED.iter().for_each(|l| println!("{}", l.1));
-            println!("\nWith from desktop import, for all but a page in Settings:");
-            crate::lang::component::program::DESKTOP.iter().for_each(|f| println!("{}", f.says));
-            Ok(())
-        }
+        Some("functions") => functions(&args[2..]),
         // For namiOS itself: a sample tree (testdata/components), with no component behind it.
         Some("draw") => draw_sample(&args[2..]),
         Some("preview") => preview(&args[2..]),
@@ -128,21 +141,22 @@ fn repo_top(here: &Path) -> Option<&Path> {
 
 fn new(args: &[String]) -> Result<(), String> {
     let widget = args.iter().any(|a| a == "--widget");
-    let design = args.iter().any(|a| a == "--design");
-    let args: Vec<&String> = args.iter().filter(|a| !["--widget", "--design"].contains(&a.as_str())).collect();
+    // (`--design` until 0.56.)
+    let design = args.iter().any(|a| a == "--style" || a == "--design");
+    let args: Vec<&String> = args.iter().filter(|a| !["--widget", "--style", "--design"].contains(&a.as_str())).collect();
     let [name] = args[..] else { return Err("nami component new takes a name: nami component new \"Next departures\"".into()) };
     let here = std::env::current_dir().map_err(|e| e.to_string())?;
     let made = if design { new_design(&here, name, [&crate::designs::own_folder(), &crate::themes::own_folder()])? } else { new_in(&here, name, widget)? };
     let shown = made.strip_prefix(&here).unwrap_or(&made).display().to_string();
     if design {
-        println!("Made {shown}/package.nami and {shown}/design.nami. Next: nami desktop use {shown}");
+        println!("Made {shown}/package.nami and {shown}/style.nami. Next: nami desktop use {shown}");
         return Ok(());
     }
     println!("Made {shown}/package.nami and {shown}/component/component.nami. Next: nami component check {shown}");
     Ok(())
 }
 
-const NEW_DESIGN: &str = "design \"NAME\" {\n\tsurface glass      // glass, clear or solid\n\tline fine          // none, fine or strong\n\tshadow soft        // none, soft, deep or hard\n\tcorners 1          // 0 is square, 2 the roundest\n\tbuttons soft       // soft, tonal, outlined or plain\n\tswitches compact   // compact, wide, outlined or square\n\tsliders knob       // knob, thick, bar or thin\n}\n";
+const NEW_DESIGN: &str = "style \"NAME\" {\n\tsurface glass      // glass, clear or solid\n\tline fine          // none, fine or strong\n\tshadow soft        // none, soft, deep or hard\n\tcorners 1          // 0 is square, 2 the roundest\n\tbuttons soft       // soft, tonal, outlined or plain\n\tswitches compact   // compact, wide, outlined or square\n\tsliders knob       // knob, thick, bar or thin\n}\n";
 
 /// A package with a design: the person's own by that name, with its colors, or a first one. `own`:
 /// where their designs and themes are.
@@ -150,13 +164,14 @@ fn new_design(here: &Path, name: &str, own: [&Path; 2]) -> Result<PathBuf, Strin
     let (id, dir) = new_folder(here, name)?;
     let mine = own.map(|f| std::fs::read_to_string(f.join(format!("{id}.nami"))).ok());
     let mut files = String::new();
-    for (kind, text) in ["design", "theme"].into_iter().zip(mine) {
-        let Some(text) = text.or_else(|| (kind == "design").then(|| NEW_DESIGN.replace("NAME", name))) else { continue };
+    for (kind, text) in ["style", "theme"].into_iter().zip(mine) {
+        let Some(text) = text.or_else(|| (kind == "style").then(|| NEW_DESIGN.replace("NAME", name))) else { continue };
+        let text = if text.starts_with("design ") { text.replacen("design", "style", 1) } else { text };
         let to = dir.join(format!("{kind}.nami"));
         std::fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
         files += &format!("\t\t~/.local/share/nami/{kind}s/{id}.nami {{\n\t\t\tsource ./{kind}.nami\n\t\t}}\n");
     }
-    std::fs::write(dir.join("package.nami"), format!("// One sentence on the design.\npackage {id} {{\n\tfiles {{\n{files}\t}}\n}}\n")).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("package.nami"), format!("// One sentence on the style.\npackage {id} {{\n\tfiles {{\n{files}\t}}\n}}\n")).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
@@ -505,8 +520,9 @@ fn check(args: &[String]) -> Result<(), String> {
     let (component, package) = read(Path::new(args.first().map_or(".", String::as_str)))?;
     let program = component.program.clone().unwrap_or_default();
     let (mut wrong, mut notes) = (Vec::<String>::new(), program.notes.clone());
+    let others = ["clipboard", "emoji"].contains(&program.program.screen_at.panel.as_str());
     let add = |list: &mut Vec<String>, what: String| if !list.contains(&what) { list.push(what) };
-    let places = [(program.bar, Place::Bar), (program.panel(), Place::Panel), (program.dock, Place::Dock), (program.screen, Place::Screen), (program.island, Place::Island), (program.launcher, Place::Launcher), (program.widget.is_some(), Place::Widget), (program.settings, Place::Settings)].into_iter().filter(|p| p.0).map(|p| p.1);
+    let places = [(program.bar, Place::Bar), (program.panel(), Place::Panel), (program.dock, Place::Dock), (program.screen, Place::Screen), (program.island, Place::Island), (program.launcher, Place::Launcher), (program.widget.is_some(), Place::Widget), (program.tile.is_some(), Place::Tile), (program.settings, Place::Settings)].into_iter().filter(|p| p.0).map(|p| p.1);
     let (mut used, mut drawn_as) = (0, Design::default());
     for place in places {
         let data = Scratch::new(None)?;
@@ -517,8 +533,8 @@ fn check(args: &[String]) -> Result<(), String> {
                 continue;
             }
         };
-        // (Results in Search are what's looked for, not the component's own words.)
-        for (at, t) in component_tree::texts(&run.nodes).into_iter().filter(|_| place != Place::Launcher) {
+        // (Results in Search, what was copied and the emoji aren't the component's own words.)
+        for (at, t) in component_tree::texts(&run.nodes).into_iter().filter(|_| place != Place::Launcher && !others) {
             if let Some(why) = wording(at, &t) {
                 add(&mut wrong, why);
             }
@@ -537,6 +553,16 @@ fn check(args: &[String]) -> Result<(), String> {
             left.into_iter().for_each(|why| add(&mut wrong, format!("the {} widget: {why}. Show less, such as the first ones with list.first{}", size.word(), if size == Size::Large { "." } else { ", or take a larger size." })));
             if let [one, ..] = cut.as_slice() {
                 add(&mut notes, format!("the {} widget cuts {} titles short, such as {one:?}", size.word(), cut.len()));
+            }
+        }
+        if place == Place::Tile {
+            for size in crate::control_tiles::Size::ALL {
+                let (left, _) = component_view::tile::fits(&run.nodes, size);
+                left.into_iter().for_each(|why| add(&mut wrong, format!("the {} tile in Control Center: {why}. Show less, and put the rest in view.", size.word())));
+            }
+            let icon = &program.program.tile_icon;
+            if !icon.is_empty() && !component_tree::ICONS.contains(&icon.as_str()) {
+                add(&mut wrong, format!("control-center-tile: no icon is named {icon:?}"));
             }
         }
         for n in &run.nodes {
@@ -603,7 +629,7 @@ fn check(args: &[String]) -> Result<(), String> {
     drawn_as.said().iter().for_each(|n| println!("design: {n}"));
     if wrong.is_empty() {
         let controls = match used { 0 => String::new(), 1 => ", and its control works".into(), n => format!(", and its {n} controls work") };
-        let drawn = program.panel() || program.dock || program.screen || program.settings || program.widget.is_some();
+        let drawn = program.panel() || program.dock || program.screen || program.settings || program.widget.is_some() || program.tile.is_some();
         println!("{} runs where it shows{controls}.{}", component.name, if drawn { " Next, look at it: nami component preview --screenshot out.png" } else { "" });
         return Ok(());
     }
@@ -717,11 +743,11 @@ fn preview(args: &[String]) -> Result<(), String> {
             "--light" => looks = vec![false],
             "--dark" => looks = vec![true],
             "--both" => looks = vec![false, true],
-            "--design" => {
+            "--style" | "--design" => {
                 let name = value()?;
                 if name.ends_with(".nami") {
                     let text = std::fs::read_to_string(&name).map_err(|e| format!("{name}: {e}"))?;
-                    let one = crate::designs::from_text("draft", &text).ok_or_else(|| format!("{name} isn't a design: see nami check"))?;
+                    let one = crate::designs::from_text("draft", &text).ok_or_else(|| format!("{name} isn't a style: see nami check"))?;
                     crate::designs::draft(Some(one.clone()));
                     crate::designs::set(Some(one));
                     crate::themes::apply(None, None, None);
@@ -730,7 +756,7 @@ fn preview(args: &[String]) -> Result<(), String> {
                 }
                 let all = crate::designs::all();
                 let one = all.iter().find(|d| d.id == name).cloned();
-                crate::designs::set(Some(one.ok_or_else(|| format!("there's no design {name}: {}", all.iter().map(|d| d.id.as_str()).collect::<Vec<_>>().join(", ")))?));
+                crate::designs::set(Some(one.ok_or_else(|| format!("there's no style {name}: {}", all.iter().map(|d| d.id.as_str()).collect::<Vec<_>>().join(", ")))?));
                 crate::themes::apply(None, None, Some(&name));
             }
             "--theme" => {
@@ -750,7 +776,8 @@ fn preview(args: &[String]) -> Result<(), String> {
                 "dock" => Place::Dock,
                 "screen" => Place::Screen,
                 "widget" => Place::Widget,
-                other => return Err(format!("--place {other}: it's bar, dock, screen, widget or settings")),
+                "control-center-tile" => Place::Tile,
+                other => return Err(format!("--place {other}: it's bar, control-center-tile, dock, screen, widget or settings")),
             }),
             other if other.starts_with('-') => return Err(format!("no option {other}\n{USAGE}")),
             other => dir = other.to_string(),
@@ -764,8 +791,8 @@ fn preview(args: &[String]) -> Result<(), String> {
     }
     let (component, _) = read(Path::new(&dir))?;
     let program = component.program.clone().unwrap_or_default();
-    let place = place.unwrap_or(if program.widget.is_some() { Place::Widget } else if program.dock { Place::Dock } else if program.screen { Place::Screen } else if program.panel() { Place::Panel } else { Place::Settings });
-    if place == Place::Panel && !program.panel() || place == Place::Dock && !program.dock || place == Place::Screen && !program.screen || place == Place::Settings && !program.settings || place == Place::Widget && program.widget.is_none() {
+    let place = place.unwrap_or(if program.widget.is_some() { Place::Widget } else if program.dock { Place::Dock } else if program.screen { Place::Screen } else if program.panel() { Place::Panel } else if program.tile.is_some() { Place::Tile } else { Place::Settings });
+    if place == Place::Tile && program.tile.is_none() || place == Place::Panel && !program.panel() || place == Place::Dock && !program.dock || place == Place::Screen && !program.screen || place == Place::Settings && !program.settings || place == Place::Widget && program.widget.is_none() {
         return Err("component.nami: places doesn't have that place".into());
     }
     // One that opens at the pointer is pictured open: its test folder says so.
@@ -815,7 +842,7 @@ fn preview(args: &[String]) -> Result<(), String> {
 /// What the store says of it. `access.said` is what the person is asked to allow, a line each.
 fn described(component: &Component, pictures: Value) -> Value {
     let p = component.program.clone().unwrap_or_default();
-    let places: Vec<&str> = [(p.bar, "bar"), (p.control_center, "control-center"), (p.dock, "dock"), (p.screen, "screen"), (p.island, "island"), (p.launcher, "launcher"), (p.widget.is_some(), "widget"), (p.settings, "settings")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
+    let places: Vec<&str> = [(p.bar, "bar"), (p.control_center, "control-center"), (p.tile.is_some(), "control-center-tile"), (p.dock, "dock"), (p.screen, "screen"), (p.island, "island"), (p.launcher, "launcher"), (p.widget.is_some(), "widget"), (p.settings, "settings")].into_iter().filter(|p| p.0).map(|p| p.1).collect();
     serde_json::json!({
         "id": component.id, "name": component.name, "about": component.about, "places": places, "size": p.widget.map(Size::word), "every": p.program.every,
         "access": {
@@ -902,6 +929,13 @@ mod picture {
                 let size = self.view.read(cx).component.program.as_ref().and_then(|p| p.widget).unwrap_or(Size::Medium);
                 let fill = crate::look::frosted(color::panel(), crate::look::Pane::Widget);
                 return base.bg(rgb(if self.dark { 0x2b303b } else { 0xd5d8de })).child(div().relative().child(measured).p(px(ROUND)).child(crate::widget_faces::frame(size, fill).child(self.view.clone())));
+            }
+            if self.place == Place::Tile {
+                // On Control Center's ground.
+                let v = self.view.read(cx);
+                let (size, edge) = (v.size, v.to_the_edge());
+                let tile = component_view::tile::framed(size, edge).w(px(component_view::tile::wide(size))).child(self.view.clone());
+                return base.bg(rgb(color::controls_ground())).child(div().relative().child(measured).flex().justify_center().p(px(ROUND)).child(tile));
             }
             if [Place::Dock, Place::Screen].contains(&self.place) {
                 let program = self.view.read(cx).component.program.clone().unwrap_or_default().program;
@@ -1061,18 +1095,18 @@ mod tests {
 
     #[test]
     fn a_design_is_a_package_with_the_persons_own_and_its_colors() {
-        let dir = scratch("design");
-        let own = [dir.0.join("designs"), dir.0.join("themes")];
+        let dir = scratch("style");
+        let own = [dir.0.join("styles"), dir.0.join("themes")];
         own.iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
-        std::fs::write(own[0].join("warm-paper.nami"), "design \"Warm paper\" {\n\tsurface solid\n}\n").unwrap();
+        std::fs::write(own[0].join("warm-paper.nami"), "style \"Warm paper\" {\n\tsurface solid\n}\n").unwrap();
         std::fs::write(own[1].join("warm-paper.nami"), "colors").unwrap();
         let made = new_design(&dir.0, "Warm paper", [&own[0], &own[1]]).unwrap();
         let text = |f: &str| std::fs::read_to_string(made.join(f)).unwrap();
-        assert!(text("design.nami").contains("surface solid") && text("theme.nami") == "colors");
-        assert!(text("package.nami").contains("designs/warm-paper.nami") && text("package.nami").contains("themes/warm-paper.nami"));
+        assert!(text("style.nami").contains("surface solid") && text("theme.nami") == "colors");
+        assert!(text("package.nami").contains("styles/warm-paper.nami") && text("package.nami").contains("themes/warm-paper.nami"));
         // Without one: a first one that reads.
         let made = new_design(&dir.0, "Night", [&own[0], &own[1]]).unwrap();
-        assert!(crate::designs::from_text("night", &std::fs::read_to_string(made.join("design.nami")).unwrap()).is_some());
+        assert!(crate::designs::from_text("night", &std::fs::read_to_string(made.join("style.nami")).unwrap()).is_some());
         assert!(!made.join("theme.nami").exists());
     }
 

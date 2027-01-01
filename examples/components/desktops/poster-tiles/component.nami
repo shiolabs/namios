@@ -1,0 +1,237 @@
+from std import {
+	list
+	time
+}
+from desktop import {
+	appearance
+	dock
+	media
+	processor
+}
+from ui import shape
+
+part app-tile app {
+	shape.box {
+		width 136
+		height 136
+		padding 4
+		radius 24
+		fill "#1a1712"
+		about app.name
+		grow 1.05
+		shape.box {
+			width 128
+			height 128
+			radius 20
+			fill panel
+			align center
+			justify center
+			gap 10
+			shape.image app.icon {
+				size 60
+			}
+			shape.text app.name {
+				size 14
+				weight semibold
+				max-width 116
+			}
+		}
+		click {
+			dock.open app.id
+		}
+	}
+}
+
+part look-tile name symbol press {
+	shape.box {
+		width 136
+		height 136
+		padding 4
+		radius 24
+		fill "#1a1712"
+		about name
+		grow 1.05
+		shape.box {
+			width 128
+			height 128
+			radius 20
+			fill "#ffd95a"
+			align center
+			justify center
+			gap 10
+			shape.icon symbol {
+				size 44
+				color "#1a1712"
+			}
+		}
+		click {
+			press
+		}
+	}
+}
+
+component "Poster Tiles" {
+	about "The time, the apps, what plays and what is in use, as tiles on the desktop."
+	places {
+		screen
+	}
+	every "30s"
+	data {
+		clock time.now
+		day time.day clock
+		all dock.apps
+		apps list.first all 9
+		song media.now
+		dark appearance.dark
+		load processor.now
+		past processor.history
+	}
+	screen {
+		at center
+		replaces bar
+		shape.box {
+			direction row
+			gap 12
+			shape.box {
+				gap 12
+				shape.box {
+					width 284
+					height 284
+					padding 4
+					radius 24
+					fill "#1a1712"
+					shape.box {
+						width 276
+						height 276
+						radius 20
+						fill panel
+						padding 24
+						justify between
+						shape.text day {
+							size 32
+							weight bold
+						}
+						shape.text "{clock}" {
+							size 92
+							weight bold
+						}
+					}
+				}
+				shape.box {
+					width 284
+					height 136
+					padding 4
+					radius 24
+					fill "#1a1712"
+					about "Play or pause"
+					shape.box {
+						width 276
+						height 128
+						radius 20
+						fill "#2f7d4f"
+						padding 16
+						gap 16
+						direction row
+						align center
+						if song {
+							if song.art {
+								shape.image song.art {
+									size 96
+									radius 10
+								}
+							}
+							shape.box {
+								gap 4
+								shape.text song.title {
+									size 22
+									weight bold
+									color white
+									max-width 136
+								}
+								if song.artist {
+									shape.text song.artist {
+										size 14
+										color white
+										max-width 136
+									}
+								}
+							}
+						}
+						else {
+							shape.icon "music" {
+								size 28
+								color white
+							}
+							shape.text "Nothing playing" {
+								size 18
+								weight bold
+								color white
+							}
+						}
+					}
+					click {
+						media.toggle
+					}
+				}
+			}
+			shape.box {
+				width 432
+				direction row
+				wrap true
+				gap 12
+				for app in apps {
+					app-tile app
+				}
+			}
+			shape.box {
+				gap 12
+				shape.box {
+					width 136
+					height 284
+					padding 4
+					radius 24
+					fill "#1a1712"
+					about "Processor {load} %"
+					shape.box {
+						width 128
+						height 276
+						radius 20
+						fill "#e2572b"
+						padding 16
+						justify between
+						shape.box {
+							gap 6
+							shape.icon "cpu" {
+								size 24
+								color white
+							}
+							shape.text "{load} %" {
+								size 32
+								weight bold
+								color white
+							}
+						}
+						shape.line past {
+							width 96
+							height 130
+							least 0
+							most 100
+							thickness 4
+							color white
+						}
+					}
+				}
+				if dark {
+					look-tile "Light look" "sun" {
+						appearance.set-dark false
+					}
+				}
+				else {
+					look-tile "Dark look" "moon" {
+						appearance.set-dark true
+					}
+				}
+			}
+		}
+	}
+}

@@ -330,25 +330,36 @@ fn as_text(now: &Value) -> Option<String> {
     now.as_str().map(str::to_string).or_else(|| now.as_i64().map(|n| n.to_string())).or_else(|| now.as_f64().map(|n| n.to_string()))
 }
 
-/// Each module appears only where it applies to this computer.
+/// Control Center as it's arranged, in miniature, and the button that edits it in place.
 fn control_center(g: &Shell, cx: &mut Context<Shell>) -> Div {
-    use crate::control_modules::{can_move, moved, read, turned, written};
-    let list = read(at(&g.user, &["namios", "controls", "order"]), at(&g.user, &["namios", "controls", "off"]));
-    let n = list.len();
-    // Selection and order are one value.
-    let keep = |list: Vec<(crate::control_modules::Module, bool)>| {
-        move |this: &mut Shell, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Shell>| {
-            let (order, off) = written(&list);
-            setup::set_now(this, json!(["namios", "controls"]), json!({ "order": order, "off": off }), cx);
-        }
-    };
-    let rows = list.iter().enumerate().map(|(i, &(module, on))| {
-        let word = module.word();
-        let up = can_move(&list, i, true).then(|| pill(ElementId::Name(format!("controls-up-{word}").into()), "Move Up", false).aria_label(format!("Move {} up", module.name())).stop(cx).on_click(cx.listener(keep(moved(&list, i, true)))));
-        let toggle = said_switch(switch(ElementId::Name(format!("controls-{word}").into()), on), module.name(), on).stop(cx).on_click(cx.listener(keep(turned(&list, i))));
-        row(module.name(), module.hint(), div().flex().items_center().gap(px(8.)).children(up).child(toggle).into_any_element(), i + 1 == n)
+    use crate::control_tiles::{self, Band, Cell, Size};
+    let on = crate::settings_index::components_on(&g.user["namios"]);
+    let components: Vec<_> = g.os.settings.live.components.iter().filter(|c| c.on(&on) && c.program.as_ref().is_some_and(|p| p.tile.is_some())).collect();
+    let ids: Vec<String> = components.iter().map(|c| c.id.clone()).collect();
+    let tiles = control_tiles::named(&control_tiles::read(at(&g.user, &["namios", "controls"])), &ids);
+    let all_ours = tiles == control_tiles::named(&control_tiles::start(), &ids);
+    let drawn: Vec<(&str, Size, bool)> = tiles.iter().filter_map(|t| match control_tiles::ours_of(&t.name) {
+        // (In namiOS's own list they're there for the computers that have them.)
+        Some(o) if all_ours && control_tiles::comes_and_goes(o.word) => None,
+        Some(o) => Some((o.icon, t.size_or(o.sizes[0]), ["wifi", "bluetooth", "receiving"].contains(&o.word))),
+        None => components.iter().find(|c| c.id == t.name).map(|c| (c.icon(), t.size_or(c.program.as_ref().and_then(|p| p.tile).unwrap_or(Size::Small)), false)),
     }).collect();
-    card("Control Center", rows)
+    const HIGH: f32 = 16.;
+    const GAP: f32 = 4.;
+    let piece = |high: f32| div().h(px(high)).w_full().flex().flex_none().items_center().px(px(4.)).rounded(px(5.)).bg(color::module());
+    let knob = |i: usize| glyph(drawn[i].0, 9., color::text());
+    let cell = |c: &Cell| match c {
+        Cell::One(i) => piece(HIGH).child(knob(*i)),
+        Cell::Shared(three) => piece(2. * HIGH + GAP).flex_col().items_start().justify_center().gap(px(2.)).children(three.map(knob)),
+    };
+    let bands = control_tiles::bands(&drawn.iter().map(|d| (d.1, d.2)).collect::<Vec<_>>());
+    let small = div().flex_none().w(px(132.)).max_h(px(190.)).overflow_hidden().p(px(6.)).flex().flex_col().gap(px(GAP)).rounded(px(10.)).border_1().border_color(color::hairline()).bg(rgb(color::controls_ground())).children(bands.iter().map(|b| match b {
+        Band::Wide(i) => piece(if drawn[*i].1 == Size::Large { 2. * HIGH + GAP } else { HIGH }).child(knob(*i)),
+        Band::Columns(two) => div().flex().flex_none().gap(px(GAP)).children(two.iter().map(|cells| div().flex_1().flex().flex_col().gap(px(GAP)).children(cells.iter().map(cell)))),
+    }));
+    let edit = pill("controls-edit".into(), "Edit Controls…", false).stop(cx).on_click(cx.listener(|_, _, _, _| super::component::tell_desktop("controls edit\n".into())));
+    let shown = div().flex().items_center().justify_between().gap(px(16.)).p(px(16.)).child(small).child(edit);
+    card("Control Center", vec![shown])
 }
 
 fn gesture_rows(g: &Shell, cx: &mut Context<Shell>) -> Vec<Div> {
@@ -600,6 +611,8 @@ fn fits_segments(choices: &[(&str, &str)]) -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Group {
+    /// Above the others, without a heading.
+    Agent,
     You,
     Devices,
     Desktop,
@@ -613,6 +626,7 @@ pub enum Group {
 
 fn group_of(part: Part) -> Group {
     match part {
+        Part::Agent => Group::Agent,
         Part::Network | Part::Bluetooth | Part::Phone | Part::Displays | Part::Sound | Part::Power | Part::Keyboard | Part::Printers => Group::Devices,
         Part::Appearance | Part::Notifications | Part::Dock | Part::MenuBar | Part::Components | Part::Accessibility => Group::Desktop,
         Part::Computer | Part::Privacy | Part::Accounts => Group::Computer,
@@ -651,6 +665,7 @@ pub fn under(g: &Shell, cx: &gpui::App) -> Option<Back> {
     let own_sidebar = g.dev.on || super::store_mode();
     match g.page {
         Page::Os(OsPage::Computer) | Page::Updates | Page::Os(OsPage::Backups) | Page::Os(OsPage::Moving) => Some(Back::Part(Part::Computer)),
+        Page::Requests if !super::store_mode() => Some(Back::Part(Part::Agent)),
         Page::History if !own_sidebar => Some(Back::Part(Part::Computer)),
         Page::Report if !own_sidebar => Some(Back::Page(Page::Os(OsPage::Computer))),
         Page::Os(OsPage::Settings) if g.os.settings.search.read(cx).content.is_empty() => match group_of(g.os.settings_part) {
@@ -704,7 +719,7 @@ fn parts_with(group: Group, desktop: bool, others: bool) -> Vec<Part> {
 
 /// Pages about the computer's hardware, by system services: they work in any desktop on namiOS.
 fn of_any_desktop(part: Part) -> bool {
-    matches!(part, Part::Network | Part::Bluetooth | Part::Sound | Part::Printers)
+    matches!(part, Part::Agent | Part::Network | Part::Bluetooth | Part::Sound | Part::Printers)
 }
 
 /// Pages that set up namiOS's own shell and nothing else.
@@ -735,7 +750,11 @@ pub fn part_row(g: &Shell, part: Part, cx: &mut Context<Shell>) -> Stateful<Div>
     let here = g.page == Page::Os(OsPage::Settings) && g.os.settings.search.read(cx).content.is_empty();
     let (label, icon) = (label_of(part), PARTS.iter().find(|p| p.0 == part).map_or("settings", |p| p.2));
     let on = (here && g.os.settings_part == part && g.os.component.is_none() && under(g, cx).is_none()) || under(g, cx).is_some_and(|b| b.line() == part);
-    let waiting = if part == Part::Computer { g.updates.count() } else { 0 };
+    let waiting = match part {
+        Part::Computer => g.updates.count(),
+        Part::Agent => g.requests.waiting(),
+        _ => 0,
+    };
     let value = side_value(g, part).filter(|v| fits_beside(label, v));
     crate::ui::side_row(ElementId::Name(format!("part-{label}").into()), on)
         .cursor_pointer()
@@ -934,7 +953,7 @@ type Previews = (bool, Vec<(std::sync::Arc<gpui::RenderImage>, String)>);
 static PREVIEWS: crate::early::Early<Previews> = crate::early::Early::new();
 static FIRST: crate::early::Early<(Part, Live)> = crate::early::Early::new();
 
-fn is_dark() -> bool {
+pub fn is_dark() -> bool {
     color::DARK.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -1047,7 +1066,7 @@ fn choose_theme(cx: &mut Context<Shell>) {
 }
 
 pub fn refresh(g: &Shell) -> Option<Part> {
-    (g.page == Page::Os(OsPage::Settings) && matches!(g.os.settings_part, Part::Network | Part::Bluetooth | Part::Phone | Part::Power | Part::Privacy | Part::Sound | Part::Displays | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts | Part::Printers | Part::Startup | Part::DefaultApps | Part::Keyboard | Part::Components)).then_some(g.os.settings_part)
+    (g.page == Page::Os(OsPage::Settings) && matches!(g.os.settings_part, Part::Agent | Part::Network | Part::Bluetooth | Part::Phone | Part::Power | Part::Privacy | Part::Sound | Part::Displays | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts | Part::Printers | Part::Startup | Part::DefaultApps | Part::Keyboard | Part::Components)).then_some(g.os.settings_part)
 }
 
 /// Used by tests/vm-quick.sh via `nami-gui-status`.
@@ -1173,7 +1192,7 @@ pub fn first(_g: &Shell) -> Part {
 #[derive(Default)]
 pub struct Live {
     /// Until then, nothing here reflects the computer.
-    loaded: bool,
+    pub loaded: bool,
     output_level: Option<(u32, bool)>,
     input_level: Option<(u32, bool)>,
     /// (id, name, in use); `inputs` likewise.
@@ -1211,8 +1230,11 @@ pub struct Live {
     nearby: super::nearby::Listed,
     airpods: Vec<crate::pods::Pods>,
     all_apps: Vec<(String, String)>,
+    startup: Vec<super::startup::Item>,
     /// By desktop id.
     app_icons: std::collections::HashMap<String, std::path::PathBuf>,
+    pub icons: super::app_icons::Icons,
+    pub agents: super::agents::Status,
     pub themes: Vec<crate::themes::Theme>,
     pub designs: Vec<crate::designs::Design>,
     pub components: Vec<crate::component_files::Component>,
@@ -1894,10 +1916,17 @@ fn listed_as(all: &[Entry], can: &[(String, String)], id: String) -> String {
     can.iter().find(|c| Some(&c.1) == name).map_or(id, |c| c.0.clone())
 }
 
+fn app_icons() -> super::app_icons::Icons {
+    let mut apps: Vec<(String, String, Option<String>)> = desktop_entries().into_iter().filter(|e| !e.hidden).filter_map(|e| Some((e.id, e.name?, e.icon))).collect();
+    apps.sort_by_key(|a| a.1.to_lowercase());
+    super::app_icons::read(data_dirs(), apps)
+}
+
 /// By desktop id, for those of `all` that have one.
 fn icons_of(all: &[Entry]) -> std::collections::HashMap<String, std::path::PathBuf> {
     let dirs = data_dirs();
-    all.iter().filter(|e| !e.hidden).filter_map(|e| Some((e.id.clone(), crate::app_icon::of(&dirs, e.icon.as_deref()?)?))).collect()
+    super::app_icons::own_from_file();
+    all.iter().filter(|e| !e.hidden).filter_map(|e| Some((e.id.clone(), crate::app_icon::of_app(&dirs, &e.id, e.icon.as_deref())?))).collect()
 }
 
 fn data_dirs() -> Vec<std::path::PathBuf> {
@@ -1971,6 +2000,7 @@ impl Live {
                 live.brightness = super::brightness::read(&live.screens);
             }
             Part::Privacy => live.privacy = super::privacy::read(),
+            Part::Agent => live.agents = super::agents::read(),
             Part::DateTime => live.datetime = super::datetime::read(),
             Part::Sharing => live.sharing = super::sharing::read(),
             Part::Accounts => live.accounts = super::accounts::read(),
@@ -1979,10 +2009,15 @@ impl Live {
             Part::Appearance => {
                 live.walls = wallpapers(&chosen_wall());
                 live.themes = crate::themes::all();
+                live.icons = app_icons();
+                live.designs = crate::designs::all();
+            }
+            Part::Components => {
+                live.walls = wallpapers(&chosen_wall());
                 live.designs = crate::designs::all();
                 live.components = crate::component_files::all();
             }
-            Part::Components => live.components = crate::component_files::all(),
+            Part::MenuBar => live.components = crate::component_files::all(),
             Part::Power => {
                 let limit = std::thread::spawn(|| run("/etc/namios/cpu-limit", &["status"]).trim().parse().ok());
                 live.battery_now = now_battery();
@@ -2059,6 +2094,15 @@ impl Live {
             Part::Startup => {
                 let all = desktop_entries();
                 (live.all_apps, live.app_icons) = (entries_in(&all, ""), icons_of(&all));
+                live.startup = super::startup::Places::here().map(|p| p.read()).unwrap_or_default();
+                super::startup::ask_systemd(&mut live.startup);
+                // (An entry has its own icon's name; an app that's listed, its app's.)
+                let dirs = data_dirs();
+                for i in &live.startup {
+                    if let Some(icon) = i.icon.as_deref().and_then(|n| crate::app_icon::of(&dirs, n)) {
+                        live.app_icons.entry(format!("{}.desktop", i.id)).or_insert(icon);
+                    }
+                }
             }
             Part::Shortcuts => live.binds = crate::shortcuts::bound(),
             Part::Keyboard => {
@@ -2132,6 +2176,115 @@ fn app_row(icon: AnyElement, name: &str, control: AnyElement, last: bool) -> Div
         .child(div().flex_none().child(control))
 }
 
+/// What starts at login: apps, your services, and the system's own.
+fn startup(g: &mut Shell, body: Div, cx: &mut Context<Shell>) -> Div {
+    use super::startup::{self, From, Item, Places};
+    let live = &g.os.settings.live;
+    let (apps, icons) = (live.all_apps.clone(), live.app_icons.clone());
+    let chosen: Vec<String> = at(&g.user, &["namios", "startup"]).as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    let mut items = startup::merged(live.startup.clone(), &chosen, &startup::services_in(&g.user));
+    let app = |id: &str| apps.iter().find(|(a, _)| a.trim_end_matches(".desktop").eq_ignore_ascii_case(id));
+    for i in &mut items {
+        if i.from == From::Nami {
+            match app(&i.id) {
+                Some((_, name)) => i.name = name.clone(),
+                None => i.missing = true,
+            }
+        }
+    }
+    items.sort_by_key(|i| i.name.to_lowercase());
+    let rest: Vec<(String, String)> = apps.iter().filter(|(id, _)| !items.iter().any(|i| i.id.eq_ignore_ascii_case(id.trim_end_matches(".desktop")))).cloned().collect();
+    let icon_of = |id: &str| icons.get(&format!("{id}.desktop")).or_else(|| icons.iter().find(|(k, _)| k.trim_end_matches(".desktop").eq_ignore_ascii_case(id)).map(|(_, v)| v)).cloned();
+    let rows = |items: Vec<Item>, cx: &mut Context<Shell>| {
+        let n = items.len();
+        items.into_iter().enumerate().map(|(at, i)| {
+            let found = icon_of(&i.id);
+            // (A service has no icon: one sign for all, not a letter each.)
+            let icon = if found.is_none() && (i.system || matches!(i.from, From::Service { .. })) {
+                div().size(px(26.)).flex_none().flex().items_center().justify_center().rounded(crate::look::round(7.)).bg(rgb(color::soft())).child(glyph("settings", 15., color::muted())).into_any_element()
+            } else {
+                crate::ui::icon(found.as_deref(), &i.name, 26.).into_any_element()
+            };
+            let said = if i.missing { "Not installed" } else if i.failed { "Didn't start" } else { "" };
+            let control = match &i.from {
+                From::Service { nami: true } => div().text_size(px(text::CALLOUT)).text_color(rgb(color::muted())).child("In user.nami").into_any_element(),
+                _ => {
+                    let (on, item, list) = (i.on, i.clone(), chosen.clone());
+                    said_switch(switch(ElementId::Name(format!("startup-{}", i.id).into()), on), &i.name, on).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
+                        let mut list = list.clone();
+                        // Its entry's switch is enough to start it: never listed as well.
+                        let lists = if on { item.listed } else { item.from == From::Nami };
+                        if lists {
+                            list.retain(|a| !a.eq_ignore_ascii_case(&item.id));
+                            if !on {
+                                list.push(item.id.clone());
+                            }
+                            setup::set_now(this, json!(["namios", "startup"]), json!(list), cx);
+                        }
+                        let live = &mut this.os.settings.live.startup;
+                        // (Before it's read again: one taken out of the list stays in view.)
+                        if !live.iter().any(|l| l.id == item.id) {
+                            live.push(Item { listed: false, ..item.clone() });
+                        }
+                        live.iter_mut().filter(|l| l.id == item.id).for_each(|l| l.on = !on);
+                        let item = item.clone();
+                        Shell::later(cx, move || {
+                            let Some(places) = Places::here() else { return Ok(()) };
+                            if item.from == From::Nami {
+                                return places.app(&item.id, !on).map_err(|e| e.to_string());
+                            }
+                            places.switch(&item, !on)?;
+                            // (systemd makes its services of the entries again.)
+                            crate::bounded::text("systemctl", &["--user", "daemon-reload"], std::time::Duration::from_secs(5));
+                            Ok(())
+                        }, |this, done: Result<(), String>, cx| {
+                            this.problem = done.err().map(crate::Problem::under("Couldn't change the setting."));
+                            acted(Part::Startup, || {}, cx);
+                        });
+                    })).into_any_element()
+                }
+            };
+            let said = (!said.is_empty()).then(|| div().text_size(px(text::CAPTION)).text_color(rgb(color::muted())).child(said));
+            // Where it's from, for whoever wants to know.
+            let from = match &i.from {
+                From::Nami => "user.nami".to_string(),
+                From::Entry(file, _) => file.display().to_string(),
+                From::Service { .. } | From::Shared => i.id.clone(),
+            };
+            let icon = div().id(ElementId::Name(format!("startup-from-{}", i.id).into())).tip(from).child(icon).into_any_element();
+            app_row(icon, &i.name, div().flex().items_center().gap(px(10.)).children(said).child(control).into_any_element(), at + 1 == n)
+        }).collect::<Vec<Div>>()
+    };
+    let (services, others): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| matches!(i.from, From::Service { .. }));
+    let (system, yours): (Vec<Item>, Vec<Item>) = others.into_iter().partition(|i| i.system);
+    let yours = rows(yours, cx);
+    let adding = g.os.settings.startup_adding;
+    let add = pill("startup-add".into(), if adding { "Done" } else { "Add App…" }, !adding).stop(cx).on_click(cx.listener(|this, _, _, cx| {
+        this.os.settings.startup_adding = !this.os.settings.startup_adding;
+        cx.notify();
+    }));
+    let body = body.child(div().flex().justify_end().child(add));
+    if adding {
+        let n = rest.len();
+        let all = rest.into_iter().enumerate().map(|(at, (id, name))| {
+            let id = id.trim_end_matches(".desktop").to_string();
+            let (icon, list) = (crate::ui::icon(icon_of(&id).as_deref(), &name, 26.), chosen.clone());
+            let add = pill(ElementId::Name(format!("startup-add-{id}").into()), "Add", false).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
+                let list: Vec<String> = list.iter().cloned().chain([id.clone()]).collect();
+                this.os.settings.startup_adding = false;
+                setup::set_now(this, json!(["namios", "startup"]), json!(list), cx);
+            }));
+            app_row(icon, &name, add.into_any_element(), at + 1 == n)
+        }).collect::<Vec<Div>>();
+        return body.child(card("Add App", if all.is_empty() { vec![quiet_row("No apps to choose from.")] } else { all }));
+    }
+    let (services, system) = (rows(services, cx), rows(system, cx));
+    body.child(card("Apps", if yours.is_empty() { vec![quiet_row("No apps open at login.")] } else { yours }))
+        .children((!services.is_empty()).then(|| card("Your Services", services)))
+        .children((!system.is_empty()).then(|| card("System", system)))
+        .child(crate::look::footnote("Changes apply the next time you log in."))
+}
+
 /// A screen, with what each corner does beside it.
 fn hot_corners(g: &Shell, cx: &mut Context<Shell>) -> Div {
     let mut corner = |word: &str| SETTINGS.iter().find(|s| s.path == ["namios", "hot-corners", word]).map(|s| control(g, s, cx));
@@ -2161,21 +2314,23 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
         return body.child(others_shell_line(package));
     }
     // Until read, show Loading rather than "none".
-    let reads = matches!(part, Part::Appearance | Part::Network | Part::Bluetooth | Part::Phone | Part::Sound | Part::Power | Part::Privacy | Part::Displays | Part::Startup | Part::DefaultApps | Part::Printers | Part::Components | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts);
+    let reads = matches!(part, Part::Agent | Part::Appearance | Part::Network | Part::Bluetooth | Part::Phone | Part::Sound | Part::Power | Part::Privacy | Part::Displays | Part::Startup | Part::DefaultApps | Part::Printers | Part::Components | Part::DateTime | Part::Shortcuts | Part::Sharing | Part::Accounts);
     if reads && !g.os.settings.live.loaded {
         return body.child(crate::motion::looking("looking", "Loading…"));
     }
     if part == Part::Components {
         super::component_gallery::prepare(g, cx);
-    }
-    if part == Part::Appearance && others.is_none() {
-        previews_follow_look(g, cx);
+        super::community_shelf::prepare(g, cx);
         super::studio::prepare(g, cx);
+    }
+    if matches!(part, Part::Appearance | Part::Components) && others.is_none() {
+        previews_follow_look(g, cx);
     }
     match part {
         Part::Terminal => body.child(setup::terminal(g, cx)),
         Part::Computer => body.child(super::settings::computer(g, cx)),
         Part::Privacy => body.child(super::privacy::render(g, cx)),
+        Part::Agent => super::agents::page(g, body, cx),
         Part::Appearance => {
             let chosen = crate::wall::named(at(&g.user, &["namios", "appearance", "wallpaper"]).as_str().unwrap_or(crate::wall::default()));
             let tiles = g.os.settings.live.walls.clone().into_iter().map(|wall| {
@@ -2206,7 +2361,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             let now_accent = crate::themes::accent_or_default(at(&g.user, &["namios", "appearance", "accent"]).as_str()).to_string();
             let dark = color::DARK.load(std::sync::atomic::Ordering::Relaxed);
             // A design with colors of its own has them first, and they're in use while no theme is picked.
-            let design = crate::designs::of(at(&g.user, &["namios", "appearance", "design"]).as_str());
+            let design = crate::designs::of(crate::designs::named(&g.user["namios"]["appearance"]));
             let brought = design.colors.map(|c| crate::themes::Theme { id: String::new(), name: design.name.clone(), light: c.light, dark: c.dark, own: false });
             let now_theme = at(&g.user, &["namios", "appearance", "theme"]).as_str().unwrap_or(if brought.is_some() { "" } else { "nami" }).to_string();
             // The slate swatch shows the current theme's own accent.
@@ -2261,9 +2416,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             }).collect::<Vec<_>>();
             let add_theme = pill("theme-add".into(), "Add Theme File…", false).stop(cx).on_click(cx.listener(|_, _, _, cx| choose_theme(cx)));
             let themes = card("Colors", vec![div().flex().flex_col().gap(px(10.)).p(px(crate::look::shape::MODULE_INSET)).child(div().flex().flex_wrap().gap(px(12.)).children(theme_tiles)).child(div().flex().child(add_theme)).border_b_1().border_color(color::hairline()), accent]);
-            // (Its designs are of namiOS's shell.)
-            let studio = others.is_none().then(|| super::studio::render(g, cx));
-            body.children(studio.into_iter().flatten()).child(themes).children(others.is_none().then_some(wallpaper)).children(plain_rows(g, part, cx)).children(others.map(others_shell_line))
+            body.child(themes).child(super::app_icons::render(g, cx)).children(others.is_none().then_some(wallpaper)).children(plain_rows(g, part, cx)).children(others.map(others_shell_line))
         }
         Part::Power => {
             let (mut modes, mode) = (g.os.settings.live.modes.clone(), g.os.settings.live.mode.clone());
@@ -2573,27 +2726,7 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
                 .child(section("Keyboard Shortcuts"))
                 .children(listed)
         }
-        Part::Startup => {
-            let mut apps = g.os.settings.live.all_apps.clone();
-            let chosen: Vec<String> = at(&g.user, &["namios", "startup"]).as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
-            // Stable sort keeps the rest in name order.
-            apps.sort_by_key(|(id, _)| !chosen.iter().any(|c| c == id.trim_end_matches(".desktop")));
-            let n = apps.len();
-            let rows = apps.into_iter().enumerate().map(|(i, (id, name))| {
-                let icon = crate::ui::icon(g.os.settings.live.app_icons.get(&id).map(|p| p.as_path()), &name, 26.);
-                let id = id.trim_end_matches(".desktop").to_string();
-                let on = chosen.contains(&id);
-                let list = chosen.clone();
-                let toggle = said_switch(switch(ElementId::Name(format!("startup-{id}").into()), on), &name, on).stop(cx).on_click(cx.listener(move |this, _, _, cx| {
-                    let mut list = list.clone();
-                    if on { list.retain(|a| *a != id); } else { list.push(id.clone()); }
-                    setup::set_now(this, json!(["namios", "startup"]), json!(list), cx);
-                }));
-                app_row(icon, &name, toggle.into_any_element(), i + 1 == n)
-            }).collect();
-            let rows: Vec<Div> = rows;
-            body.child(card("Open at Login", if rows.is_empty() { vec![quiet_row("No apps to choose from.")] } else { rows }))
-        }
+        Part::Startup => startup(g, body, cx),
         Part::Printers => match g.os.settings.live.printers.clone() {
             None => body.child(card("", vec![quiet_row("Printing isn't set up. Add the printing app in Apps.")])),
             Some(list) => {
@@ -2622,7 +2755,11 @@ fn page(g: &mut Shell, cx: &mut Context<Shell>) -> Div {
             let looks = plain.next();
             body.children(looks).children(super::bar_places::cards(g, cx)).children(plain).child(place).child(control_center(g, cx))
         }
-        Part::Components => super::component::list(g, body, cx),
+        // What the desktop is made of: a design, then the components.
+        Part::Components => {
+            let made = super::component::detailed(g).is_none().then(|| super::studio::render(g, cx));
+            super::component::list(g, body.children(made.into_iter().flatten()), cx)
+        }
         Part::Dock => {
             let now = setup::windows_mode();
             let windows = setup::windows_switch().map(|script| {
@@ -2939,10 +3076,10 @@ mod tests {
         let shown = |others| all.iter().copied().filter(|p| parts_with(group_of(*p), true, others).contains(p)).collect::<Vec<_>>();
         assert_eq!(shown(false), all);
         let gone: Vec<Part> = all.iter().copied().filter(|p| !shown(true).contains(p)).collect();
-        assert_eq!(gone, [Part::Phone, Part::Notifications, Part::MenuBar, Part::Components]);
+        assert_eq!(gone, [Part::Phone, Part::Components, Part::Notifications, Part::MenuBar]);
         // In another compositor's desktop, what's by system services, and what isn't namiOS's.
         let there: Vec<Part> = all.iter().copied().filter(|p| parts_with(group_of(*p), false, true).contains(p)).collect();
-        assert_eq!(there, [Part::Network, Part::Bluetooth, Part::Sound, Part::Printers, Part::Storage, Part::Computer, Part::Terminal]);
+        assert_eq!(there, [Part::Agent, Part::Network, Part::Bluetooth, Part::Sound, Part::Printers, Part::Storage, Part::Computer, Part::Terminal]);
         let left = |part| SETTINGS.iter().filter(|s| s.part == part && !shells_own(s)).map(|s| s.label).collect::<Vec<_>>();
         assert_eq!(left(Part::Dock), ["Space between windows", "Minimize windows using"]);
         assert_eq!(ELSEWHERE.iter().filter(|(p, l, _)| !of_our_shell(*p) && of_our_shell_too(l)).count(), 5, "each is there to leave out");

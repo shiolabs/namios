@@ -1,0 +1,177 @@
+from std import {
+	list
+	logic
+}
+from ui import {
+	motion
+	shape
+}
+from desktop import {
+	settings
+	wifi
+}
+
+part lamp name on press {
+	shape.box {
+		width 44
+		height 26
+		radius 13
+		padding 3
+		about name
+		fill line
+		direction row
+		if on {
+			fill accent
+			justify end
+		}
+		motion.change quick
+		shape.box {
+			width 20
+			height 20
+			radius 10
+			fill white
+			shadow soft
+		}
+		click {
+			press
+		}
+	}
+}
+
+component "Airwaves" {
+	about "The Wi-Fi panel, with a ring of strength for each network."
+	places {
+		screen
+	}
+	data {
+		on wifi.on
+		next logic.not on
+		networks wifi.networks
+		here list.where networks "connected" true
+		others list.where networks "connected" false
+		near list.first others 7
+	}
+	screen {
+		at top-right
+		x -8
+		y 8
+		replaces network
+		shape.box {
+			width 300
+			padding 12
+			gap 12
+			radius 28
+			fill surface
+			shadow deep
+			motion.enter down
+			shape.box {
+				direction row
+				align center
+				justify between
+				padding 4
+				shape.text "Wi-Fi" {
+					size 17
+					weight semibold
+				}
+				lamp "Wi-Fi" on {
+					wifi.turn next
+				}
+			}
+			for n in here {
+				shape.box {
+					direction row
+					align center
+					gap 12
+					padding 12
+					radius 16
+					fill soft
+					about "{n.name}, connected"
+					shape.ring n.strength {
+						max 100
+						size 40
+						thickness 4
+						color accent
+					}
+					shape.box {
+						gap 2
+						shape.text n.name {
+							size 14
+							weight semibold
+							max-width 180
+						}
+						shape.text "Connected" {
+							size 11
+							color muted
+						}
+					}
+				}
+			}
+			shape.box {
+				for n in near {
+					shape.box {
+						direction row
+						align center
+						gap 12
+						padding 8
+						radius 16
+						about n.name
+						press-fill soft
+						shape.box {
+							width 32
+							align center
+							shape.ring n.strength {
+								max 100
+								size 24
+								thickness 3
+								color text
+							}
+						}
+						shape.box {
+							stretch true
+							gap 2
+							shape.text n.name {
+								size 14
+								max-width 160
+							}
+							if n.joining {
+								shape.text "Connecting…" {
+									size 11
+									color muted
+								}
+							}
+							if n.trouble {
+								shape.text n.trouble {
+									size 11
+									color red
+								}
+							}
+						}
+						if n.secured {
+							shape.icon "lock" {
+								size 12
+								color muted
+							}
+						}
+						click {
+							wifi.join n.id
+						}
+					}
+				}
+			}
+			shape.box {
+				padding 8
+				radius 16
+				align center
+				about "Network Settings"
+				press-fill soft
+				shape.text "Network Settings" {
+					size 14
+					color muted
+				}
+				click {
+					settings.show "network"
+				}
+			}
+		}
+	}
+}

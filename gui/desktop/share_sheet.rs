@@ -118,7 +118,7 @@ fn open(picked: Vec<PathBuf>, gets: Gets, sources: Vec<Source>, cx: &mut App) {
     let outside = surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_all("share", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_all(window, cx);
         cx.new(|cx: &mut Context<Sheet>| {
             let (tell, mut heard) = mpsc::unbounded();
             cx.spawn(async move |this, cx| {

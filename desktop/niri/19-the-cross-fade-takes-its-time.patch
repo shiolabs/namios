@@ -15,9 +15,11 @@ animation like the others, in the config:
 `animations { off; }`, makes the action do nothing: nothing's held, nothing fades, what changes
 shows at once. The fade still ignores `slowdown`, as upstream's does.
 
+diff --git a/niri-config/src/animations.rs b/niri-config/src/animations.rs
+index 05485a4d..c92c6285 100644
 --- a/niri-config/src/animations.rs
 +++ b/niri-config/src/animations.rs
-@@ -22,6 +22,7 @@
+@@ -27,6 +27,7 @@ pub struct Animations {
      pub screenshot_ui_open: ScreenshotUiOpenAnim,
      pub overview_open_close: OverviewOpenCloseAnim,
      pub recent_windows_close: RecentWindowsCloseAnim,
@@ -25,7 +27,7 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
  }
  
  impl Default for Animations {
-@@ -42,6 +43,7 @@
+@@ -47,6 +48,7 @@ impl Default for Animations {
              screenshot_ui_open: Default::default(),
              overview_open_close: Default::default(),
              recent_windows_close: Default::default(),
@@ -33,7 +35,7 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
          }
      }
  }
-@@ -81,6 +83,8 @@
+@@ -86,6 +88,8 @@ pub struct AnimationsPart {
      pub overview_open_close: Option<OverviewOpenCloseAnim>,
      #[knuffel(child)]
      pub recent_windows_close: Option<RecentWindowsCloseAnim>,
@@ -42,7 +44,7 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
  }
  
  impl MergeWith<AnimationsPart> for Animations {
-@@ -111,6 +115,7 @@
+@@ -116,6 +120,7 @@ impl MergeWith<AnimationsPart> for Animations {
              screenshot_ui_open,
              overview_open_close,
              recent_windows_close,
@@ -50,7 +52,7 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
          );
      }
  }
-@@ -358,6 +363,39 @@
+@@ -418,6 +423,39 @@ impl Default for RecentWindowsCloseAnim {
      }
  }
  
@@ -90,9 +92,11 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
  impl<S> knuffel::Decode<S> for WorkspaceSwitchAnim
  where
      S: knuffel::traits::ErrorSpan,
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index 533f9ff2..b8532a47 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -1674,6 +1674,17 @@
+@@ -2201,6 +2201,17 @@ mod tests {
                          ),
                      },
                  ),
@@ -110,9 +114,41 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
              },
              blur: Blur {
                  off: false,
+diff --git a/src/niri.rs b/src/niri.rs
+index 8bdcc279..ab8890ea 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -8134,6 +8134,17 @@ impl Niri {
+     pub fn do_screen_transition(&mut self, renderer: &mut GlesRenderer, delay_ms: Option<u16>) {
+         let _span = tracy_client::span!("Niri::do_screen_transition");
+ 
++        // With the cross-fade off (or all animations), nothing's held or faded: what changes
++        // shows at once.
++        let fade = {
++            let config = self.config.borrow();
++            let anim = config.animations.screen_transition.0;
++            if anim.off || config.animations.off {
++                return;
++            }
++            anim
++        };
++
+         self.update_render_elements(None);
+ 
+         let textures: Vec<_> = self
+@@ -8203,6 +8214,7 @@ impl Niri {
+             state.screen_transition = Some(ScreenTransition::new(
+                 from_texture,
+                 delay,
++                fade,
+                 self.clock.clone(),
+             ));
+         }
+diff --git a/src/ui/screen_transition.rs b/src/ui/screen_transition.rs
+index 7d26f85f..5c007164 100644
 --- a/src/ui/screen_transition.rs
 +++ b/src/ui/screen_transition.rs
-@@ -4,13 +4,57 @@
+@@ -4,13 +4,57 @@ use smithay::backend::renderer::element::Kind;
  use smithay::backend::renderer::gles::GlesTexture;
  use smithay::utils::{Scale, Transform};
  
@@ -172,7 +208,7 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
  
  #[derive(Debug)]
  pub struct ScreenTransition {
-@@ -18,6 +62,8 @@
+@@ -18,6 +62,8 @@ pub struct ScreenTransition {
      from_texture: [TextureBuffer<GlesTexture>; 3],
      /// Monotonic time when to start the crossfade.
      start_at: Duration,
@@ -181,7 +217,7 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
      /// Clock to drive animations.
      clock: Clock,
  }
-@@ -26,17 +72,19 @@
+@@ -26,17 +72,19 @@ impl ScreenTransition {
      pub fn new(
          from_texture: [TextureBuffer<GlesTexture>; 3],
          delay: Duration,
@@ -202,7 +238,7 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
      }
  
      pub fn update_render_elements(&mut self, scale: Scale<f64>, transform: Transform) {
-@@ -51,10 +99,8 @@
+@@ -51,10 +99,8 @@ impl ScreenTransition {
          // Screen transition ignores animation slowdown.
          let now = self.clock.now_unadjusted();
  
@@ -215,7 +251,7 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
          } else {
              1.
          };
-@@ -75,3 +121,31 @@
+@@ -75,3 +121,31 @@ impl ScreenTransition {
          ))
      }
  }
@@ -247,31 +283,3 @@ shows at once. The fade still ignores `slowdown`, as upstream's does.
 +        assert_eq!(fade.progress(Duration::from_millis(250)), 1.);
 +    }
 +}
---- a/src/niri.rs
-+++ b/src/niri.rs
-@@ -6490,6 +6490,17 @@
-     pub fn do_screen_transition(&mut self, renderer: &mut GlesRenderer, delay_ms: Option<u16>) {
-         let _span = tracy_client::span!("Niri::do_screen_transition");
- 
-+        // With the cross-fade off (or all animations), nothing's held or faded: what changes
-+        // shows at once.
-+        let fade = {
-+            let config = self.config.borrow();
-+            let anim = config.animations.screen_transition.0;
-+            if anim.off || config.animations.off {
-+                return;
-+            }
-+            anim
-+        };
-+
-         self.update_render_elements(None);
- 
-         let textures: Vec<_> = self
-@@ -6559,6 +6570,7 @@
-             state.screen_transition = Some(ScreenTransition::new(
-                 from_texture,
-                 delay,
-+                fade,
-                 self.clock.clone(),
-             ));
-         }

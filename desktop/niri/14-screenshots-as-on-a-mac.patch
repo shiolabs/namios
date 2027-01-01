@@ -1,10 +1,11 @@
 diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 2371e733..bd4de1f2 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -507,6 +507,30 @@
+@@ -762,6 +762,30 @@ impl State {
                  }
  
-                 if let Some(Keysym::space) = raw {
+                 if modified == Some(Keysym::space) {
 +                    // (namiOS's: Space with no button down picks a window to
 +                    // capture instead of an area, or goes back; with it down, it moves the area.)
 +                    if pressed
@@ -27,12 +28,12 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
 +                            .set_cursor_image(CursorImageStatus::Named(icon));
 +                        this.niri.queue_redraw_all();
 +                        this.niri.suppressed_keys.insert(key_code);
-+                        return FilterResult::Intercept(None);
++                        return ShouldInterceptResult::InterceptOnly;
 +                    }
                      this.niri.screenshot_ui.set_space_down(pressed);
                  }
  
-@@ -2717,6 +2741,7 @@
+@@ -3424,6 +3448,7 @@ impl State {
  
              self.niri.screenshot_ui.pointer_motion(point, None);
          }
@@ -40,7 +41,7 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
  
          if let Some(mru_output) = self.niri.window_mru_ui.output() {
              if let Some((output, pos_within_output)) = self.niri.output_under(new_pos) {
-@@ -2855,6 +2880,7 @@
+@@ -3562,6 +3587,7 @@ impl State {
  
              self.niri.screenshot_ui.pointer_motion(point, None);
          }
@@ -48,7 +49,7 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
  
          if let Some(mru_output) = self.niri.window_mru_ui.output() {
              if let Some((output, pos_within_output)) = self.niri.output_under(pos) {
-@@ -3858,6 +3884,7 @@
+@@ -4602,6 +4628,7 @@ impl State {
  
              self.niri.screenshot_ui.pointer_motion(point, None);
          }
@@ -57,9 +58,10 @@ diff --git a/src/input/mod.rs b/src/input/mod.rs
          if let Some(mru_output) = self.niri.window_mru_ui.output() {
              if let Some((output, pos_within_output)) = self.niri.output_under(pos) {
 diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index e48e56d0..2cf8ddcc 100644
 --- a/src/layout/mod.rs
 +++ b/src/layout/mod.rs
-@@ -2389,6 +2389,16 @@
+@@ -2568,6 +2568,16 @@ impl<W: LayoutElement> Layout<W> {
          mon.window_under(pos_within_output)
      }
  
@@ -77,9 +79,10 @@ diff --git a/src/layout/mod.rs b/src/layout/mod.rs
          &self,
          output: &Output,
 diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
+index 2676eded..5c4add8c 100644
 --- a/src/layout/monitor.rs
 +++ b/src/layout/monitor.rs
-@@ -1588,6 +1588,23 @@
+@@ -1619,6 +1619,23 @@ impl<W: LayoutElement> Monitor<W> {
          }
      }
  
@@ -104,9 +107,10 @@ diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
          if self.overview_progress.is_some() {
              return None;
 diff --git a/src/niri.rs b/src/niri.rs
+index f5e32eef..15237efb 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -2090,12 +2090,60 @@
+@@ -2467,7 +2467,29 @@ impl State {
          self.niri.queue_redraw_all();
      }
  
@@ -133,9 +137,11 @@ diff --git a/src/niri.rs b/src/niri.rs
 +            return;
 +        }
 +        let picked = self.niri.screenshot_ui.window_picked();
-         let ScreenshotUi::Open { path, .. } = &mut self.niri.screenshot_ui else {
-             return;
-         };
+         let ScreenshotUi::Open {
+             send_notification,
+             path,
+@@ -2479,6 +2501,33 @@ impl State {
+         let send_notification = *send_notification;
          let path = path.take();
  
 +        // A window picked: that window alone, as `screenshot-window` takes it.
@@ -155,6 +161,7 @@ diff --git a/src/niri.rs b/src/niri.rs
 +                        mapped,
 +                        write_to_disk,
 +                        false,
++                        send_notification,
 +                        path,
 +                    ) {
 +                        warn!("error taking screenshot: {err:?}");
@@ -168,6 +175,7 @@ diff --git a/src/niri.rs b/src/niri.rs
              match self.niri.screenshot_ui.capture(renderer) {
                  Ok((size, pixels)) => {
 diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
+index 70a4b88e..05291c89 100644
 --- a/src/ui/screenshot_ui.rs
 +++ b/src/ui/screenshot_ui.rs
 @@ -1,7 +1,6 @@
@@ -178,7 +186,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
  use std::iter::zip;
  use std::rc::Rc;
  
-@@ -33,15 +32,22 @@
+@@ -33,15 +32,22 @@ use crate::utils::to_physical_precise_round;
  const SELECTION_BORDER: i32 = 2;
  
  const PADDING: i32 = 8;
@@ -210,9 +218,9 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
  
  // Ideally the screenshot UI should support cross-output selections. However, that poses some
  // technical challenges when the outputs have different scales and such. So, this implementation
-@@ -64,6 +70,11 @@
-         clock: Clock,
+@@ -65,6 +71,11 @@ pub enum ScreenshotUi {
          config: Rc<RefCell<Config>>,
+         send_notification: bool,
          path: Option<String>,
 +        /// Whether an area's been drawn (a drag, or the keys): none to start with.
 +        drawn: bool,
@@ -222,7 +230,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
      },
  }
  
-@@ -92,8 +103,8 @@
+@@ -93,8 +104,8 @@ pub struct OutputData {
      transform: Transform,
      // Output, screencast, screen capture.
      screenshot: [OutputScreenshot; 3],
@@ -233,7 +241,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
      panel: Option<(TextureBuffer<GlesTexture>, TextureBuffer<GlesTexture>)>,
  }
  
-@@ -191,25 +202,26 @@
+@@ -193,25 +204,26 @@ impl ScreenshotUi {
                  let size = transform.transform_size(output_mode.size);
                  let scale = output.current_scale().fractional_scale();
                  let buffers = [
@@ -272,9 +280,9 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
  
                  let data = OutputData {
                      size,
-@@ -238,6 +250,9 @@
-             clock: clock.clone(),
+@@ -241,6 +253,9 @@ impl ScreenshotUi {
              config: config.clone(),
+             send_notification,
              path,
 +            drawn: false,
 +            window_mode: false,
@@ -282,7 +290,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
          };
  
          self.update_buffers();
-@@ -245,6 +260,89 @@
+@@ -248,6 +263,89 @@ impl ScreenshotUi {
          true
      }
  
@@ -372,7 +380,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
      pub fn close(&mut self) -> bool {
          let Self::Open {
              selection,
-@@ -312,6 +410,7 @@
+@@ -315,6 +413,7 @@ impl ScreenshotUi {
      }
  
      pub fn move_left(&mut self) {
@@ -380,7 +388,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
          let Self::Open {
              selection: (output, a, b),
              output_data,
-@@ -332,6 +431,7 @@
+@@ -335,6 +434,7 @@ impl ScreenshotUi {
      }
  
      pub fn move_right(&mut self) {
@@ -388,7 +396,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
          let Self::Open {
              selection: (output, a, b),
              output_data,
-@@ -352,6 +452,7 @@
+@@ -355,6 +455,7 @@ impl ScreenshotUi {
      }
  
      pub fn move_up(&mut self) {
@@ -396,7 +404,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
          let Self::Open {
              selection: (output, a, b),
              output_data,
-@@ -372,6 +473,7 @@
+@@ -375,6 +476,7 @@ impl ScreenshotUi {
      }
  
      pub fn move_down(&mut self) {
@@ -404,7 +412,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
          let Self::Open {
              selection: (output, a, b),
              output_data,
-@@ -398,6 +500,7 @@
+@@ -401,6 +503,7 @@ impl ScreenshotUi {
      /// windows can go partially outside the view, while the screenshot selection cannot. So, we
      /// clamp it to new output bounds, trying to preserve the size if possible.
      pub fn move_to_output(&mut self, new_output: Output) {
@@ -412,7 +420,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
          let Self::Open {
              selection,
              output_data,
-@@ -461,6 +564,7 @@
+@@ -464,6 +567,7 @@ impl ScreenshotUi {
      }
  
      pub fn set_width(&mut self, change: SizeChange) {
@@ -420,7 +428,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
          let Self::Open {
              selection: (output, a, b),
              output_data,
-@@ -499,6 +603,7 @@
+@@ -502,6 +606,7 @@ impl ScreenshotUi {
      }
  
      pub fn set_height(&mut self, change: SizeChange) {
@@ -428,7 +436,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
          let Self::Open {
              selection: (output, a, b),
              output_data,
-@@ -550,6 +655,9 @@
+@@ -553,6 +658,9 @@ impl ScreenshotUi {
          let Self::Open {
              selection,
              output_data,
@@ -438,7 +446,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              ..
          } = self
          else {
-@@ -559,23 +667,43 @@
+@@ -562,23 +670,43 @@ impl ScreenshotUi {
          let (selection_output, a, b) = selection;
          let mut rect = rect_from_corner_points(*a, *b);
  
@@ -493,7 +501,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
                  let border = to_physical_precise_round(scale, SELECTION_BORDER);
  
                  let resize = move |buffer: &mut SolidColorBuffer, w: i32, h: i32| {
-@@ -583,6 +711,11 @@
+@@ -586,6 +714,11 @@ impl ScreenshotUi {
                      buffer.resize(size.to_f64().to_logical(scale));
                  };
  
@@ -505,7 +513,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
                  resize(&mut buffers[0], rect.size.w + border * 2, border);
                  resize(&mut buffers[1], rect.size.w + border * 2, border);
                  resize(&mut buffers[2], border, rect.size.h);
-@@ -596,15 +729,22 @@
+@@ -599,15 +732,22 @@ impl ScreenshotUi {
                      size.w - rect.loc.x - rect.size.w,
                      rect.size.h,
                  );
@@ -528,7 +536,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              } else {
                  buffers[0].resize((0., 0.));
                  buffers[1].resize((0., 0.));
-@@ -612,9 +752,11 @@
+@@ -615,9 +755,11 @@ impl ScreenshotUi {
                  buffers[3].resize((0., 0.));
  
                  buffers[4].resize(size.to_f64().to_logical(data.scale));
@@ -540,7 +548,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              }
          }
      }
-@@ -632,6 +774,7 @@
+@@ -635,6 +777,7 @@ impl ScreenshotUi {
              show_pointer,
              button,
              open_anim,
@@ -548,7 +556,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              ..
          } = self
          else {
-@@ -646,12 +789,13 @@
+@@ -649,12 +792,13 @@ impl ScreenshotUi {
          let progress = open_anim.clamped_value().clamp(0., 1.) as f32;
  
          // The help panel goes on top.
@@ -567,7 +575,58 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              };
              let location = panel_location(output_data, buffer.texture().size())
                  .to_f64()
-@@ -803,6 +947,7 @@
+@@ -798,6 +942,15 @@ impl ScreenshotUi {
+                     write_to_disk: true,
+                 },
+             ),
++            bind(
++                Key {
++                    trigger: Trigger::Keysym(Keysym::KP_Enter),
++                    modifiers: Modifiers::empty(),
++                },
++                Action::ConfirmScreenshot {
++                    write_to_disk: true,
++                },
++            ),
+             bind(
+                 Key {
+                     trigger: Trigger::Keysym(Keysym::c),
+@@ -816,29 +969,12 @@ impl ScreenshotUi {
+             ),
+         ];
+ 
+-        const SPACE: &[Bind] = &[bind(
+-            Key {
+-                trigger: Trigger::Keysym(Keysym::space),
+-                modifiers: Modifiers::empty(),
+-            },
+-            Action::ConfirmScreenshot {
+-                write_to_disk: true,
+-            },
+-        )];
+-
+-        // A bit of gymnastics to return an iterator over constant &Bind values.
+-        let Self::Open { button, .. } = self else {
+-            return [].iter().chain([].iter());
+-        };
+-
+-        // Pressing Space while the button is down goes into origin moving rather than capture.
+-        let space: &[Bind] = if matches!(button, Button::Down { .. }) {
+-            &[]
+-        } else {
+-            SPACE
+-        };
++        // (Space picks a window in namiOS's: src/input/mod.rs.)
++        if !self.is_open() {
++            return [].iter();
++        }
+ 
+-        space.iter().chain(BINDS)
++        BINDS.iter()
+     }
+ 
+     pub fn selection_output(&self) -> Option<&Output> {
+@@ -869,6 +1005,7 @@ impl ScreenshotUi {
          let Self::Open {
              selection,
              output_data,
@@ -575,7 +634,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              button:
                  Button::Down {
                      touch_slot,
-@@ -822,7 +967,8 @@
+@@ -888,7 +1025,8 @@ impl ScreenshotUi {
  
          last_pos.1 = point;
  
@@ -585,7 +644,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              return;
          }
  
-@@ -853,8 +999,9 @@
+@@ -921,8 +1059,9 @@ impl ScreenshotUi {
          let Self::Open {
              selection,
              output_data,
@@ -596,15 +655,19 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              ..
          } = self
          else {
-@@ -883,24 +1030,8 @@
+@@ -951,7 +1090,7 @@ impl ScreenshotUi {
              return false;
          }
  
--        let Some(output_data) = output_data.get(&output) else {
-+        if !output_data.contains_key(&output) {
+-        if move_existing {
++        if move_existing && !*window_mode {
+             if output != selection.0 {
+                 return false;
+             }
+@@ -972,34 +1111,22 @@ impl ScreenshotUi {
              return false;
--        };
--
+         };
+ 
 -        if let Some((show, hide)) = &output_data.panel {
 -            let buffer = if *show_pointer { hide } else { show };
 -            let panel_size = buffer.texture().size();
@@ -619,22 +682,28 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
 -                };
 -                return false;
 -            }
-         }
- 
+-        }
+-
          *button = Button::Down {
-@@ -909,7 +1040,11 @@
+             touch_slot: slot,
+             on_capture_button: false,
              last_pos: (output.clone(), point),
              move_state: None,
          };
 +        if *window_mode {
 +            return false;
 +        }
+ 
+         let point = Point::new(
+             point.x.clamp(0, output_data.size.w - 1),
+             point.y.clamp(0, output_data.size.h - 1),
+         );
          *selection = (output, point, point);
 +        *drawn = true;
  
          self.update_buffers();
  
-@@ -919,9 +1054,10 @@
+@@ -1009,9 +1136,10 @@ impl ScreenshotUi {
      pub fn pointer_up(&mut self, slot: Option<TouchSlot>) -> Option<bool> {
          let Self::Open {
              selection,
@@ -647,7 +716,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              ..
          } = self
          else {
-@@ -930,8 +1066,6 @@
+@@ -1020,8 +1148,6 @@ impl ScreenshotUi {
  
          let Button::Down {
              touch_slot,
@@ -656,7 +725,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
              ref mut move_state,
              ..
          } = *button
-@@ -951,48 +1085,24 @@
+@@ -1040,48 +1166,24 @@ impl ScreenshotUi {
              return None;
          }
  
@@ -681,8 +750,11 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
 -                    return Some(true);
 -                }
 -            }
--        }
--
++        // A window picked: it's taken, if there's one under the pointer.
++        if *window_mode {
++            return Some(window.is_some());
+         }
+ 
 -        // Check if the resulting selection is zero-sized, and try to come up with a small
 -        // default rectangle.
 -        let (output, a, b) = selection;
@@ -697,11 +769,6 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
 -            .unwrap_or_default();
 -            *a = rect.loc;
 -            *b = rect.loc + rect.size - Size::from((1, 1));
-+        // A window picked: it's taken, if there's one under the pointer.
-+        if *window_mode {
-+            return Some(window.is_some());
-+        }
-+
 +        // As on a Mac, an area dragged across is taken as it's let go. A click, or barely a
 +        // drag, isn't one: nothing's drawn, and it's still open for one.
 +        let (_, a, b) = selection;
@@ -719,16 +786,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
      }
  }
  
-@@ -1052,7 +1162,7 @@
-         return None;
-     }
- 
--    if !mods.ctrl && (raw == Keysym::space || raw == Keysym::Return) {
-+    if !mods.ctrl && (raw == Keysym::Return || raw == Keysym::KP_Enter) {
-         return Some(Action::ConfirmScreenshot {
-             write_to_disk: true,
-         });
-@@ -1091,21 +1201,6 @@
+@@ -1153,21 +1255,6 @@ fn panel_location(output_data: &OutputData, panel_size: Size<i32, Buffer>) -> Po
      Point::from((x, y))
  }
  
@@ -750,7 +808,7 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
  fn render_panel(
      renderer: &mut GlesRenderer,
      scale: f64,
-@@ -1114,14 +1209,7 @@
+@@ -1176,14 +1263,7 @@ fn render_panel(
      let _span = tracy_client::span!("screenshot_ui::render_panel");
  
      let padding: i32 = to_physical_precise_round(scale, PADDING);
@@ -766,14 +824,14 @@ diff --git a/src/ui/screenshot_ui.rs b/src/ui/screenshot_ui.rs
  
      let mut font = FontDescription::from_string(FONT);
      font.set_absolute_size(to_physical_precise_round(scale, font.size()));
-@@ -1133,60 +1221,37 @@
+@@ -1195,60 +1275,37 @@ fn render_panel(
      layout.set_font_description(Some(&font));
      layout.set_alignment(Alignment::Left);
      layout.set_markup(text);
 -    layout.set_spacing(spacing);
--
--    let (mut width, mut height) = layout.pixel_size();
  
+-    let (mut width, mut height) = layout.pixel_size();
+-
 -    width += padding + radius * 2 + padding - half_border_width + padding;
 -    height = max(height, radius * 2);
 -    height += padding * 2;

@@ -158,7 +158,7 @@ if [ -n "$luks" ]; then
   # cryptsetup asks (its own prompt reads the keyboard here; busybox's read
   # doesn't), and gives the key to dm-crypt directly, not through the
   # kernel's keyring.
-  until DM_DISABLE_UDEV=1 cryptsetup open --type luks --disable-keyring "$dev" root; do
+  until DM_DISABLE_UDEV=1 cryptsetup open --type luks --allow-discards --disable-keyring "$dev" root; do
     # 2: not its password. Anything else: what might say why.
     if [ $? = 2 ]; then say "That isn't its password; again."
     else say "nami: the disk didn't open."; cat /run/insmod.log; dmesg | tail -8; fi

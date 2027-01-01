@@ -21,8 +21,11 @@ static ART: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// The files that are pictures of notifications: a component reads no others.
 static PICTURED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+/// The pages of Settings a component can open.
+const PAGES: [&str; 7] = ["appearance", "bluetooth", "keyboard", "network", "notifications", "power", "sound"];
+
 /// Read by asking a program or a file, so only while a component wants one, and after it changed one.
-const READ: [&str; 8] = ["bluetooth.available", "wifi.available", "bluetooth.devices", "bluetooth.on", "brightness.level", "wifi.network", "wifi.on", "apps.all"];
+const READ: [&str; 14] = ["battery.apps", "battery.modes", "battery.status", "sound.inputs", "sound.outputs", "wifi.networks", "bluetooth.available", "wifi.available", "bluetooth.devices", "bluetooth.on", "brightness.level", "wifi.network", "wifi.on", "apps.all"];
 const EVERY: Duration = Duration::from_secs(5);
 
 /// Whether they're being read, and whether to read them at once.
@@ -51,6 +54,15 @@ fn read(name: &str) {
     }
     std::thread::spawn(|| {
         loop {
+            if component_desktop::is_wanted(&["battery.apps", "battery.modes", "battery.status"]) {
+                controls::tell_read("battery");
+            }
+            if component_desktop::is_wanted(&["sound.inputs", "sound.outputs"]) {
+                controls::tell_read("sound");
+            }
+            if component_desktop::is_wanted(&["wifi.networks"]) {
+                controls::tell_read("wifi");
+            }
             let wants = |of: &str| component_desktop::is_wanted(&READ.iter().filter(|n| n.starts_with(of)).copied().collect::<Vec<_>>());
             if let Ok(mut r) = READING.lock() {
                 // (Asked under the lock: one that begins to want it in between starts it again.)
@@ -66,7 +78,7 @@ fn read(name: &str) {
                 set("bluetooth.on", on.to_string());
                 set("bluetooth.devices", Value::from(devices.into_iter().map(|(name, connected)| json!({ "name": name, "connected": connected })).collect::<Vec<_>>()).to_string());
             }
-            if wants("wifi.") {
+            if wants("wifi.") && !component_desktop::is_open("network") {
                 let (there, on, network) = controls::wifi_now();
                 set("wifi.available", there.to_string());
                 set("wifi.on", on.to_string());
@@ -98,12 +110,13 @@ fn notes(notes: &notifications::Notes) {
 pub fn start(state: &Entity<State>, settings: &Entity<Settings>, cx: &mut App) {
     pictures(|name| match name.split_once(':')? {
         ("app", id) => apps::icon_of(id),
+        ("clip", id) => crate::clipboard::file(id),
         ("window", name) => component_windows::file(name),
         ("media", _) => ART.lock().ok()?.clone(),
         ("note", path) => Some(PathBuf::from(path)).filter(|p| PICTURED.lock().is_ok_and(|all| all.contains(p))),
         _ => None,
     });
-    for (name, first) in [("bluetooth.available", "false"), ("wifi.available", "false"), ("bluetooth.devices", "[]"), ("bluetooth.on", "false"), ("brightness.level", ""), ("wifi.network", ""), ("wifi.on", "false"), ("apps.all", "[]"), ("processor.history", "[]"), ("memory.history", "[]"), (component_windows::NAME, "[]")] {
+    for (name, first) in [("bluetooth.available", "false"), ("wifi.available", "false"), ("bluetooth.devices", "[]"), ("bluetooth.on", "false"), ("brightness.level", ""), ("wifi.network", ""), ("wifi.on", "false"), ("apps.all", "[]"), ("processor.history", "[]"), ("memory.history", "[]"), (component_windows::NAME, "[]"), ("battery.apps", "[]"), ("battery.modes", "[]"), ("battery.status", ""), ("sound.inputs", "[]"), ("sound.outputs", "[]"), ("wifi.networks", "[]")] {
         set(name, first.into());
     }
     component_desktop::wanted(read);
@@ -120,12 +133,13 @@ pub fn start(state: &Entity<State>, settings: &Entity<Settings>, cx: &mut App) {
         cx.observe(&recorded, |_, cx| media(cx)).detach();
         media(cx);
     }
-    for closed in ["search.results", "switcher.apps", "switcher.windows", "apps.found", "calendar.days", "calendar.events", "calendar.weekdays", "island.activities"] {
+    for closed in ["search.results", "switcher.apps", "switcher.windows", "apps.found", "calendar.days", "calendar.events", "calendar.weekdays", "island.activities", "clipboard.history", "emoji.found", "emoji.groups", "shortcuts.all"] {
         set(closed, "[]".into());
     }
-    for empty in ["search.text", "apps.typed", "calendar.month", "level.now", "timer.now"] {
+    for empty in ["search.text", "apps.typed", "calendar.month", "level.now", "timer.now", "clipboard.typed", "emoji.typed", "shortcuts.typed"] {
         set(empty, String::new());
     }
+    crate::power::tell();
     set("notifications.all", "[]".into());
     set("notifications.new", "[]".into());
     if let Some(all) = cx.try_global::<notifications::Shared>().map(|n| n.0.clone()) {
@@ -138,6 +152,7 @@ fn tell(state: &Entity<State>, settings: &Entity<Settings>, known: &mut Apps, cx
     let state = state.read(cx);
     set("appearance.dark", crate::look::color::DARK.load(std::sync::atomic::Ordering::Relaxed).to_string());
     set("notifications.silent", crate::focus::current(settings.read(cx)).is_some().to_string());
+    set("notifications.modes", crate::focus::told(settings.read(cx)).to_string());
     set("dock.apps", dock::told(&settings.read(cx).dock.pinned, state, known).to_string());
     let all = windows(state, known);
     set("windows.all", all.to_string());
@@ -222,6 +237,16 @@ pub fn act(what: &str, args: &[String], at: (Option<f32>, bool), state: &Entity<
         "session.lock" => crate::power::lock(),
         "session.sleep" => crate::power::run(1),
         "session.show" => crate::power::toggle(cx),
+        "battery.choose-mode" | "sound.choose" | "wifi.join" => {
+            controls::told(what, arg, at, cx);
+            read_again();
+        }
+        "notifications.choose-mode" => crate::focus::choose(arg, cx),
+        "session.choose" => crate::power::choose(arg, cx),
+        "settings.show" => if PAGES.contains(&arg) { niri::open_settings(arg) },
+        "clipboard.clear" | "clipboard.pick" | "clipboard.remove" => crate::clipboard::told(what, arg, cx),
+        "shortcuts.run" => crate::keys::told(arg, cx),
+        "emoji.move" | "emoji.pick" | "emoji.show" => crate::emoji::told(what, arg, cx),
         "wifi.show" => controls::menu(controls::Menu::Network, at.0, at.1, cx),
         "windows.minimize" => if let Some(id) = id { niri::act(json!({ "MinimizeWindow": { "id": id } })) },
         "windows.move" => if let (Some(id), Some(to)) = (id, args.get(1).and_then(|w| w.parse::<u64>().ok())) {

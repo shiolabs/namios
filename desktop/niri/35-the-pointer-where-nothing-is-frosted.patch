@@ -5,9 +5,11 @@ opens something at the edge of the screen takes the pointer with nothing drawn i
 rectangle in the input region ends the frosted ones: those after it are for the pointer alone
 (gui/desktop/component_screen.rs, `pointed`).
 
+diff --git a/src/render_helpers/background_effect.rs b/src/render_helpers/background_effect.rs
+index 759de2b8..c0eaf5fe 100644
 --- a/src/render_helpers/background_effect.rs
 +++ b/src/render_helpers/background_effect.rs
-@@ -464,6 +464,8 @@
+@@ -464,6 +464,8 @@ fn input_region_rects(states: &SurfaceData) -> Option<Arc<Vec<Rectangle<i32, Log
      let rects = region
          .rects
          .iter()

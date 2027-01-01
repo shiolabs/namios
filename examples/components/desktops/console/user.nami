@@ -1,0 +1,16 @@
+user ada {
+	namios {
+		appearance {
+			look "light"
+			design "instrument"
+			glass "off"
+			wallpaper "/run/current-system/sw/etc/backgrounds/greenland.jpg"
+		}
+		dock {
+			on false
+		}
+		components {
+			console
+		}
+	}
+}

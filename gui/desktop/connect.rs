@@ -92,7 +92,7 @@ pub fn show(cx: &mut App) {
     let outside = surface::catch_outside(display.as_ref(), cx);
     let options = surface::over_all("connect", display.as_ref());
     let opened = cx.open_window(options, |window, cx| {
-        surface::follow_theme(window, cx);
+        surface::opened_over_all(window, cx);
         let address = cx.new(|cx| {
             let mut field = TextInput::new(cx, "Computer name or IP address", "", false);
             field.small = true;

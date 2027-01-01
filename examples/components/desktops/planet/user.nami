@@ -1,0 +1,14 @@
+user ada {
+	namios {
+		appearance {
+			look "dark"
+			wallpaper "/run/current-system/sw/etc/backgrounds/blue-marble.jpg"
+		}
+		dock {
+			on false
+		}
+		components {
+			planet
+		}
+	}
+}

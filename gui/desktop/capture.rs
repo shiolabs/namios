@@ -401,7 +401,7 @@ impl Render for Dragged {
         if self.swiping.get() {
             return div().into_any_element();
         }
-        div().w(px(96.)).h(px(64.)).rounded(crate::look::round(crate::look::shape::ROW)).overflow_hidden().opacity(0.85).shadow_md().bg(rgb(color::panel())).when_some(self.picture.clone(), |d, p| d.child(img(p).size_full())).into_any_element()
+        div().w(px(96.)).h(px(64.)).rounded(crate::look::round(crate::look::shape::ROW)).overflow_hidden().opacity(0.85).shadow(crate::look::popup_shadow()).bg(rgb(color::panel())).when_some(self.picture.clone(), |d, p| d.child(img(p).size_full())).into_any_element()
     }
 }
 
@@ -662,7 +662,7 @@ impl Render for Thumb {
             // Opaque: blur behind such a thin frame would only blur its edge.
             .rounded(crate::look::round(crate::look::shape::CARD))
             .border_1()
-            .border_color(rgb(color::line()))
+            .border_color(crate::look::line_or(rgb(color::line())))
             .bg(rgb(color::panel()))
             .shadow({
                 let mut shadow = crate::look::lifted_shadow();
@@ -709,7 +709,7 @@ impl Render for Thumb {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .rounded_full()
+                        .rounded(crate::look::ends(22.))
                         .bg(rgba(0x0b0d12b8))
                         .text_color(rgb(0xf5f5f7))
                         .text_size(px(text::META))
@@ -851,7 +851,7 @@ impl Render for Picking {
                 cx.notify();
             }));
         let hint = |text: &'static str| {
-            div().h(px(32.)).px(px(14.)).flex().items_center().rounded_full().bg(surface::panel_fill(cx)).border_1().border_color(rgb(color::line())).shadow_md().text_color(rgb(color::text())).child(text)
+            div().h(px(32.)).px(px(14.)).flex().items_center().rounded(crate::look::ends(32.)).bg(surface::panel_fill(cx)).border_1().border_color(crate::look::line_or(rgb(color::line()))).shadow(crate::look::popup_shadow()).text_color(rgb(color::text())).child(text)
         };
         let Some(area) = self.area() else {
             return root.bg(shade).child(div().absolute().top(px(64.)).left_0().right_0().flex().justify_center().child(hint("Drag to select an area to record  ·  Press Esc to cancel")));
@@ -881,7 +881,7 @@ impl Render for Picking {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded_full()
+                .rounded(crate::look::ends(32.))
                 .cursor_pointer()
                 .press()
                 .font_weight(FontWeight::MEDIUM)
@@ -897,10 +897,10 @@ impl Render for Picking {
                     .items_center()
                     .gap(px(8.))
                     .p(px(6.))
-                    .rounded_full()
+                    .rounded(crate::look::ends(44.))
                     .bg(surface::panel_fill(cx))
                     .border_1()
-                    .border_color(rgb(color::line()))
+                    .border_color(crate::look::line_or(rgb(color::line())))
                     .shadow(crate::look::lifted_shadow())
                     .child(div().px(px(8.)).text_color(rgb(color::muted())).child(label))
                     .child(button("cancel", "Cancel", false).on_click(|_, window, _| window.remove_window()))
@@ -911,7 +911,7 @@ impl Render for Picking {
 }
 
 fn hint_owned(text: String, cx: &App) -> gpui::Div {
-    div().h(px(28.)).px(px(12.)).flex().items_center().rounded_full().bg(surface::panel_fill(cx)).border_1().border_color(rgb(color::line())).shadow_md().text_color(rgb(color::text())).child(text)
+    div().h(px(28.)).px(px(12.)).flex().items_center().rounded(crate::look::ends(28.)).bg(surface::panel_fill(cx)).border_1().border_color(crate::look::line_or(rgb(color::line()))).shadow(crate::look::popup_shadow()).text_color(rgb(color::text())).child(text)
 }
 
 // ---------------------------------------------------------------- Super+Shift+5
@@ -1030,7 +1030,8 @@ impl Render for Panel {
             row = row.child(
                 div()
                     .id(what)
-                    .w(px(92.))
+                    .min_w(px(92.))
+                    .px(px(5.))
                     .h(px(68.))
                     .flex()
                     .flex_col()
@@ -1051,7 +1052,7 @@ impl Render for Panel {
                     }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.choose(i, window, cx)))
                     .child(glyph(icon, 22., tone))
-                    .child(div().text_size(px(text::META)).text_color(rgb(if on { color::text() } else { color::muted() })).child(label)),
+                    .child(div().whitespace_nowrap().text_size(px(text::META)).text_color(rgb(if on { color::text() } else { color::muted() })).child(label)),
             );
         }
         let folder = cx.global::<crate::settings::Now>().0.read(cx).screenshots.folder.clone();
@@ -1094,7 +1095,7 @@ impl Render for Panel {
                     .p(px(8.))
                     .rounded(crate::look::round(crate::look::shape::FLOATING))
                     .border_1()
-                    .border_color(rgb(color::line()))
+                    .border_color(crate::look::line_or(rgb(color::line())))
                     .bg(surface::panel_fill(cx))
                     .shadow(crate::look::lifted_shadow())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

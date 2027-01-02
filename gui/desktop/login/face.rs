@@ -17,7 +17,6 @@ use crate::look::text;
 pub const SLATE: u32 = 0x2a3650;
 /// Matches niri's boot background so there is no colour change before the wallpaper loads.
 pub const BOOT: u32 = 0x000000;
-pub const ACCENT: u32 = 0x45577a;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Tone {
@@ -113,11 +112,11 @@ pub fn avatar(name: &str, picture: Option<&Path>, size: f32, tone: Tone) -> AnyE
     match picture {
         Some(path) => round.child(img(path.to_path_buf()).size_full().rounded_full().object_fit(ObjectFit::Cover)).into_any_element(),
         None => round
-            .bg(rgb(ACCENT))
+            .bg(rgb(crate::look::color::accent_fill()))
             .flex()
             .items_center()
             .justify_center()
-            .text_color(rgb(0xffffff))
+            .text_color(rgb(crate::look::color::on_accent()))
             .text_size(px(size * 0.42))
             .font_weight(FontWeight::SEMIBOLD)
             .child(initial(name))
@@ -144,7 +143,7 @@ pub fn password_pill(input: &Entity<TextInput>, focused: bool, caps: bool, busy:
         .flex()
         .items_center()
         .gap(px(4.))
-        .rounded_full()
+        .rounded(crate::look::ends(34.))
         .bg(tone.field())
         .border_1()
         .border_color(if focused { tone.strong() } else { tone.line() })
@@ -163,7 +162,7 @@ pub fn password_pill(input: &Entity<TextInput>, focused: bool, caps: bool, busy:
                 .id("go")
                 .flex_none()
                 .size(px(24.))
-                .rounded_full()
+                .rounded(crate::look::ends(24.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -173,10 +172,10 @@ pub fn password_pill(input: &Entity<TextInput>, focused: bool, caps: bool, busy:
                 .role(gpui::Role::Button)
                 .aria_label(go_said)
                 .when(typed && !busy, |d| d.hover(|s| s.opacity(0.88)))
-                .when(typed, |d| d.bg(rgb(ACCENT)).border_color(rgba(0)))
+                .when(typed, |d| d.bg(rgb(crate::look::color::accent_fill())).border_color(rgba(0)))
                 .when(!typed, |d| d.border_color(tone.line()))
                 .when(busy, |d| d.opacity(0.5))
-                .child(glyph("arrow", 14., if typed { 0xffffff } else { tone.faint() }))
+                .child(glyph("arrow", 14., if typed { crate::look::color::on_accent() } else { tone.faint() }))
                 .on_click(move |_, window, cx| go(window, cx)),
         )
 }

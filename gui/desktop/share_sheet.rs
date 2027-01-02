@@ -527,7 +527,7 @@ impl Render for Sheet {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().size(px(32.)).flex().flex_none().items_center().justify_center().rounded_full().bg(rgb(color::accent_fill())).child(glyph("share", 17., color::on_accent())))
+                    .child(div().size(px(32.)).flex().flex_none().items_center().justify_center().rounded(crate::look::ends(32.)).bg(rgb(color::accent_fill())).child(glyph("share", 17., color::on_accent())))
                     .child(
                         div()
                             .flex()

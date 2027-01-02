@@ -1404,7 +1404,9 @@ pub fn tell_icons(theme: Option<&str>, changed: bool) {
     });
 }
 
-static GTK3: std::sync::Mutex<(Option<(crate::themes::Eight, crate::themes::Eight)>, String)> = std::sync::Mutex::new((None, String::new()));
+/// The colors, the menus' shape, and what was last told.
+type Gtk3 = (Option<(crate::themes::Eight, crate::themes::Eight)>, String, String);
+static GTK3: std::sync::Mutex<Gtk3> = std::sync::Mutex::new((None, String::new(), String::new()));
 
 fn system_gtk3_theme(name: &str, file: &str) -> Option<PathBuf> {
     let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
@@ -1420,8 +1422,9 @@ pub fn tell_gtk3() {
     let Ok(mut gtk3) = GTK3.lock() else { return };
     let Some((light, dark)) = gtk3.0 else { return };
     let is_dark = crate::look::color::DARK.load(std::sync::atomic::Ordering::Relaxed);
-    let key = format!("{is_dark}{}{}", crate::themes::gtk3_css(light), crate::themes::gtk3_css(dark));
-    if gtk3.1 == key {
+    let menus = gtk3.1.clone();
+    let key = format!("{is_dark}{}{}{menus}", crate::themes::gtk3_css(light), crate::themes::gtk3_css(dark));
+    if gtk3.2 == key {
         return;
     }
     let themes = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share")).join("themes");
@@ -1436,7 +1439,7 @@ pub fn tell_gtk3() {
         match system_gtk3_theme(name, file).filter(|p| !p.starts_with(&themes)) {
             Some(system) => {
                 let _ = std::fs::create_dir_all(ours.parent().unwrap_or(&themes));
-                let text = format!("{GTK3_MARK}@import url(\"file://{}\");\n{}", system.display(), crate::themes::gtk3_css(colours));
+                let text = format!("{GTK3_MARK}@import url(\"file://{}\");\n{}{menus}", system.display(), crate::themes::gtk3_css(colours));
                 if std::fs::read_to_string(&ours).ok().as_deref() != Some(text.as_str()) {
                     let _ = std::fs::write(&ours, text);
                 }
@@ -1449,7 +1452,7 @@ pub fn tell_gtk3() {
     }
     let folder = home.join(".config/gtk-3.0");
     let _ = std::fs::create_dir_all(&folder);
-    let css = if in_themes { "/* The colours picked in Settings are in the themes, in ~/.local/share/themes. */\n".to_string() } else { crate::themes::gtk3_css(if is_dark { dark } else { light }) };
+    let css = if in_themes { "/* The colours picked in Settings are in the themes, in ~/.local/share/themes. */\n".to_string() } else { crate::themes::gtk3_css(if is_dark { dark } else { light }) + &menus };
     let _ = std::fs::write(folder.join("nami-theme.css"), &css);
     let ini = folder.join("settings.ini");
     let mark = "# namiOS keeps this up to date; remove this line to keep your own.\n";
@@ -1459,25 +1462,27 @@ pub fn tell_gtk3() {
         let (theme, prefer) = if is_dark { ("adw-gtk3-dark", "true") } else { ("adw-gtk3", "false") };
         let _ = std::fs::write(&ini, format!("{mark}[Settings]\ngtk-theme-name={theme}\ngtk-application-prefer-dark-theme={prefer}\ngtk-icon-theme-name={icons}\ngtk-font-name=Geist 11\ngtk-decoration-layout=close,minimize,maximize:\n"));
     }
-    gtk3.1 = key;
+    gtk3.2 = key;
 }
 
 /// `changed`: a real change (not startup), so running apps are told to reload.
 pub fn tell_look(theme: Option<&str>, accent: Option<&str>, design: Option<&str>, glass: crate::look::Glass, apps_glass: crate::look::Glass, changed: bool) {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
+    let style = crate::designs::of(design);
     if let Ok(mut gtk3) = GTK3.lock() {
         gtk3.0 = crate::themes::chosen(theme, accent, design).or_else(|| crate::themes::all().first().map(|t| (t.light, t.dark)));
+        gtk3.1 = crate::themes::menu_css(&style, false);
     }
     tell_gtk3();
     let css = home.join(".config/gtk-4.0/nami-theme.css");
     let ghostty = home.join(".local/state/nami/ghostty-theme");
     // Translucent colours must be written even if unpicked.
-    let picked = theme.is_some() || accent.is_some() || crate::designs::of(design).colors.is_some() || glass.on();
+    let picked = theme.is_some() || accent.is_some() || style.id != crate::designs::DEFAULT || glass.on();
     let colours = picked.then(|| crate::themes::chosen(theme, accent, design).or_else(|| crate::themes::all().first().map(|t| (t.light, t.dark)))).flatten();
     match colours {
         Some((light, dark)) => {
             let _ = std::fs::create_dir_all(css.parent().unwrap_or(&home));
-            let _ = std::fs::write(&css, crate::themes::gtk_css(light, dark, apps_glass));
+            let _ = std::fs::write(&css, crate::themes::gtk_css(light, dark, apps_glass) + &crate::themes::menu_css(&style, true));
             let _ = std::fs::create_dir_all(ghostty.parent().unwrap_or(&home));
             let see_through = apps_glass.terminal().map_or(String::new(), |o| format!("background-opacity = {o}\n"));
             let _ = std::fs::write(&ghostty, format!("background = #{:06x}\nforeground = #{:06x}\ncursor-color = #{:06x}\n{see_through}", dark[1], dark[4], dark[6]));

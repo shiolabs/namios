@@ -441,6 +441,7 @@ impl InstallNamios {
         self.since = Instant::now();
         self.finished = None;
         let mut rx = nami::install_namios(&disk.device, share, &person, seed);
+        let awake = screen_stays_on();
         cx.spawn(async move |this, cx| {
             while let Some(ev) = rx.next().await {
                 let gone = this
@@ -457,9 +458,24 @@ impl InstallNamios {
                     break;
                 }
             }
+            // (cat ends with its input, and the inhibitor with it.)
+            if let Some(mut held) = awake {
+                drop(held.stdin.take());
+                let _ = crate::bounded::apart(move || held.wait()).await;
+            }
         })
         .detach();
     }
+}
+
+/// An idle inhibitor until its input closes, so also if this program ends. (logind's: swayidle
+/// follows it with the idlehint desktop/running.rs gives it.) With the screen off nothing is
+/// drawn, and a long installation looks stopped.
+fn screen_stays_on() -> Option<std::process::Child> {
+    use std::process::Stdio;
+    let mut c = std::process::Command::new("systemd-inhibit");
+    c.args(["--what=idle", "--who=Install namiOS", "--why=namiOS is being installed", "--mode=block", "cat"]);
+    c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
 }
 
 /// Named for tests/lib/place.sh.

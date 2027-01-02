@@ -179,6 +179,11 @@ fn away_line(s: &Settings, awake: bool) -> Vec<String> {
     if crate::roles::others_shell().is_none() {
         line.splice(2..2, ["timeout".to_string(), quiet.to_string(), "nami-desktop newer".to_string()]);
     }
+    // Only with an idlehint does swayidle follow logind's idle inhibitors (systemd-inhibit
+    // --what=idle, as an installation holds one): without it, it ignores them.
+    if !awake {
+        line.extend(["idlehint".to_string(), "600".to_string()]);
+    }
     line.extend(["lock".to_string(), "nami-desktop lock".to_string()]);
     if power.lock_on_sleep {
         line.extend(["before-sleep".to_string(), "nami-desktop lock".to_string()]);
@@ -564,6 +569,7 @@ mod tests {
         (s.power.battery_screen_off, s.power.battery_sleep) = (Some(10), Some(30));
         let line = away_line(&s, false).join(" ");
         assert!(line.contains("timeout 600 nami-desktop lock") && line.contains("timeout 1800 systemctl suspend"), "{line}");
+        assert!(line.contains(" idlehint 600"), "follows logind's idle inhibitors: {line}");
         let line = away_line(&s, true).join(" ");
         assert!(line.contains("timeout 180 nami-desktop newer") && line.matches("timeout").count() == 1, "{line}");
         assert!(line.contains("lock nami-desktop lock") && line.contains("before-sleep nami-desktop lock"), "{line}");

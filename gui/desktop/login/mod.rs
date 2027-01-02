@@ -42,7 +42,7 @@ pub fn application(run: impl FnOnce(&mut gpui::App) + 'static) {
     unsafe { libc::setlocale(libc::LC_ALL, c"".as_ptr()) };
     gpui_platform::application().with_assets(crate::icons::Assets).with_quit_mode(gpui::QuitMode::Explicit).run(move |cx: &mut gpui::App| {
         let fonts = [&include_bytes!("../../../../nami/gui/fonts/Geist-Regular.ttf")[..], include_bytes!("../../../../nami/gui/fonts/Geist-Medium.ttf"), include_bytes!("../../../../nami/gui/fonts/Geist-SemiBold.ttf")];
-        cx.text_system().add_fonts(fonts.into_iter().map(std::borrow::Cow::Borrowed).collect()).ok();
+        cx.text_system().add_fonts(fonts.into_iter().map(std::borrow::Cow::Borrowed).chain(crate::designs::fonts()).collect()).ok();
         crate::input::bind_keys(cx);
         run(cx);
     });

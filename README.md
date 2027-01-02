@@ -41,10 +41,6 @@ Settings and the Apps window edit the same file. See [the nami language](https:/
 
 > namiOS is alpha software. Install it on a computer you can reinstall, and [report problems](#problems-and-ideas).
 
-## Read-only package store
-
-`/nix/store` is mounted read-only, for root too. Packages change only through nami.
-
 ## Generations and backups
 
 Each change creates a generation. Roll back in History or from the boot menu. If an update does not boot, the previous generation starts.
